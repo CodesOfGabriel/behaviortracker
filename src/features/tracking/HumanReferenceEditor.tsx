@@ -35,7 +35,7 @@ export function HumanReferenceEditor({ experimentId }: { experimentId: string })
   const [animalId, setAnimalId] = useState("animal_1");
   const [keypoint, setKeypoint] = useState("mouse_center");
   const [customKeypoint, setCustomKeypoint] = useState(false);
-  const keypoints = ["body_center", "mouse_center", "box_center", "nose", "tail_base", "left_ear", "right_ear"];
+  const keypoints = ["body_center", "mouse_center", "box_center", "head_midpoint", "nose", "tail_base", "left_ear", "right_ear"];
   const [annotatorId, setAnnotatorId] = useState("");
   const [reviewerId, setReviewerId] = useState("");
   const [visibility, setVisibility] = useState<Visibility>("visible");

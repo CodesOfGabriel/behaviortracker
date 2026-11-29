@@ -2,7 +2,7 @@
 
 Os relatórios experimentais indicados como registros locais não integram a
 distribuição pública. Seus resumos históricos abaixo não substituem validação
-independente. Veja as [condições de acesso aos dados](../DATASET_CARD.md) e os
+independente. Veja as [condições de acesso aos dados](research/DATASET_CARD.md) e os
 [procedimentos públicos de validação](VALIDATION_GUIDE.md).
 
 O modo rápido salva caixas segmentadas com `referenceApproved: false`. A referência usada pelos indicadores anteriores exigia aprovação e, por isso, podia descartar todos os pontos mesmo quando havia caixas observadas no piso. Os cards mostravam “Não mensurável” sem explicar essa distinção.

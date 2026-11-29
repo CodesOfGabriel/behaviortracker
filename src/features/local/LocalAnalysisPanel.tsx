@@ -1,6 +1,5 @@
 import type { LocalAnalysisControls } from "../results/AnalysisWorkspace";
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { formatBytes } from "../../lib/format";
@@ -30,8 +29,6 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
   const [jobs, setJobs] = useState<LocalJob[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const dialogTitleId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const active = jobs.find(job => job.state === "queued" || job.state === "running");
   const busy = running || Boolean(active) || colabBusy;
@@ -46,12 +43,6 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
     const timer = window.setInterval(refresh, 2_000);
     return () => { live = false; window.clearInterval(timer); };
   }, [experiment.id]);
-
-  function confirmAnalysis() {
-    const dialog = dialogRef.current;
-    if (busy || !dialog || dialog.open) return;
-    dialog.showModal();
-  }
 
   async function run(selectedFile?: File) {
     if (busy) return;
@@ -122,25 +113,6 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
 
   const panel = <>
     <input ref={fileRef} type="file" accept="video/*" className="sr-only" onChange={attach} />
-    {/* The panel lives inside closed history details. A modal there makes the
-        page inert while remaining invisible, so mount it outside that subtree. */}
-    {createPortal(<dialog ref={dialogRef} className="confirm-modal local-analysis-modal"
-      aria-labelledby={dialogTitleId} onClick={event => {
-        if (event.target !== event.currentTarget) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.currentTarget.close();
-      }}>
-      <form onSubmit={event => {
-        event.preventDefault();
-        dialogRef.current?.close();
-        void run();
-      }}>
-        <h2 id={dialogTitleId}>Analisar na máquina local</h2>
-        <div className="confirm-modal-actions">
-          <Button type="submit" disabled={busy}>Analisar</Button>
-        </div>
-      </form>
-    </dialog>, document.body)}
     {(jobs.length > 0 || error) && <section className="panel local-analysis-panel" aria-label="Execuções locais">
       {active && <Button variant="secondary" onClick={() => void cancelLocalJob(active.jobId).catch(reason => setError(message(reason)))}>Cancelar</Button>}
       {error && <div className="validation-box invalid" role="alert"><Info size={16} />{error}</div>}
@@ -179,5 +151,5 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
       {selected?.config.referenceApproved === false && <p className="local-environment">Centro da caixa e silhueta disponíveis para revisão. Observações incertas e previsões ficam fora das métricas; o centro da caixa não é um ponto anatômico.</p>}
     </section>}
   </>;
-  return children({ run: confirmAnalysis, busy, ready: experiment.video.timingSource !== "synthetic", job: active ?? jobs[0] ?? null, panel });
+  return children({ run: () => void run(), busy, ready: experiment.video.timingSource !== "synthetic", job: active ?? jobs[0] ?? null, panel });
 }

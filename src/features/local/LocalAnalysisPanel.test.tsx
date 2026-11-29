@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LocalAnalysisPanel } from "./LocalAnalysisPanel";
 import * as local from "./api";
@@ -21,10 +21,6 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.releasePointerCapture = vi.fn();
-  // jsdom tests only application state/commands. Visibility, hit testing, focus
-  // restoration and native Escape MUST be tested by Playwright, not this shim.
-  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
-  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
   vi.mocked(local.listLocalJobs).mockResolvedValue([]);
   vi.mocked(local.getLocalEnvironment).mockResolvedValue({ ready: true });
   vi.mocked(local.stageLocalOriginal).mockResolvedValue({ uploadId: "original-01", originalSha256: "a".repeat(64) });
@@ -42,42 +38,30 @@ function mount(colabBusy = false) {
 }
 
 describe("local analysis state and command contracts", () => {
-  it("shows only the analysis action and stages nothing before confirmation", async () => {
-    const { user } = mount();
-    await user.click(screen.getByRole("button", { name: "Analisar" }));
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getAllByRole("button")).toHaveLength(1);
-    expect((dialog.getByRole("button", { name: "Analisar" }) as HTMLButtonElement).disabled).toBe(false);
-    expect(dialog.queryByRole("combobox")).toBeNull();
-    expect(dialog.queryByRole("checkbox")).toBeNull();
-    expect(dialog.queryByText(/Fundo fixo|Python 3|Largura de processamento/)).toBeNull();
-    expect(local.stageLocalOriginal).not.toHaveBeenCalled();
-    expect(local.setupLocalEnvironment).not.toHaveBeenCalled();
-    expect(local.startLocalJob).not.toHaveBeenCalled();
-    expect(behavior.getBehaviorModelStatus).not.toHaveBeenCalled();
-  });
-
-  it("does not query the optional behavior model to confirm tracking", async () => {
+  it("starts without querying the optional behavior model", async () => {
     vi.mocked(behavior.getBehaviorModelStatus).mockReturnValue(new Promise(() => {}));
+    vi.mocked(local.listLocalJobs).mockResolvedValue([jobFixture()]);
     const { user } = mount();
+    expect(local.stageLocalOriginal).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    expect((within(screen.getByRole("dialog")).getByRole("button", { name: "Analisar" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(local.startLocalJob).toHaveBeenCalledOnce());
     expect(behavior.getBehaviorModelStatus).not.toHaveBeenCalled();
   });
 
-  it("refuses opening while Colab is busy even when called directly", async () => {
+  it("does not start while Colab is busy even when called directly", async () => {
     const { user } = mount(true);
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    expect(document.querySelector("dialog")?.open).toBe(false);
+    expect(local.stageLocalOriginal).not.toHaveBeenCalled();
     expect(behavior.getBehaviorModelStatus).not.toHaveBeenCalled();
   });
 
-  it("refuses opening while a local job is active", async () => {
+  it("does not start while a local job is active", async () => {
     vi.mocked(local.listLocalJobs).mockResolvedValue([jobFixture("running")]);
     const { user } = mount();
     await screen.findByRole("button", { name: "Cancelar" });
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    expect(document.querySelector("dialog")?.open).toBe(false);
+    expect(local.stageLocalOriginal).not.toHaveBeenCalled();
     expect(behavior.getBehaviorModelStatus).not.toHaveBeenCalled();
   });
 
@@ -85,7 +69,6 @@ describe("local analysis state and command contracts", () => {
     vi.mocked(local.listLocalJobs).mockResolvedValue([jobFixture()]);
     const { user, selectSource } = mount();
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Analisar" }));
     await waitFor(() => expect(selectSource).toHaveBeenCalledWith({ engine: "opencv", jobId: "tracking-01" }));
     expect(local.startLocalJob).toHaveBeenCalledExactlyOnceWith("ui-open-field", "original-01",
       expect.objectContaining({ protocol: "open_field", strategy: "classical_roi_v1", maxWidth: 640, useOpenCL: false, referenceApproved: false }),
@@ -99,24 +82,22 @@ describe("local analysis state and command contracts", () => {
     vi.mocked(local.setupLocalEnvironment).mockResolvedValue({ ready: false });
     const { user } = mount();
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Analisar" }));
     await screen.findByText("Não foi possível preparar OpenCV local.");
     expect(local.startLocalJob).not.toHaveBeenCalled();
     expect(store.setAnalysisActivity).toHaveBeenLastCalledWith("ui-open-field", { starting: false, videoProgress: null });
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    expect(document.querySelector("dialog")?.open).toBe(true);
+    await waitFor(() => expect(local.stageLocalOriginal).toHaveBeenCalledTimes(2));
   });
 
   it("a staging failure is visible and clears the busy state for a retry", async () => {
     vi.mocked(local.stageLocalOriginal).mockRejectedValue(new Error("SHA-256 incorreto"));
     const { user } = mount();
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Analisar" }));
     await screen.findByText("SHA-256 incorreto");
     expect(local.startLocalJob).not.toHaveBeenCalled();
     expect(store.setAnalysisActivity).toHaveBeenLastCalledWith("ui-open-field", { starting: false, videoProgress: null });
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    expect(document.querySelector("dialog")?.open).toBe(true);
+    await waitFor(() => expect(local.stageLocalOriginal).toHaveBeenCalledTimes(2));
   });
 
   it("a completed job whose result cannot open reports failure instead of silent success", async () => {
@@ -124,7 +105,6 @@ describe("local analysis state and command contracts", () => {
     const { user, selectSource } = mount();
     selectSource.mockResolvedValue(false);
     await user.click(screen.getByRole("button", { name: "Analisar" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Analisar" }));
     await screen.findByText("O resultado local não pôde ser aberto.");
     expect(behavior.startBehavior).not.toHaveBeenCalled();
     expect(store.setAnalysisActivity).toHaveBeenLastCalledWith("ui-open-field", { starting: false, videoProgress: null });

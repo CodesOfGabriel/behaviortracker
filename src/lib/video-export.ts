@@ -1,6 +1,6 @@
 import type { ArenaConfig, Point, PoseSample } from "../types";
 import { LAYERED_SKELETON_EDGES, visiblePose } from "./pose";
-import { headTriangle } from "./oft-layers";
+import { anatomicalMarkerSize, headTriangle } from "./oft-layers";
 
 function drawPolygon(context: CanvasRenderingContext2D, points: Point[], color: string) {
   if (!points.length) return;
@@ -88,9 +88,13 @@ export function drawPose(context: CanvasRenderingContext2D, samples: PoseSample[
     const orientation=visual?{state:"estimated",head:visual.head,tailBase:visual.tailBase}:layered.oftLayers!.orientation;
     context.strokeStyle="#ffca70";context.fillStyle="#ffca70";context.font="12px sans-serif";
     if(orientation.state==="estimated"&&orientation.head&&orientation.tailBase){
-      const triangle=headTriangle(orientation.head,orientation.tailBase,5);
+      const marker=anatomicalMarkerSize(orientation.head,orientation.tailBase,layered.bbox??visual?.box);
+      const triangle=headTriangle(orientation.head,orientation.tailBase,marker.headRadius);
+      context.lineWidth=marker.stroke;
+      if(visual?.temporal?.occlusionBridge)context.setLineDash?.([2,1.5]);
       if(triangle.length){context.beginPath();context.moveTo(triangle[0].x,triangle[0].y);for(const p of [...triangle.slice(1),triangle[0]])context.lineTo(p.x,p.y);context.stroke();}
-      context.beginPath();context.arc(orientation.tailBase.x,orientation.tailBase.y,3,0,Math.PI*2);context.stroke();
+      context.beginPath();context.arc(orientation.tailBase.x,orientation.tailBase.y,marker.tailRadius,0,Math.PI*2);context.stroke();
+      if(visual?.temporal?.occlusionBridge)context.setLineDash?.([]);
     }
   }
 }

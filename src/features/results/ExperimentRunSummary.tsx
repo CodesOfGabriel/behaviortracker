@@ -1,5 +1,5 @@
 import { Clock3, Cpu, Cloud, Film, Layers3, ScanLine } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "../../components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "../../components/ui/card";
 import { Badge } from "../../components/ui/shadcn-badge";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { useEffect, useState } from "react";
@@ -51,7 +51,7 @@ export function ExperimentRunSummary({experiment,onSelect}:{experiment:Experimen
   return <Card className="experiment-run-summary summary-card" aria-label="Informações da análise">
     <CardHeader className="summary-card-heading">
       <div className="summary-card-title"><span className="summary-card-icon">{run?.engine==="colab"?<Cloud size={20}/>:<Cpu size={20}/>}</span>
-        <div><CardTitle><h2>Informações da análise</h2></CardTitle><CardDescription>Experimento e dados da execução selecionada.</CardDescription></div>
+        <CardTitle><h2>Informações da análise</h2></CardTitle>
       </div>
       {runs.length>0&&<div className="summary-run-select"><SelectMenu label="Execução do resumo" disabled={selecting} value={run?.key??""}
         onChange={key=>void select(key)} options={runs.map(item=>({value:item.key,label:runLabel(item)}))}/></div>}

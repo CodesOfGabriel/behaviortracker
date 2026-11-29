@@ -1,4 +1,4 @@
-# Names, affiliations and Gabriel's ORCID were supplied by the maintainer.
+# Names, affiliations and ORCIDs were supplied by the maintainer.
 # Apache-2.0 adoption was authorized by the rights holders per the maintainer.
 # External components and model assets retain their respective terms.
 # Review docs/ZENODO_PUBLICATION.md and keep .zenodo.json synchronized.
@@ -15,6 +15,7 @@ authors:
   - family-names: Vargas
     given-names: Thiago Alves
     affiliation: "Department of Physiology and Pharmacology, Institute of Biology, Universidade Federal de Pelotas (UFPel), Brazil"
+    orcid: "https://orcid.org/0000-0002-9178-0684"
     website: "https://www.researchgate.net/profile/Thiago-Vargas-5"
 version: "0.1.7"
 doi: "10.5281/zenodo.24612625"

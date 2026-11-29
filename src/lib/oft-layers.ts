@@ -15,6 +15,13 @@ export function headTriangle(head: Point, tail: Point, radius: number): Point[] 
     {x:head.x-x*radius*.7+y*radius*.7,y:head.y-y*radius*.7-x*radius*.7}];
 }
 
+export function anatomicalMarkerSize(head: Point, tail: Point, box?: {width:number;height:number} | null) {
+  const length=Math.hypot(head.x-tail.x,head.y-tail.y);
+  const areaScale=box&&box.width>0&&box.height>0?Math.sqrt(box.width*box.height):length*.6;
+  const headRadius=Math.max(2.4,Math.min(areaScale*.068,Math.max(2.4,length*.095)));
+  return {headRadius,tailRadius:Math.max(1.8,headRadius*.7),stroke:Math.max(.7,Math.min(1.5,headRadius*.14))};
+}
+
 /** Validate imported estimates without granting them metric eligibility. */
 export function parseLayeredObservation(text: string, sample: PoseSample): Pick<PoseSample, "bodyAxis" | "oftLayers"> {
   const value = JSON.parse(text);
@@ -23,7 +30,7 @@ export function parseLayeredObservation(text: string, sample: PoseSample): Pick<
   const visual=layers?.visualization;
   if(visual!==undefined && (visual?.version!=="image_flow_and_mask_v1" ||
     !["estimated","unavailable","suspended","stopped"].includes(visual.state) ||
-    ![null,"observed_geometry","current_silhouette","optical_flow","held_estimate"].includes(visual.source) ||
+    ![null,"observed_geometry","current_silhouette","optical_flow","held_estimate","interpolated_geometry"].includes(visual.source) ||
     !["current_tail","flow_direction","previous_direction","future_direction","bidirectional_recovery","unknown"].includes(visual.orientationSource) ||
     visual.orientationSource==="future_direction" && (!Number.isInteger(visual.directionAnchorFrameIndex)||visual.directionAnchorFrameIndex<=sample.frameIndex) ||
     !Array.isArray(visual.points) || !visual.points.every(point) ||
@@ -38,11 +45,14 @@ export function parseLayeredObservation(text: string, sample: PoseSample): Pick<
   if(visual?.orientationSource==="bidirectional_recovery" && !temporal) {
     throw new Error("Recuperação bidirecional sem registro temporal.");
   }
-  if(temporal!==undefined && (!["offline_pose_v1","offline_pose_v2"].includes(temporal?.version) ||
+  if(temporal!==undefined && (!["offline_pose_v1","offline_pose_v2","offline_pose_v3","offline_pose_v4"].includes(temporal?.version) ||
     !["estimated","unknown"].includes(temporal.orientationState) ||
     !Number.isFinite(temporal.margin)||temporal.margin<0 ||
+    temporal.occlusionBridge!==undefined && typeof temporal.occlusionBridge!=="boolean" ||
     temporal.uncertaintyPx!==null && (!Number.isFinite(temporal.uncertaintyPx)||temporal.uncertaintyPx<0) ||
     temporal.anchorFrameIndex!==undefined && (!Number.isInteger(temporal.anchorFrameIndex)||temporal.anchorFrameIndex<0) ||
+    (temporal.anchorKind!==undefined || ["offline_pose_v3","offline_pose_v4"].includes(temporal.version) && temporal.orientationState==="estimated") &&
+      !["tail_silhouette","locomotion"].includes(temporal.anchorKind) ||
     temporal.orientationState==="estimated" && (!visual?.head || temporal.anchorFrameIndex===undefined || visual.orientationSource!=="bidirectional_recovery") ||
     temporal.orientationState==="unknown" && visual?.head!==null)) {
     throw new Error("Refinamento temporal de Campo Aberto inválido.");

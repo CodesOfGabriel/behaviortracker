@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../store/AppStore";
 import { BrandMark } from "./BrandMark";
-import { Badge } from "./ui/Badge";
+import { WindowChrome } from "./WindowChrome";
 import { cn } from "../lib/format";
 import { COLAB_PROFILE_ID, isTauriRuntime, publishColabSummary, type OAuthProfileSummary } from "../features/colab/connection";
 import type { AppRoute } from "../types";
@@ -41,7 +41,6 @@ function ColabAccountIndicator({ summary }: { summary: OAuthProfileSummary }) {
     };
   }, [open]);
 
-  if (!summary.connected) return null;
   const plan = colabPlan(summary.subscriptionTier);
 
   async function refresh() {
@@ -70,21 +69,20 @@ function ColabAccountIndicator({ summary }: { summary: OAuthProfileSummary }) {
 
   return (
     <div className="topbar-colab" ref={indicatorRef}>
-      <button type="button" className="topbar-colab-trigger" aria-label={`${plan}. Unidades totais e restantes indisponíveis pela API. Abrir detalhes.`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "topbar-colab-details" : undefined} onClick={() => { setOpen(value => !value); setError(null); }}>
-        <span className="topbar-colab-plan">{plan}</span>
-        <span className="topbar-colab-units">Total — <span aria-hidden="true">·</span> Restante —</span>
+      <button type="button" className="topbar-colab-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? "topbar-colab-details" : undefined} onClick={() => { setOpen(value => !value); setError(null); }}>
+        Informações do Colab
       </button>
       {open && <div className="topbar-colab-popover" id="topbar-colab-details" role="dialog" aria-label="Assinatura do Colab">
-        <strong>{plan}</strong>
-        <dl>
+        <strong>{summary.connected ? plan : "Conta do Colab desconectada"}</strong>
+        {summary.connected && <><dl>
           <div><dt>Unidades totais</dt><dd>—</dd></div>
           <div><dt>Unidades restantes</dt><dd>—</dd></div>
         </dl>
-        <p>A API oficial informa o plano, mas não fornece o total nem o saldo de unidades. Confira os valores atuais no Colab.</p>
+        <p>A API oficial informa o plano, mas não fornece o total nem o saldo de unidades. Confira os valores atuais no Colab.</p></>}
         {summary.providerError && <p className="topbar-colab-error" role="alert">{summary.providerError}</p>}
         {error && <p className="topbar-colab-error" role="alert">{error}</p>}
         <div className="topbar-colab-actions">
-          <button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={13} className={refreshing ? "login-spinner" : undefined} /> {refreshing ? "Atualizando…" : "Atualizar plano"}</button>
+          {summary.connected && <button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={13} className={refreshing ? "login-spinner" : undefined} /> {refreshing ? "Atualizando…" : "Atualizar plano"}</button>}
           <button type="button" onClick={() => void openColab()}>Abrir Colab <ExternalLink size={13} /></button>
         </div>
       </div>}
@@ -157,15 +155,19 @@ export function AppShell({ children, colabSummary, accountEmail, onLogout }: {
     }
   }
 
+  const desktop = isTauriRuntime();
+  const topbarInfo = <div className="topbar-info">
+    <span>Dados locais</span>
+    <ColabAccountIndicator summary={colabSummary} />
+  </div>;
+  const newExperiment = <button type="button" className="topbar-new" onClick={() => navigate({ name: "new-experiment" })}>
+    <Plus size={15} aria-hidden="true" /> Novo experimento
+  </button>;
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-row">
-          <BrandMark />
-          <div>
-            <div className="brand-name">Behavior Tracker</div>
-            <div className="brand-caption">Behavioral analysis</div>
-          </div>
+          <BrandMark size={26} />
         </div>
 
         <nav className="sidebar-nav" aria-label="Navegação principal">
@@ -218,14 +220,8 @@ export function AppShell({ children, colabSummary, accountEmail, onLogout }: {
 
       <div className="workspace">
         <header className="topbar">
-          <div className="mobile-brand"><BrandMark size={30} /><span>Behavior Tracker</span></div>
-          <div className="topbar-brand">Behavior Tracker</div>
-          <div className="topbar-spacer" />
-          <ColabAccountIndicator summary={colabSummary} />
-          <Badge tone="success" dot>Dados locais</Badge>
-          <button className="topbar-new" onClick={() => navigate({ name: "new-experiment" })}>
-            <Plus size={17} /> Novo experimento
-          </button>
+          {desktop ? <WindowChrome leading={topbarInfo}>{newExperiment}</WindowChrome>
+            : <div className="topbar-actions">{topbarInfo}{newExperiment}</div>}
         </header>
         <main className="main-content">{children}</main>
       </div>

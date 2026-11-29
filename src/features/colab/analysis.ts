@@ -235,7 +235,7 @@ export async function prepareColabVideo(experimentId: string, video: VideoMetada
   return { preparation, originalSha256 };
 }
 
-export type ColabVideoArtifact = { jobId: string; videoPath: string | null; videoError: string | null; needsActivityRebuild?: boolean };
+export type ColabVideoArtifact = { jobId: string; videoPath: string | null; previousVideoPath?: string | null; videoError: string | null; needsActivityRebuild?: boolean };
 export async function loadColabVideo(jobId: string) {
   const artifact = await invoke<ColabVideoArtifact>("get_colab_job_video", { jobId });
   return { ...artifact, videoUrl: artifact.videoPath ? convertFileSrc(artifact.videoPath) : null };

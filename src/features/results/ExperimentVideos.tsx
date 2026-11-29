@@ -1,66 +1,228 @@
-import { useEffect, useState } from "react";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Film, FolderOpen, Play, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
+import { sessionCache } from "../../lib/session-cache";
 import type { Experiment } from "../../types";
-import { loadColabVideo, loadRamArtifacts, rebuildColabActivityVideo } from "../colab/analysis";
-import { LocalAuditVideo } from "../local/LocalAuditVideo";
+import { loadColabVideo, rebuildColabActivityVideo } from "../colab/analysis";
+import { loadLocalAuditVideo } from "../local/api";
 import { runLabel, useExperimentRuns, type ExperimentRun } from "./experiment-runs";
 
-function ColabRunVideo({experiment,run}:{experiment:Experiment;run:ExperimentRun}) {
-  const [videos,setVideos]=useState<{url:string;name:string}[]>([]);
-  const [loading,setLoading]=useState(true);
-  const [error,setError]=useState<string|null>(null);
-  const [needsRebuild,setNeedsRebuild]=useState(false);
-  const [refresh,setRefresh]=useState(0);
-  const [working,setWorking]=useState(false);
-  const [actionError,setActionError]=useState<string|null>(null);
-  useEffect(()=>{
-    let live=true;setLoading(true);setError(null);
-    const load=async()=>{
-      if(experiment.testType==="radial_arm_maze"){
-        const files=await loadRamArtifacts(run.jobId);
-        return {videos:files.filter(file=>/\.mp4$/i.test(file.name)),needsRebuild:false,error:null};
-      }
-      const artifact=await loadColabVideo(run.jobId);
-      return {videos:artifact.videoUrl?[{url:artifact.videoUrl,name:`${run.jobId}-anotado.mp4`}]:[],needsRebuild:artifact.needsActivityRebuild??false,error:artifact.videoError};
+type SavedVideo = { url: string; fileName: string; title: string };
+type RunVideos = { videos: SavedVideo[]; message: string | null; needsUpdate: boolean };
+type Playback = { video: SavedVideo; label: string; poster?: string };
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const thumbnailQueue: Array<() => void> = [];
+let activeThumbnails = 0;
+
+function loadThumbnail(fileName: string) {
+  return new Promise<string>((resolve, reject) => {
+    const start = () => {
+      activeThumbnails++;
+      void invoke<string>("get_result_video_thumbnail", { fileName }).then(resolve, reject).finally(() => {
+        activeThumbnails--;
+        thumbnailQueue.shift()?.();
+      });
     };
-    void load().then(result=>{if(live){setVideos(result.videos);setNeedsRebuild(result.needsRebuild);setError(result.error);}})
-      .catch(reason=>{if(live){setVideos([]);setError(String(reason));}}).finally(()=>{if(live)setLoading(false);});
-    return()=>{live=false;};
-  },[experiment.testType,run.jobId,refresh]);
-  async function rebuild(){
-    if(experiment.testType!=="open_field")return;
-    setWorking(true);setActionError(null);
-    try{await rebuildColabActivityVideo(experiment.id,run.jobId,experiment.arena,experiment.video);setRefresh(value=>value+1);}
-    catch(reason){setActionError(String(reason));}finally{setWorking(false);}
-  }
-  async function download(video:{url:string;name:string}){
-    setWorking(true);setActionError(null);
-    try{const response=await fetch(video.url);if(!response.ok)throw new Error("O MP4 salvo não pôde ser lido.");
-      const url=URL.createObjectURL(await response.blob());const link=document.createElement("a");link.href=url;link.download=video.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }catch(reason){setActionError(String(reason));}finally{setWorking(false);}
-  }
-  return <section className="results-video-section" aria-label={`Vídeo ${runLabel(run)}`}>
-    <div className="results-video-heading"><div><h2>{runLabel(run)}</h2><p>MP4 desta execução do experimento.</p></div>
-      <Button variant="secondary" size="sm" disabled={loading||working} onClick={()=>setRefresh(value=>value+1)}>Recarregar</Button>
-      {needsRebuild&&experiment.testType==="open_field"&&<Button variant="secondary" size="sm" loading={working} onClick={()=>void rebuild()}>Atualizar MP4</Button>}
-    </div>
-    {needsRebuild&&experiment.testType==="open_field"&&<p>Atualize este MP4 para incluir o skeleton da análise local. A atualização usa o vídeo e as detecções salvas neste computador.</p>}
-    {loading?<p role="status">Carregando vídeo…</p>:videos.length? videos.map(video=><div key={video.name} className="rendered-run-video">
-      <div className="results-video-player"><video src={video.url} controls playsInline preload="none" aria-label={`MP4 ${runLabel(run)}`}
-        onError={()=>setActionError("O player não conseguiu reproduzir este MP4.")}/></div>
-      <Button variant="secondary" size="sm" disabled={working} onClick={()=>void download(video)}>Baixar MP4</Button>
-    </div>):<p>{error??"Esta execução não contém MP4 renderizado. Os dados permanecem disponíveis na aba Arquivos."}</p>}
-    {actionError&&<p role="alert">{actionError}</p>}
-  </section>;
+    if (activeThumbnails < 3) start();
+    else thumbnailQueue.push(start);
+  });
 }
 
-export function ExperimentVideos({experiment}:{experiment:Experiment}) {
-  const {runs,loading,error}=useExperimentRuns(experiment);
+function savedVideo(path: string, url: string, title: string): SavedVideo {
+  return { url, title, fileName: path.split(/[\\/]/).at(-1) ?? path };
+}
+
+async function localVideos(jobId: string, render = false): Promise<RunVideos> {
+  const artifact = await loadLocalAuditVideo(jobId, render);
+  return {
+    videos: artifact.videoPath && artifact.videoUrl
+      ? [savedVideo(artifact.videoPath, artifact.videoUrl, "Vídeo de auditoria")] : [],
+    message: artifact.videoError,
+    needsUpdate: artifact.needsRefresh ?? false,
+  };
+}
+
+async function colabVideos(jobId: string, refreshed = false): Promise<RunVideos> {
+  const artifact = await loadColabVideo(jobId);
+  const videos: SavedVideo[] = [];
+  if (artifact.videoPath && artifact.videoUrl) {
+    const url = refreshed ? artifact.videoUrl + `?v=${Date.now()}` : artifact.videoUrl;
+    const title = artifact.videoPath.endsWith("-dlc-activity.mp4") ? "Vídeo atualizado" : "Vídeo anotado";
+    videos.push(savedVideo(artifact.videoPath, url, title));
+  }
+  if (artifact.previousVideoPath) {
+    videos.push(savedVideo(artifact.previousVideoPath, convertFileSrc(artifact.previousVideoPath), "Versão inicial do Colab"));
+  }
+  return { videos, message: artifact.videoError, needsUpdate: artifact.needsActivityRebuild ?? false };
+}
+
+function VideoCard({ video, label, onPlay, action, updating }: {
+  video: SavedVideo;
+  label: string;
+  onPlay: (selection: Playback) => void;
+  action?: ReactNode;
+  updating?: boolean;
+}) {
+  const cover = useRef<HTMLButtonElement>(null);
+  const [poster, setPoster] = useState<string>();
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      // Deduplicate in-flight requests. Refresh on remount so the native cache
+      // can detect an MP4 that was replaced outside this tab.
+      void sessionCache.read(["video-poster", video.url], () => loadThumbnail(video.fileName), true)
+        .then(path => { if (live) setPoster(convertFileSrc(path)); })
+        .catch(() => { if (live) setPoster(undefined); });
+    };
+    const target = cover.current;
+    if (target && typeof IntersectionObserver !== "undefined") {
+      const observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        load();
+      }, { rootMargin: "160px" });
+      observer.observe(target);
+      return () => { live = false; observer.disconnect(); };
+    }
+    load();
+    return () => { live = false; };
+  }, [video.fileName, video.url]);
+
+  async function revealFile() {
+    setLocating(true);
+    setLocationError(null);
+    try {
+      await invoke("reveal_result_video", { fileName: video.fileName });
+    } catch (error) {
+      setLocationError(errorMessage(error));
+    } finally {
+      setLocating(false);
+    }
+  }
+
+  return <article className="video-gallery-card">
+    <button type="button" ref={cover} className="video-gallery-cover" aria-label={`Reproduzir ${video.title} · ${label}`}
+      onClick={() => onPlay({ video, label, poster })}>
+      {poster && <img src={poster} alt="" decoding="async" loading="lazy" onError={() => setPoster(undefined)} />}
+      <span className="video-gallery-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
+    </button>
+    <div className="video-gallery-card-body">
+      <h3>{video.title}</h3>
+      <p>{label}</p>
+      <div className="video-gallery-card-actions">
+        <Button variant="ghost" size="sm" icon={<FolderOpen size={14} aria-hidden="true" />} disabled={updating}
+          loading={locating} onClick={() => void revealFile()}>Localizar arquivo</Button>
+        {action}
+      </div>
+      {locationError && <p role="alert">{locationError}</p>}
+    </div>
+  </article>;
+}
+
+function RunVideoCards({ experiment, run, onPlay }: {
+  experiment: Experiment;
+  run: ExperimentRun;
+  onPlay: (selection: Playback) => void;
+}) {
+  const { engine, jobId } = run;
+  const colabUpdatedAt = run.colab?.updatedAt;
+  const [artifact, setArtifact] = useState<RunVideos>();
+  const [error, setError] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const request = useRef(0);
+  const label = runLabel(run);
+  const local = engine === "opencv";
+
+  useEffect(() => {
+    const version = ++request.current;
+    setError(null);
+    void (local ? localVideos(jobId) : colabVideos(jobId))
+      .then(item => { if (request.current === version) setArtifact(item); })
+      .catch(reason => { if (request.current === version) setError(errorMessage(reason)); });
+    return () => { request.current++; };
+  }, [local, jobId, colabUpdatedAt, retry]);
+
+  async function update() {
+    const version = ++request.current;
+    setUpdating(true);
+    setError(null);
+    try {
+      let item: RunVideos;
+      if (local) item = await localVideos(jobId, true);
+      else {
+        if (experiment.testType !== "open_field") return;
+        await rebuildColabActivityVideo(experiment.id, jobId, experiment.arena, experiment.video);
+        item = await colabVideos(jobId, true);
+      }
+      if (!item.videos.length) throw new Error(item.message ?? "O MP4 atualizado não ficou disponível.");
+      if (request.current === version) setArtifact(item);
+    } catch (error) {
+      if (request.current === version) setError(errorMessage(error));
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  const hasVideo = !!artifact?.videos.length;
+  const canUpdate = local || (experiment.testType === "open_field" && artifact?.needsUpdate);
+  const updateButton = (hasVideo || artifact) && canUpdate
+    ? <Button variant="ghost" size="sm" loading={updating} onClick={() => void update()}>
+      {updating ? "Renderizando…" : hasVideo || !local ? "Atualizar MP4" : "Gerar MP4"}
+    </Button> : null;
+
+  if (!artifact?.videos.length) return <article className="video-gallery-card video-gallery-unavailable">
+    <div className="video-gallery-unavailable-cover" aria-hidden="true"><Film size={26} /></div>
+    <div className="video-gallery-card-body">
+      <h3>{error || artifact ? "Vídeo indisponível" : "Consultando vídeo…"}</h3>
+      <p>{label}</p>
+      {(error || artifact) && <p role={error ? "alert" : undefined}>{error ?? artifact?.message ?? "Esta execução ainda não tem um MP4 salvo."}</p>}
+      {updateButton ?? (error && <Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>Tentar novamente</Button>)}
+    </div>
+  </article>;
+
+  return artifact.videos.map((video, index) => <VideoCard key={video.url} video={video} label={label} onPlay={onPlay} updating={updating}
+    action={index === 0 && <>{updateButton}{error && <p role="alert">{error}</p>}</>} />);
+}
+
+export function ExperimentVideos({ experiment }: { experiment: Experiment }) {
+  const { runs, loading, error } = useExperimentRuns(experiment);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [playback, setPlayback] = useState<Playback | null>(null);
+  const [playbackError, setPlaybackError] = useState(false);
+
+  function play(selection: Playback) {
+    setPlaybackError(false);
+    setPlayback(selection);
+    dialog.current?.showModal?.();
+  }
+
   return <div className="experiment-videos" aria-label="Vídeos das análises do experimento">
-    <div className="results-video-heading"><div><h2>Vídeos do experimento</h2><p>{experiment.title} · {runs.length} {runs.length===1?"execução disponível":"execuções disponíveis"}. Cada vídeo conserva as anotações da sua execução.</p></div></div>
-    {loading&&<p role="status">Carregando histórico de vídeos…</p>}
-    {error&&<p role="alert">{error}</p>}
-    {!loading&&!runs.length&&<section className="panel protocol-result-panel"><p>Nenhuma análise concluída neste experimento.</p></section>}
-    {runs.map(run=>run.engine==="opencv"?<LocalAuditVideo key={run.key} jobId={run.jobId} protocol={experiment.testType==="forced_swim"?"presence":"tracking"} title={runLabel(run)}/>:<ColabRunVideo key={run.key} experiment={experiment} run={run}/>)}
+    <header className="video-gallery-heading">
+      <h2>Vídeos do experimento</h2>
+      {!loading && runs.length > 0 && <p>{runs.length} {runs.length === 1 ? "execução" : "execuções"}</p>}
+    </header>
+    {loading && <p role="status">Carregando histórico de vídeos…</p>}
+    {error && <p role="alert">{error}</p>}
+    {!loading && !runs.length && <section className="panel protocol-result-panel"><p>Nenhuma análise concluída neste experimento.</p></section>}
+    <div className="video-gallery-grid">
+      {runs.map(run => <RunVideoCards key={run.key} experiment={experiment} run={run} onPlay={play} />)}
+    </div>
+    <dialog ref={dialog} className="video-gallery-dialog" aria-label="Reprodução do vídeo" onClose={() => setPlayback(null)}>
+      {playback && <>
+        <header>
+          <div><h3>{playback.video.title}</h3><p>{playback.label}</p></div>
+          <Button type="button" variant="ghost" size="sm" aria-label="Fechar vídeo" onClick={() => dialog.current?.close()}><X size={19} /></Button>
+        </header>
+        <video key={playback.video.url} src={playback.video.url} poster={playback.poster} controls playsInline autoPlay
+          preload="auto" aria-label={`MP4 ${playback.label}`} onError={() => setPlaybackError(true)} />
+        {playbackError && <p role="alert">O player não conseguiu reproduzir este MP4. Volte à galeria para localizar o arquivo ou atualizar o vídeo.</p>}
+      </>}
+    </dialog>
   </div>;
 }

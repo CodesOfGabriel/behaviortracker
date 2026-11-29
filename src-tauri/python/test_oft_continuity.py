@@ -91,13 +91,15 @@ class ContinuityTests(unittest.TestCase):
             missing=dict(frameIndex=i,timestampSec=i/20,source='predicted',status='missing',reason='no_contour')
             with patch('oft_continuity.cv.calcOpticalFlowPyrLK',return_value=(None,None,None)):
                 estimate=tracker.update(image,missing)['visualization']
-            self.assertEqual(estimate['source'],'held_estimate')
-            self.assertEqual(len(estimate['points']),7)
-            self.assertIsNotNone(estimate['box'])
+            if i<=5:
+                self.assertEqual(estimate['source'],'held_estimate')
+                self.assertEqual(len(estimate['points']),7)
+            else:
+                self.assertEqual(estimate['state'],'unavailable')
+                self.assertEqual(estimate['points'],[])
+            self.assertIsNone(estimate['head'])
+            self.assertIsNone(estimate['tailBase'])
             self.assertFalse(estimate['metricEligible'])
-            self.assertGreater(estimate['ageSec'],0)
-        self.assertGreater(estimate['ageSec'],1)
-        self.assertLess(estimate['supportScore'],.15)
 
     def test_display_never_extends_past_researcher_intervention(self):
         image,box,bg,_=animal();row=observed(image,box,bg)

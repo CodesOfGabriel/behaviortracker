@@ -22,6 +22,7 @@ const MCP_ENDPOINT: &str = "https://colaboratory.googleapis.com/mcp";
 const LOCAL_CHUNK_LIMIT: usize = 8 * 1024 * 1024;
 const REMOTE_CHUNK_SIZE: usize = 1024 * 1024;
 const FAST_REMOTE_CHUNK_SIZE: usize = 4 * 1024 * 1024;
+const VIDEO_UPLOAD_WORKERS: usize = 3;
 const MAX_VIDEO_SIZE: i64 = 20 * 1024 * 1024 * 1024;
 const MAX_EXECUTION_ATTEMPTS: usize = 5;
 const BACKGROUND_POLL_INTERVAL_SECS: u64 = 12;
@@ -1174,16 +1175,43 @@ fn upload_video(
     local_path: &Path,
     remote_file: &str,
     size: i64,
+    stages: (&str, i64, i64),
 ) -> CommandResult<()> {
-    match upload_video_chunks(app, job_id, connection, local_path, remote_file, size, FAST_REMOTE_CHUNK_SIZE) {
+    match upload_video_chunks(app, job_id, connection, local_path, remote_file, size, FAST_REMOTE_CHUNK_SIZE, stages) {
         Ok(()) => Ok(()),
-        Err(error) if ["HTTP 408", "HTTP 413", "HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504", "Falha de rede durante o upload"].iter().any(|code| error.contains(code)) => {
-            update_job(app, job_id, "running", "uploading", 20,
+        Err(error) if retryable_upload_error(&error) || error.contains("HTTP 413") => {
+            update_job(app, job_id, "running", stages.0, stages.1,
                 "O proxy não aceitou blocos de 4 MiB · reiniciando o arquivo com blocos de 1 MiB")?;
-            upload_video_chunks(app, job_id, connection, local_path, remote_file, size, REMOTE_CHUNK_SIZE)
+            upload_video_chunks(app, job_id, connection, local_path, remote_file, size, REMOTE_CHUNK_SIZE, stages)
         }
         Err(error) => Err(error),
     }
+}
+
+const VIDEO_UPLOAD_STAGE: (&str, i64, i64) = ("uploading", 20, 45);
+const MODEL_UPLOAD_STAGE: (&str, i64, i64) = ("environment_check", 50, 51);
+
+fn retryable_upload_error(error: &str) -> bool {
+    ["HTTP 408", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Falha de rede durante o upload"]
+        .iter().any(|code| error.contains(code))
+}
+
+fn upload_message(name: &str, sent: u64, size: u64, elapsed: Duration) -> String {
+    let mib = 1024. * 1024.;
+    let sent_mib = sent as f64 / mib;
+    let speed = sent_mib / elapsed.as_secs_f64().max(0.01);
+    format!("Enviando {name} ao Colab · {sent_mib:.1} / {:.1} MiB · {speed:.1} MiB/s", size as f64 / mib)
+}
+
+fn put_video_part(client: &Client, connection: &ConnectionInfo, remote: &str, bytes: &[u8]) -> CommandResult<()> {
+    let model = json!({"type": "file", "format": "base64", "content": STANDARD.encode(bytes)});
+    for delay in [400, 800] {
+        match put_jupyter_model(client, connection, remote, &model) {
+            Err(error) if retryable_upload_error(&error) => thread::sleep(Duration::from_millis(delay)),
+            result => return result,
+        }
+    }
+    put_jupyter_model(client, connection, remote, &model)
 }
 
 fn upload_video_chunks(
@@ -1194,16 +1222,21 @@ fn upload_video_chunks(
     remote_file: &str,
     size: i64,
     chunk_size: usize,
+    stages: (&str, i64, i64),
 ) -> CommandResult<()> {
     let client = api_client()?;
     let mut file = File::open(local_path)
         .map_err(|_| "O vídeo temporário não está mais disponível.".to_string())?;
+    if size <= 0 || file.metadata().map_err(|_| "Não foi possível consultar o arquivo.")?.len() != size as u64 {
+        return Err("O arquivo mudou de tamanho antes do envio.".into());
+    }
     let mut buffer = vec![0_u8; chunk_size];
     let mut sent = 0_i64;
     let mut chunk_number = 1_i64;
     let chunked = size > chunk_size as i64;
     let display_name = remote_file.rsplit('/').next().unwrap_or("arquivo");
     let mut last_percent = -1;
+    let started = Instant::now();
     loop {
         let read = file
             .read(&mut buffer)
@@ -1228,17 +1261,15 @@ fn upload_video_chunks(
             continue;
         }
         last_percent = percent;
-        let progress = 20 + ((sent as f64 / size as f64) * 25.0).round() as i64;
+        let (stage, start, end) = stages;
+        let progress = start + (sent * (end - start) / size);
         update_job(
             app,
             job_id,
             "running",
-            "uploading",
+            stage,
             progress,
-            &format!(
-                "Enviando {display_name} ao Colab · {}%",
-                ((sent * 100) / size).min(100)
-            ),
+            &upload_message(display_name, sent as u64, size as u64, started.elapsed()),
         )?;
     }
     if sent != size {
@@ -1247,10 +1278,144 @@ fn upload_video_chunks(
     Ok(())
 }
 
-fn reuse_cached_video(app: &AppHandle, job: &str, session: &str, video: &str, digest: &str) -> Result<bool, AnalysisFailure> {
+fn transfer_video_parts(
+    local_path: &Path,
+    size: u64,
+    part_size: usize,
+    send: impl Fn(usize, &[u8]) -> CommandResult<()> + Sync,
+    mut progress: impl FnMut(u64) -> CommandResult<()>,
+) -> CommandResult<usize> {
+    let mut file = File::open(local_path).map_err(|_| "A cópia do vídeo saiu do cache local.")?;
+    if file.metadata().map_err(|_| "Não foi possível consultar a cópia do vídeo.")?.len() != size {
+        return Err("A cópia do vídeo mudou de tamanho antes do envio.".into());
+    }
+    let mut sent = 0;
+    let mut index = 0;
+    let mut buffer: [Vec<u8>; VIDEO_UPLOAD_WORKERS] = std::array::from_fn(|_| Vec::with_capacity(part_size));
+    while sent < size {
+        let mut pending = sent;
+        let mut count = 0;
+        for bytes in &mut buffer {
+            if pending == size { break; }
+            let length = (size - pending).min(part_size as u64) as usize;
+            bytes.resize(length, 0);
+            file.read_exact(bytes).map_err(|_| "Falha ao ler a cópia durante o envio.")?;
+            pending += length as u64;
+            count += 1;
+        }
+        thread::scope(|scope| {
+            let requests: Vec<_> = buffer[..count].iter().enumerate().map(|(offset, bytes)| {
+                let send = &send;
+                let part = index + offset;
+                scope.spawn(move || send(part, bytes))
+            }).collect();
+            // Keep every request joined before cleanup or sequential fallback.
+            let mut result = Ok(());
+            for request in requests {
+                let completed = request.join().unwrap_or_else(|_| Err("Envio de parte interrompido.".into()));
+                result = result.and(completed);
+            }
+            result
+        })?;
+        index += count;
+        sent = pending;
+        progress(sent)?;
+    }
+    Ok(index)
+}
+
+fn assemble_video_parts_code(path: &str, prefix: &str, count: usize, size: u64, digest: &str) -> String {
+    format!(r#"import hashlib, os
+from pathlib import Path
+target = Path({path:?})
+partial = target.with_suffix(target.suffix + '.uploading')
+h = hashlib.sha256()
+total = 0
+def already_verified():
+    if target.with_name('{prefix}-000000').exists() or not target.is_file() or target.stat().st_size != {size}:
+        return False
+    previous = hashlib.sha256()
+    with target.open('rb') as source:
+        for data in iter(lambda: source.read(1048576), b''):
+            previous.update(data)
+    return previous.hexdigest() == {digest:?}
+
+try:
+    if not already_verified():
+        with partial.open('wb') as output:
+            for i in range({count}):
+                part = target.with_name(f'{prefix}-{{i:06d}}')
+                with part.open('rb') as source:
+                    for data in iter(lambda: source.read(1048576), b''):
+                        output.write(data)
+                        h.update(data)
+                        total += len(data)
+                part.unlink()
+        if total != {size} or h.hexdigest() != {digest:?}:
+            raise RuntimeError('O vídeo remontado diverge da cópia enviada.')
+        os.replace(partial, target)
+    print('BEHAVETRACKER_VIDEO_OK')
+finally:
+    partial.unlink(missing_ok=True)
+    for part in target.parent.glob('{prefix}-*'):
+        part.unlink(missing_ok=True)
+"#)
+}
+
+struct PreparedVideoUpload<'a> {
+    local_path: &'a Path,
+    remote_path: &'a str,
+    runtime_path: &'a str,
+    label: &'a str,
+    size: i64,
+    digest: &'a str,
+}
+
+fn upload_prepared_video(
+    app: &AppHandle, job: &str, connection: &ConnectionInfo, session: &str, video: PreparedVideoUpload<'_>,
+) -> Result<bool, AnalysisFailure> {
+    let sequential = || upload_video(app, job, connection, video.local_path, video.remote_path, video.size, VIDEO_UPLOAD_STAGE);
+    if video.size < (4 * FAST_REMOTE_CHUNK_SIZE) as i64 {
+        sequential()?;
+        return Ok(false);
+    }
+
+    let prefix = format!("bt-video-{}", new_uuid_v4());
+    let directory = video.remote_path.rsplit_once('/').ok_or("Pasta de upload inválida.")?.0;
+    let client = api_client()?;
+    let size = video.size as u64;
+    let started = Instant::now();
+    let transfer = transfer_video_parts(video.local_path, size, FAST_REMOTE_CHUNK_SIZE, |index, bytes|
+        put_video_part(&client, connection, &format!("{directory}/{prefix}-{index:06}"), bytes), |sent| {
+        update_job(app, job, "running", "uploading", 20 + (sent * 25 / size) as i64,
+            &upload_message(video.label, sent, size, started.elapsed()))
+    });
+    let token = google_access_token(app, PROFILE_ID)?;
+    match transfer {
+        Ok(count) => {
+            update_job(app, job, "running", "verifying", 47, "Remontando e conferindo o vídeo recebido no Colab")?;
+            let code = assemble_video_parts_code(video.runtime_path, &prefix, count, size, video.digest);
+            match execute_job_code(app, job, &token, session, &code) {
+                Ok(result) if result["stdout"].as_str().unwrap_or("").contains("BEHAVETRACKER_VIDEO_OK") => return Ok(true),
+                Err(error) if error.preserve_session => return Err(error),
+                _ => {}
+            }
+        }
+        Err(error) if retryable_upload_error(&error) || error.starts_with("O Jupyter recusou o upload") => {}
+        Err(error) => return Err(error.into()),
+    }
+    let cleanup = format!("from pathlib import Path\nfor part in Path({:?}).parent.glob('{prefix}-*'):\n    part.unlink(missing_ok=True)", video.runtime_path);
+    let _ = execute_job_code(app, job, &token, session, &cleanup);
+    update_job(app, job, "running", "uploading", 20,
+        "Envio paralelo indisponível neste runtime · usando a transferência compatível")?;
+    sequential()?;
+    Ok(false)
+}
+
+fn reuse_cached_video(app: &AppHandle, job: &str, session: &str, video: &str, size: i64, digest: &str) -> Result<bool, AnalysisFailure> {
     let cache = format!("/content/behavetracker/videos/{digest}");
     let code = format!(
-        "import hashlib,os,shutil\nfrom pathlib import Path\nsrc=Path({cache:?});dst=Path({video:?})\nif src.is_file():\n    h=hashlib.sha256()\n    with src.open('rb') as f:\n        for block in iter(lambda:f.read(1048576),b''): h.update(block)\n    if h.hexdigest()=={digest:?}:\n        dst.parent.mkdir(parents=True,exist_ok=True)\n        dst.unlink(missing_ok=True)\n        try: os.link(src,dst)\n        except OSError: shutil.copyfile(src,dst)\n        print('BEHAVETRACKER_VIDEO_CACHED')"
+        "import hashlib,os,shutil\nfrom pathlib import Path\nsrc=Path({cache:?});dst=Path({video:?})\nif src.is_file() and src.stat().st_size == {size}:\n    h=hashlib.sha256()\n    with src.open('rb') as f:\n        for block in iter(lambda:f.read(1048576),b''): h.update(block)\n    if h.hexdigest()=={digest:?}:\n        dst.parent.mkdir(parents=True,exist_ok=True)\n        dst.unlink(missing_ok=True)\n        try: os.link(src,dst)\n        except OSError: shutil.copyfile(src,dst)\n        if dst.stat().st_size == {size}: print('BEHAVETRACKER_VIDEO_CACHED')"
     );
     let result = execute_job_code(app, job, &google_access_token(app, PROFILE_ID)?, session, &code)?;
     Ok(result["stdout"].as_str().unwrap_or("").contains("BEHAVETRACKER_VIDEO_CACHED"))
@@ -2498,20 +2663,20 @@ fn upload_hybrid_bundle(
         if !response["stdout"].as_str().unwrap_or("").contains("BEHAVETRACKER_HYBRID_CACHED") {
             if release_available {
                 let task = release_model_task(&filename).ok_or("Arquivo desconhecido na release do modelo")?;
-                update_job(app, job, "running", "uploading", 20,
+                update_job(app, job, "running", "environment_check", 50,
                     &format!("Preparando {filename} verificado diretamente no Colab"))?;
                 let code = release_model_code(&filename, &destination, size as u64, &digest);
                 match run_background_task(app, job, session, &format!("/content/behavetracker/{job}"), task, &code) {
                     Ok(()) => {
                         verify_remote_file(app, job, session, &destination, &digest)?;
-                        update_job(app, job, "running", "uploading", 20,
+                        update_job(app, job, "running", "environment_check", 50,
                             &format!("{filename} baixado e validado no Colab · SHA-256 confirmado"))?;
                         continue;
                     }
                     Err(error) if error.preserve_session => return Err(error),
                     Err(error) => {
                         release_available = false;
-                        update_job(app, job, "running", "uploading", 20,
+                        update_job(app, job, "running", "environment_check", 50,
                             &format!("Download da release indisponível para {filename} ({}) · usando o envio local", error.message.chars().take(180).collect::<String>()))?;
                     }
                 }
@@ -2520,15 +2685,15 @@ fn upload_hybrid_bundle(
                 .map(|(_, path)| path).ok_or_else(|| format!("Não foi possível obter {filename} da release. Confira a rede do Colab ou importe o bundle verificado para envio local."))?;
             let local = Path::new(path);
             validate_hybrid_file(local, filename, bundle_id)?;
-            update_job(app, job, "running", "uploading", 20,
+            update_job(app, job, "running", "environment_check", 50,
                 &format!("Enviando {filename} do bundle {bundle_id} ao Colab"))?;
             let mut retried = false;
             loop {
-                match upload_video(app, job, &upload_connection, local, &remote, size) {
+                match upload_video(app, job, &upload_connection, local, &remote, size, MODEL_UPLOAD_STAGE) {
                     Ok(()) => break,
                     Err(error) if !retried && error.contains("HTTP 404") => {
                         retried = true;
-                        update_job(app, job, "running", "uploading", 20,
+                        update_job(app, job, "running", "environment_check", 50,
                             &format!("A rota do Jupyter falhou durante {filename}; renovando a conexão da mesma GPU"))?;
                         let runtime_name = session.split("/sessions/").next().ok_or("Sessão Colab inválida")?;
                         let token = google_access_token(app, PROFILE_ID)?;
@@ -2668,12 +2833,12 @@ fn ensure_remote_model(app:&AppHandle,job:&str,session:&str,connection:&Connecti
     let cache_check=format!("import hashlib\nfrom pathlib import Path\np=Path({destination:?})\np.parent.mkdir(parents=True,exist_ok=True)\nh=hashlib.sha256()\nif p.is_file():\n    with p.open('rb') as f:\n        for b in iter(lambda:f.read(1048576),b''): h.update(b)\nif p.is_file() and h.hexdigest()=={digest:?}: print('BEHAVETRACKER_MODEL_CACHED')");
     let response=execute_job_code(app,job,&google_access_token(app,PROFILE_ID)?,session,&cache_check)?;
     if response["stdout"].as_str().unwrap_or("").contains("BEHAVETRACKER_MODEL_CACHED"){
-        update_job(app,job,"running","uploading",45,"Reutilizando o checkpoint personalizado já verificado neste runtime")?;
+        update_job(app,job,"running","environment_check",50,"Reutilizando o checkpoint personalizado já verificado neste runtime")?;
         return Ok(Some(destination));
     }
-    update_job(app,job,"running","uploading",45,"Enviando a versão congelada do modelo personalizado")?;
+    update_job(app,job,"running","environment_check",50,"Enviando a versão congelada do modelo personalizado")?;
     let parent=remote_directory.rsplit_once('/').map(|(parent,_)|parent).ok_or("Pasta remota inválida")?;
-    upload_video(app,job,connection,&path,&format!("{parent}/models/{digest}.pt"),fs::metadata(&path).map_err(|_|"Modelo indisponível")?.len() as i64)?;
+    upload_video(app,job,connection,&path,&format!("{parent}/models/{digest}.pt"),fs::metadata(&path).map_err(|_|"Modelo indisponível")?.len() as i64, MODEL_UPLOAD_STAGE)?;
     verify_remote_file(app,job,session,&destination,&digest)?;Ok(Some(destination))
 }
 fn verify_remote_file(app:&AppHandle,job:&str,session:&str,path:&str,digest:&str)->Result<(),AnalysisFailure>{
@@ -2705,7 +2870,7 @@ fn run_training(app:AppHandle,job:&str,dataset:&Path,digest:&str,epochs:u32)->Co
         update_job(&app,job,"running","gpu_ready",18,&format!("{} encontrada · sessão de treinamento pronta",workspace_gpu(&workspace)?))?;
         let relative=resolve_jupyter_workspace(&connection,&directory,job)?;
         update_job(&app,job,"running","uploading",20,"Enviando somente exemplos humanos revisados e suas imagens")?;
-        upload_video(&app,job,&connection,dataset,&format!("{relative}/dataset.jsonl"),fs::metadata(dataset).map_err(|_|"Snapshot indisponível")?.len() as i64)?;
+        upload_video(&app,job,&connection,dataset,&format!("{relative}/dataset.jsonl"),fs::metadata(dataset).map_err(|_|"Snapshot indisponível")?.len() as i64, VIDEO_UPLOAD_STAGE)?;
         update_job(&app,job,"running","verifying",47,"Conferindo integridade do snapshot no Colab")?;
         verify_remote_file(&app,job,&session,&format!("{directory}/dataset.jsonl"),digest)?;
         update_job(&app,job,"running","video_ready",50,"Dataset recebido e SHA-256 confirmado")?;
@@ -2757,14 +2922,15 @@ fn run_analysis(
     let preparation_started = Instant::now();
     prepare_tables(&app)?;
     update_job(&app, &job_id, "running", "authorizing", 2, "Conferindo o vídeo preparado para a análise")?;
-    let upload_id = if let Some(range) = &diagnostic {
+    let (upload_id, video_label) = if let Some(range) = &diagnostic {
         let clip = crate::video::prepare_diagnostic_video(&app, &upload_id, &job_id, range.start_sec, range.end_sec, workload.width, workload.height)?;
         update_job(&app, &job_id, "running", "authorizing", 3, "Trecho curto preparado e pixels conferidos; o vídeo completo não será enviado")?;
-        clip
+        (clip, "o trecho preparado")
     } else {
         let preparation = crate::video::prepare_staged_video_with_policy(&app, &upload_id, workload.width, workload.height, fst.is_some() || ram.is_some())?;
         update_job(&app, &job_id, "running", "authorizing", 3, &format!("{} · {} → {} bytes", preparation.message, preparation.original_bytes, preparation.upload_bytes))?;
-        preparation.upload_id
+        let label = if preparation.status == "optimized" { "a cópia otimizada" } else { "o vídeo original" };
+        (preparation.upload_id, label)
     };
     let runtime_workload = AnalysisWorkload { duration_sec: diagnostic.as_ref().map_or(workload.duration_sec, |range| range.end_sec - range.start_sec), ..workload };
     let (local_path, original_filename, size, sha256, ready): (
@@ -2884,26 +3050,19 @@ fn run_analysis(
             &app,
             &job_id,
             "running",
-            "uploading",
-            19,
+            "workspace",
+            18,
             "Confirmando a pasta do vídeo entre a API de upload e a sessão Python",
         )?;
         let remote_directory =
             resolve_jupyter_workspace(&connection, &absolute_directory, &job_id)?;
-        let models_started = Instant::now();
-        let hybrid_models = if engine_id == "wistar_superanimal_hybrid_v1" || ram.is_some() {
-            upload_hybrid_bundle(&app, &job_id, &connection, &session, &remote_directory, model_bundle_id.as_deref(), ram.is_none())?
-        } else {
-            None
-        };
-        if hybrid_models.is_some() { record_timing(&app, &job_id, "modelos", models_started); }
         update_job(
             &app,
             &job_id,
             "running",
             "uploading",
             20,
-            "Pasta compartilhada confirmada · enviando o vídeo ao Colab",
+            &format!("Enviando {video_label} ao Colab · {:.1} MiB", size as f64 / (1024. * 1024.)),
         )?;
         let remote_video = format!(
             "{remote_directory}/input{}",
@@ -2911,37 +3070,30 @@ fn run_analysis(
         );
         let video_digest = sha256.as_deref().ok_or("SHA-256 do vídeo indisponível")?;
         let video_started = Instant::now();
-        if reuse_cached_video(&app, &job_id, &session, &absolute_video, video_digest)? {
+        let reused_video = reuse_cached_video(&app, &job_id, &session, &absolute_video, size, video_digest)?;
+        let verified_during_upload = if reused_video {
             update_job(&app, &job_id, "running", "uploading", 45,
                 "Vídeo idêntico encontrado e conferido no runtime · reutilizando sem upload")?;
+            true
         } else {
-            upload_video(&app, &job_id, &connection, Path::new(&local_path), &remote_video, size)?;
+            upload_prepared_video(&app, &job_id, &connection, &session, PreparedVideoUpload {
+                local_path: Path::new(&local_path), remote_path: &remote_video, runtime_path: &absolute_video,
+                label: video_label, size, digest: video_digest,
+            })?
+        };
+        if !verified_during_upload {
+            update_job(&app, &job_id, "running", "verifying", 47, "Validando o vídeo dentro do runtime")?;
+            let verification = format!(
+                "import hashlib\nfrom pathlib import Path\np=Path({absolute_video:?})\nif not p.is_file():\n    raise RuntimeError('O runtime perdeu o vídeo após o envio. A sessão pode ter reiniciado. Inicie a análise novamente.')\nif p.stat().st_size != {size}:\n    raise RuntimeError('O vídeo recebido está incompleto: tamanho diferente da cópia enviada.')\nh=hashlib.sha256()\nwith p.open('rb') as f:\n    for b in iter(lambda:f.read(1048576), b''): h.update(b)\nif h.hexdigest() != {video_digest:?}:\n    raise RuntimeError('O vídeo recebido não corresponde à cópia enviada: SHA-256 diferente.')\nprint('BEHAVETRACKER_VIDEO_OK')",
+            );
+            let verified = execute_job_code(&app, &job_id, &access_token, &session, &verification)?;
+            if !verified["stdout"].as_str().unwrap_or("").contains("BEHAVETRACKER_VIDEO_OK") {
+                return Err("O Colab não confirmou a integridade do vídeo enviado.".into());
+            }
         }
-        let custom_model=if fst.is_some() || ram.is_some() { None } else { ensure_remote_model(&app,&job_id,&session,&connection,&remote_directory,&absolute_directory)? };
-        update_job(
-            &app,
-            &job_id,
-            "running",
-            "verifying",
-            47,
-            "Validando o vídeo dentro do runtime",
-        )?;
-        let verification = format!(
-            "import hashlib\nfrom pathlib import Path\np=Path({:?})\nif not p.is_file():\n    raise RuntimeError('O runtime perdeu o vídeo após o envio. A sessão pode ter reiniciado. Inicie a análise novamente.')\nif p.stat().st_size != {}:\n    raise RuntimeError('O vídeo recebido está incompleto ou foi alterado: tamanho diferente do original.')\nh=hashlib.sha256()\nwith p.open('rb') as f:\n    for b in iter(lambda:f.read(1048576), b''): h.update(b)\nif h.hexdigest() != {:?}:\n    raise RuntimeError('O vídeo recebido não corresponde ao original: SHA-256 diferente.')\nprint('BEHAVETRACKER_VIDEO_OK')",
-            absolute_video,
-            size,
-            video_digest
-        );
-        let verified = execute_job_code(&app, &job_id, &access_token, &session, &verification)?;
-        if !verified
-            .get("stdout")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .contains("BEHAVETRACKER_VIDEO_OK")
-        {
-            return Err("O Colab não confirmou a integridade do vídeo enviado.".into());
+        if !reused_video {
+            let _ = cache_verified_video(&app, &job_id, &session, &absolute_video, video_digest);
         }
-        let _ = cache_verified_video(&app, &job_id, &session, &absolute_video, video_digest);
         record_timing(&app, &job_id, "vídeo até SHA-256 remoto", video_started);
         update_job(
             &app,
@@ -2951,6 +3103,15 @@ fn run_analysis(
             50,
             "Vídeo recebido e validado · tamanho e SHA-256 conferem",
         )?;
+
+        let models_started = Instant::now();
+        let hybrid_models = if engine_id == "wistar_superanimal_hybrid_v1" || ram.is_some() {
+            upload_hybrid_bundle(&app, &job_id, &connection, &session, &remote_directory, model_bundle_id.as_deref(), ram.is_none())?
+        } else {
+            None
+        };
+        if hybrid_models.is_some() { record_timing(&app, &job_id, "modelos", models_started); }
+        let custom_model=if fst.is_some() || ram.is_some() { None } else { ensure_remote_model(&app,&job_id,&session,&connection,&remote_directory,&absolute_directory)? };
 
         if fst.is_some() { prepare_fst_environment(&app, &job_id, &session, &absolute_directory)?; }
         else if custom_model.is_some(){prepare_custom_environment(&app,&job_id,&session,&absolute_directory)?;}else if engine_id == "wistar_superanimal_hybrid_v1" || ram.is_some() { prepare_hybrid_environment(&app, &job_id, &session, &absolute_directory)?; } else {prepare_environment(&app, &job_id, &session, &absolute_directory)?;}
@@ -3466,7 +3627,12 @@ pub fn get_colab_diagnostic_result(app: AppHandle, job_id: String) -> CommandRes
 }
 
 #[tauri::command]
-pub fn get_colab_job_video(app: AppHandle, job_id: String) -> CommandResult<Value> {
+pub async fn get_colab_job_video(app: AppHandle, job_id: String) -> CommandResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || colab_job_video(app, job_id))
+        .await.map_err(|_| "Consulta de vídeo interrompida".to_string())?
+}
+
+fn colab_job_video(app: AppHandle, job_id: String) -> CommandResult<Value> {
     validate_local_id(&job_id, "Job")?;
     prepare_tables(&app)?;
     let connection = open_database(&app)?;
@@ -3483,7 +3649,11 @@ pub fn get_colab_job_video(app: AppHandle, job_id: String) -> CommandResult<Valu
         });
     if status == "succeeded" && repaired.is_file() {
         let needs_rebuild = supports_skeleton_rebuild && !has_current_skeleton_video(&directory, &job_id, &repaired);
-        return Ok(json!({"jobId": job_id, "videoPath": repaired, "videoError": null, "needsActivityRebuild": needs_rebuild}));
+        let original = directory.join(format!("{job_id}-dlc.mp4"));
+        let original = original.metadata().ok().is_some_and(|metadata| metadata.is_file() && metadata.len() > 0)
+            .then_some(original);
+        return Ok(json!({"jobId": job_id, "videoPath": repaired, "previousVideoPath": original,
+            "videoError": null, "needsActivityRebuild": needs_rebuild}));
     }
     let artifact: Option<(Option<String>, Option<String>)> = connection.query_row(
         "SELECT labeled_video_path,video_error FROM colab_job_artifacts WHERE job_id = ?1", [&job_id], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -3508,7 +3678,7 @@ pub fn get_colab_job_video(app: AppHandle, job_id: String) -> CommandResult<Valu
 fn has_current_skeleton_video(directory: &Path, job_id: &str, target: &Path) -> bool {
     let Some(marker) = fs::read(directory.join(format!("{job_id}-video_artifact.json"))).ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else { return false; };
-    marker["available"] == true && marker["visualization"]["version"] == "oft-layered-video-8"
+    marker["available"] == true && marker["visualization"]["version"] == "oft-layered-video-11"
         && marker["filename"].as_str() == target.file_name().and_then(|name| name.to_str())
         && target.metadata().ok().is_some_and(|meta| meta.is_file() && meta.len() > 0 && Some(meta.len()) == marker["sizeBytes"].as_u64())
 }
@@ -3685,6 +3855,78 @@ mod tests {
     }
 
     #[test]
+    fn parallel_video_parts_reassemble_and_reject_corruption() {
+        let directory = std::env::temp_dir().join(format!("behavetracker-transfer-{}", super::new_uuid_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let source = directory.join("prepared.mp4");
+        let destination = directory.join("received.mp4");
+        let original = b"abcdefghijklmnopq";
+        std::fs::write(&source, original).unwrap();
+        let digest = crate::video::sha256(&source).unwrap();
+        for corrupt in [false, true] {
+            let overlap = std::sync::Barrier::new(super::VIDEO_UPLOAD_WORKERS);
+            let mut progress = Vec::new();
+            let count = super::transfer_video_parts(&source, original.len() as u64, 4, |index, bytes| {
+                if index < super::VIDEO_UPLOAD_WORKERS { overlap.wait(); }
+                let payload = if corrupt && index == 1 { b"xxxx".as_slice() } else { bytes };
+                std::fs::write(directory.join(format!("test-part-{index:06}")), payload).map_err(|error| error.to_string())
+            }, |sent| { progress.push(sent); Ok(()) }).unwrap();
+            assert_eq!(count, 5);
+            assert_eq!(progress, [12, 17]);
+            let code = super::assemble_video_parts_code(&destination.to_string_lossy(), "test-part", count, original.len() as u64, &digest);
+            let result = std::process::Command::new(test_python()).args(["-c", &code]).output().unwrap();
+            assert_eq!(result.status.success(), !corrupt, "{}", String::from_utf8_lossy(&result.stderr));
+            if !corrupt {
+                let repeated = std::process::Command::new(test_python()).args(["-c", &code]).output().unwrap();
+                assert!(repeated.status.success());
+                assert!(String::from_utf8_lossy(&repeated.stdout).contains("BEHAVETRACKER_VIDEO_OK"));
+            }
+            assert_eq!(std::fs::read(&destination).unwrap(), original);
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+        }
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_file(destination).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn video_part_retries_the_same_put_after_a_gateway_error() {
+        use std::io::{BufRead, BufReader};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut payloads = Vec::new();
+            for status in ["503 Service Unavailable", "201 Created"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut request = BufReader::new(&mut stream);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert_eq!(line.trim(), "PUT /api/contents/job/part-000001 HTTP/1.1");
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    request.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() { break; }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                request.read_exact(&mut body).unwrap();
+                payloads.push(serde_json::from_slice::<serde_json::Value>(&body).unwrap());
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+            payloads
+        });
+        let client = reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(5)).build().unwrap();
+        let connection = super::ConnectionInfo { url, token: "test-token".into() };
+        super::put_video_part(&client, &connection, "job/part-000001", b"part").unwrap();
+        let payloads = server.join().unwrap();
+        assert_eq!(payloads, vec![json!({"type":"file", "format":"base64", "content":"cGFydA=="}); 2]);
+    }
+
+    #[test]
     fn fst_config_requires_distinct_full_cylinders_and_no_oft_geometry() {
         let workload = AnalysisWorkload { width: 800, height: 600, duration_sec: 20.0 };
         let config: super::FstConfiguration = serde_json::from_value(json!({
@@ -3816,10 +4058,12 @@ mod tests {
             ("oft-layered-video-3","job-dlc-activity.mp4",5,true,false),
             ("oft-layered-video-5","job-dlc-activity.mp4",5,true,false),
             ("oft-layered-video-6","job-dlc-activity.mp4",5,true,false),
-            ("oft-layered-video-8","job-dlc.mp4",5,true,false),
-            ("oft-layered-video-8","job-dlc-activity.mp4",6,true,false),
-            ("oft-layered-video-8","job-dlc-activity.mp4",5,false,false),
-            ("oft-layered-video-8","job-dlc-activity.mp4",5,true,true),
+            ("oft-layered-video-8","job-dlc-activity.mp4",5,true,false),
+            ("oft-layered-video-9","job-dlc-activity.mp4",5,true,false),
+            ("oft-layered-video-11","job-dlc.mp4",5,true,false),
+            ("oft-layered-video-11","job-dlc-activity.mp4",6,true,false),
+            ("oft-layered-video-11","job-dlc-activity.mp4",5,false,false),
+            ("oft-layered-video-11","job-dlc-activity.mp4",5,true,true),
         ] {
             std::fs::write(&marker,json!({"available":available,"filename":name,"sizeBytes":size,"visualization":{"version":version}}).to_string()).unwrap();
             assert_eq!(super::has_current_skeleton_video(&directory,"job",&path),expected);

@@ -4,7 +4,7 @@ Este guia preserva os procedimentos reutilizáveis do piloto de desenvolvimento,
 sem distribuir seus vídeos, seleção de frames, anotações ou resultados privados.
 Use somente dados cuja utilização esteja autorizada e mantenha entradas e saídas
 de pesquisa em `private/`, `datasets/` ou `training-runs/`. As condições de acesso
-estão no [DATASET_CARD.md](../DATASET_CARD.md).
+estão no [DATASET_CARD.md](research/DATASET_CARD.md).
 
 ## Referência humana
 
@@ -42,6 +42,75 @@ entre pose e vídeo: o CSV canônico de pose não contém o SHA-256 do original.
 PTS divergentes interrompem a comparação; sem referência aprovada, as métricas
 espaciais ficam indisponíveis. Jitter, saltos, lacunas e cobertura são descritores,
 não evidência de precisão anatômica. O filtro One Euro permanece experimental.
+
+## Comparação anatômica em Campo Aberto
+
+Use `scripts/behavior/compare_oft_anatomy.py` para comparar os marcadores
+existentes com o HRNet Wistar bruto e com o HRNet suavizado. Cada execução usa
+o motor indicado em `--provider` para escolher recortes já observados. O HRNet e
+o HRNet suavizado compartilham as mesmas predições. Para localizar erros de
+recorte, o relatório indica onde faltou a caixa e onde um ponto humano ficou
+fora dela. Trechos sem evidência suficiente ficam sem coordenadas. Pontes
+curtas entre previsões compatíveis têm o estado `estimated`.
+
+1. Selecione as gravações com `scripts/select-validation-pilot.py`. Prefira
+   animais e sessões distintos e registre, antes da comparação, quais vídeos
+   serão usados para desenvolvimento e quais ficarão reservados para o teste.
+   Inclua caminhada, giros, recuo, rearing, parede e oclusão. Para medir duração
+   das inversões, anote também sequências de quadros consecutivos. O trecho
+   conhecido do CA01 em torno de 1:40 é útil como regressão de desenvolvimento.
+2. Em **Arquivos › Referência humana**, anote `head_midpoint` como o centro da cabeça
+   projetado na imagem, entre a linha dos olhos e a base das orelhas, e
+   `tail_base` na junção da cauda com o tronco. Anote sobre o vídeo sem marcadores, use o estado de
+   visibilidade de cada ponto, peça revisão por outro observador e exporte o
+   CSV. Guarde o conjunto de referência e os relatórios em diretórios privados.
+3. Use o vídeo efetivamente analisado, o `samples.jsonl` e seu
+   `layer_manifest.json`. O CSV humano deve usar o SHA-256, os índices e o
+   relógio desse vídeo. Se os motores receberam arquivos diferentes (por
+   exemplo, original e cópia otimizada), faça uma avaliação por arquivo com
+   referência nas coordenadas correspondentes e compare as variantes dentro de
+   cada execução. Para isolar o efeito do motor, rode os dois sobre a mesma
+   entrada quando possível. Mantenha um manifesto que relacione variantes da
+   mesma gravação para que elas integrem a mesma partição.
+
+Exemplo com o ambiente Python Wistar da aplicação, que já inclui DeepLabCut,
+PyTorch, NumPy e OpenCV. O diretório de pesos contém o `pytorch_config.yaml` e
+o checkpoint HRNet conferidos pelos hashes do pacote Wistar D+F v2.
+
+```sh
+python scripts/behavior/compare_oft_anatomy.py \
+  --video private/validation/recording.mp4 --video-sha256 SHA256_DO_VIDEO \
+  --samples private/validation/samples.jsonl \
+  --manifest private/validation/layer_manifest.json \
+  --models /caminho/para/models/wistar_df_v2 \
+  --provider local --device cpu \
+  --reference private/validation/human-reference.csv \
+  --output private/validation/anatomy-local
+```
+
+No Colab, disponibilize a mesma revisão do repositório e use
+`--provider colab --device cuda` em um runtime com GPU e DeepLabCut 3.0.2.
+Use os artefatos da execução Colab como entrada. A opção `--ffprobe` aceita o
+caminho do FFprobe empacotado pelo aplicativo. Use `--start-frame` e
+`--end-frame` (exclusivo) para isolar um trecho. Preserve o limiar de confiança
+escolhido no conjunto de desenvolvimento ao rodar o teste. O limiar inicial
+é 0,60 e pode ser definido com `--confidence`. O score é a saída da rede.
+
+O comparador escreve `predictions.csv` e `report.json` em um diretório novo.
+Ele registra tempos de carga, leitura, inferência e filtro separadamente. O
+baseline vem dos artefatos existentes. Para medir o tempo do motor completo
+ou a latência do Colab, registre também as execuções originais e os tempos de
+decodificação, detecção, renderização e transferência conforme o ambiente. O
+relatório registra a versão temporal do baseline para identificar artefatos
+históricos.
+
+Com referência aprovada, o relatório inclui erro mediano e P95 em pixels,
+PCK a 10 px, cobertura entre pontos visíveis e inversões nos quadros em que
+ambos os pontos são visíveis e comparáveis. Uma inversão exige que cada
+previsão fique mais próxima do outro ponto com uma margem de 10% da distância
+humana cabeça–cauda. A duração de cada episódio é um limite inferior entre
+quadros consecutivos anotados. Estimativas em lacunas são contabilizadas à
+parte. Sem referência aprovada, o campo de precisão fica indisponível.
 
 ## Benchmark do motor OpenCV
 

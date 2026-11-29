@@ -26,7 +26,7 @@
     ],
     "security": {
       "assetProtocol": { "enable": true, "scope": ["$APPDATA/results/*", "$APPCACHE/video-staging/*"] },
-      "csp": "default-src 'self'; img-src 'self' data: blob: asset: https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -34,6 +34,12 @@
     "targets": "all",
     "externalBin": ["binaries/behavetracker-ffmpeg", "binaries/behavetracker-ffprobe"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "resources": {
       "binaries/VIDEO_TOOLS_LICENSE.txt": "licenses/VIDEO_TOOLS_LICENSE.txt",
       "../models/wistar_df_v2/pytorch_config.yaml": "models/wistar_df_v2/pytorch_config.yaml",

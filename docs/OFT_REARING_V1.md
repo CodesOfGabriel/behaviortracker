@@ -2,7 +2,7 @@
 
 Os relatórios experimentais indicados como registros locais não integram a
 distribuição pública. Seus resumos históricos abaixo não substituem validação
-independente. Veja as [condições de acesso aos dados](../DATASET_CARD.md) e os
+independente. Veja as [condições de acesso aos dados](research/DATASET_CARD.md) e os
 [procedimentos públicos de validação](VALIDATION_GUIDE.md).
 
 A implementação acrescenta uma camada comportamental independente do tracking OpenCV. O manifesto incluído está explicitamente **sem treinamento**. Não há pesos de rearing, precisão medida nem resultados científicos produzidos por esta alteração. Os checkpoints Wistar/HRNet existentes são detectores/pose e não substituem um classificador supervisionado de rearing.

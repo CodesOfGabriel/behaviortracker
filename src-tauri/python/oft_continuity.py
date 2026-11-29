@@ -5,6 +5,15 @@ import cv2 as cv
 import numpy as np
 
 VERSION = "image_flow_and_mask_v1"
+MAX_HOLD_SEC = .2
+
+
+def plausible_flow(matrix, elapsed):
+    """Reject a frame-to-frame fit that rotates too far to track body parts."""
+    if matrix.shape != (2, 3) or not np.isfinite(matrix).all() or not 0 < elapsed <= .25:
+        return False
+    angle = math.degrees(math.atan2(matrix[1, 0], matrix[0, 0]))
+    return np.linalg.det(matrix[:, :2]) > 0 and abs(angle) <= min(80., 15. + 540.*elapsed)
 
 
 def initial_direction(video,rows,size,cancelled=lambda:False):
@@ -102,11 +111,11 @@ class VisualContinuity:
         result=dict(version=VERSION,state="unavailable",source=None,points=[],head=None,tailBase=None,
             box=None,orientationSource="unknown",ageSec=None,supportScore=0.,metricEligible=False)
         reason=sample.get("reason","")
-        self.stopped |= reason=="researcher_intervention"
-        if self.stopped or reason=="researcher_intervention_pending":
+        self.stopped |= reason in {"researcher_intervention", "animal_removed"}
+        if self.stopped or reason in {"researcher_intervention_pending", "occluded", "camera_shift"}:
             self.gray=None;self.features=None;self.last=None
             self.opposed=None
-            return {**result,"state":"stopped" if self.stopped else "suspended"}
+            return {**result,"state":"stopped" if self.stopped else "suspended" if reason=="researcher_intervention_pending" else "unavailable"}
         scale=min(1.,640/frame.shape[1]);gray=cv.cvtColor(cv.resize(frame,None,fx=scale,fy=scale),cv.COLOR_BGR2GRAY)
         factor=np.array([gray.shape[1],gray.shape[0]])/self.size
         previous=self.last if self.last and 0<time-self.last["time"]<=.25 else None
@@ -132,7 +141,7 @@ class VisualContinuity:
                         matrix,inliers=cv.estimateAffinePartial2D(self.features[valid],tracked[valid],method=cv.RANSAC,ransacReprojThreshold=2.)
                         if matrix is not None and inliers is not None and np.count_nonzero(inliers)>=4:
                             stretch=np.linalg.norm(matrix[0,:2]);shift=np.median(np.linalg.norm((tracked[valid]-self.features[valid]).reshape(-1,2),axis=1))
-                            if .85<=stretch<=1.18 and shift<=max(gray.shape)*.15:
+                            if .85<=stretch<=1.18 and shift<=max(gray.shape)*.15 and plausible_flow(matrix,time-previous["time"]):
                                 transform=matrix
         if transform is not None:
             original=transform.copy()
@@ -155,7 +164,7 @@ class VisualContinuity:
             path=curve(sample.get("bodyAxisContour") or current,direction)
             source="current_silhouette"
         else:path=None;source=None
-        if path is None and projected is not None:
+        if path is None and projected is not None and (transform is not None or time-previous["geometryTime"]<=MAX_HOLD_SEC):
             path=projected;source="optical_flow" if transform is not None else "held_estimate"
         known=bool(previous and previous["known"])
         orientation_source="flow_direction" if known and transform is not None else "previous_direction" if known else "unknown"
@@ -184,7 +193,7 @@ class VisualContinuity:
             else:self.opposed=None
             path=np.clip(path,[0,0],self.size-1)
             head,tail=None,None
-            if known:
+            if known and source!="held_estimate":
                 head,tail=path[-1],path[0]
                 if orientation_source=="current_tail":
                     head=np.array([orientation["head"]["x"],orientation["head"]["y"]])
@@ -202,10 +211,13 @@ class VisualContinuity:
             # inferred head/tail identity.
             anchor=time if observed and orientation_source=="current_tail" else previous["anchor"] if previous else time
             age=max(0.,time-anchor)
+            if source=="held_estimate":
+                orientation_source="unknown"
             result.update(state="estimated",source=source,points=points(path),box=box,
                 head=points([head])[0] if head is not None else None,tailBase=points([tail])[0] if tail is not None else None,
                 orientationSource=orientation_source,ageSec=age,supportScore=float((1. if observed else .65 if current else .4 if transform is not None else .15)*math.exp(-min(age,30)/3)))
-            self.last=dict(time=time,path=path,known=known,box=box,anchor=anchor)
+            geometry_time=previous["geometryTime"] if source=="held_estimate" else time
+            self.last=dict(time=time,path=path,known=known,box=box,anchor=anchor,geometryTime=geometry_time)
         else:self.last=None
         feature_mask=np.zeros(gray.shape,np.uint8)
         if current:cv.fillPoly(feature_mask,[np.rint(np.array([[p["x"],p["y"]] for p in current])*factor).astype(np.int32)],255)

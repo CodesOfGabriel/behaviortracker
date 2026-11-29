@@ -204,11 +204,11 @@ export interface PoseSample {
   oftLayers?: {
     version: "oft-layers-1";
     visualization?: {version:"image_flow_and_mask_v1";state:"estimated"|"unavailable"|"suspended"|"stopped";
-      source:"observed_geometry"|"current_silhouette"|"optical_flow"|"held_estimate"|null;
+      source:"observed_geometry"|"current_silhouette"|"optical_flow"|"held_estimate"|"interpolated_geometry"|null;
       points:Point[];head:Point|null;tailBase:Point|null;box:BoundingBox|null;
       orientationSource:"current_tail"|"flow_direction"|"previous_direction"|"future_direction"|"bidirectional_recovery"|"unknown";
       directionAnchorFrameIndex?:number;
-      temporal?:{version:"offline_pose_v1"|"offline_pose_v2";orientationState:"estimated"|"unknown";margin:number;uncertaintyPx:number|null;anchorFrameIndex?:number;metricEligible:false};
+      temporal?:{version:"offline_pose_v1"|"offline_pose_v2"|"offline_pose_v3"|"offline_pose_v4";orientationState:"estimated"|"unknown";margin:number;uncertaintyPx:number|null;anchorFrameIndex?:number;anchorKind?:"tail_silhouette"|"locomotion";occlusionBridge?:boolean;metricEligible:false};
       ageSec:number|null;supportScore:number;metricEligible:false};
     orientation: {state:"estimated"|"ambiguous"|"missing";reason:string;head:Point|null;tailBase:Point|null;tailTip:Point|null;headRegion?:"floor"|"wall_projection"|"unknown";
       confidence:number;source:"tail_silhouette"|"temporal_estimate"|null;metricEligible:false};

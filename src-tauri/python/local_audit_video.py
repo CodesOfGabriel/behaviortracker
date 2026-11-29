@@ -17,7 +17,7 @@ PREDICTED = "F19DD5"
 MISSING = "A0A0A0"
 REGION = "E7A66B"
 AXIS = "FFE76B"
-VISUALIZATION_VERSION = "local-audit-11"
+VISUALIZATION_VERSION = "local-audit-14"
 
 
 def head_triangle(head, tail, radius):
@@ -30,10 +30,59 @@ def head_triangle(head, tail, radius):
             (head["x"]-x*radius*.7+y*radius*.7, head["y"]-y*radius*.7-x*radius*.7)]
 
 
+def head_tail_markers(sample):
+    layers = sample.get("oftLayers") or {}
+    estimate = layers.get("visualization")
+    if estimate is None:
+        estimate = layers.get("orientation")
+    if estimate and estimate.get("state", "estimated") == "estimated":
+        head, tail = estimate.get("head"), estimate.get("tailBase")
+        if head and tail:
+            return head, tail
+    return None
+
+
+def anatomical_marker_size(sample, head, tail, scale=(1, 1)):
+    """Return output-pixel radii and stroke from the torso's apparent area."""
+    box = sample.get("bbox") or ((sample.get("oftLayers") or {}).get("visualization") or {}).get("box")
+    length = math.hypot((head["x"]-tail["x"])*scale[0], (head["y"]-tail["y"])*scale[1])
+    if box and box["width"] > 0 and box["height"] > 0:
+        area_scale = math.sqrt(box["width"]*box["height"]*scale[0]*scale[1])
+    else:
+        area_scale = length*.6
+    # A detector box can include the long tail; the torso axis caps its influence.
+    size = max(2.4, min(area_scale*.068, max(2.4, length*.095)))
+    return size, max(1.8, size*.70), max(.7, min(1.5, size*.14))
+
+
+def anatomical_outline(points, estimated):
+    if not estimated:
+        return [points]
+    if len(points) > 5:
+        return [[points[i], points[i+1]] for i in range(0, len(points)-1, 2)]
+    return [[a, (a[0]+.65*(b[0]-a[0]), a[1]+.65*(b[1]-a[1]))] for a, b in zip(points, points[1:])]
+
+
+def marker_colors(image, point, scale, radius, *, head):
+    """Choose a color and contrasting outline, both in ASS BGR notation."""
+    bright = False
+    if image is not None:
+        height, width = image.shape[:2]
+        x = min(width-1, max(0, round(point["x"]*scale[0])))
+        y = min(height-1, max(0, round(point["y"]*scale[1])))
+        radius = max(2, round(radius*max(scale)))
+        b, g, r = image[max(0,y-radius):y+radius+1,max(0,x-radius):x+radius+1].mean(axis=(0,1))
+        bright = .114*b + .587*g + .299*r >= 128
+    if bright:
+        return ("543707" if head else "631451"), "FFFFFF"
+    return ("FFFF40" if head else "FF90FF"), "111111"
+
+
 def accepted_body(row, is_fst=False):
     if is_fst:
         return row.get("presence") == "IN_TANK"
-    if row.get("status") in {"missing", "jump"} or row.get("reason") == "camera_shift":
+    if row.get("status") in {"missing", "jump"} or row.get("reason") in {"camera_shift", "occluded",
+            "researcher_intervention", "researcher_intervention_pending", "animal_removed"}:
         return False
     if row.get("source") in {"predicted", "recovered"}:
         return False
@@ -224,7 +273,16 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
     skeleton_frames = 0
     uncertain_skeletons = 0
     inferred_skeletons = 0
+    marker_frames = 0
     axis_filters, axis_reasons = {}, {}
+    background = None
+    background_scale = (1, 1)
+    reference = root/"background-reference.png"
+    if is_open_field and reference.is_file():
+        import cv2
+        background = cv2.imread(str(reference), cv2.IMREAD_COLOR)
+        if background is not None:
+            background_scale = (background.shape[1]/config["width"], background.shape[0]/config["height"])
     predictions = []
     layer_predictions = {}
     layer_file = root/"rearing_predictions.jsonl"
@@ -252,7 +310,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         previous = None
 
         def write_frame(row, end):
-            nonlocal skeleton_frames, uncertain_skeletons, inferred_skeletons, prediction_cursor
+            nonlocal skeleton_frames, uncertain_skeletons, inferred_skeletons, prediction_cursor, marker_frames
             start, index, timestamp, items = row
             while prediction_cursor < len(predictions) and predictions[prediction_cursor]["endSec"] <= timestamp:
                 prediction_cursor += 1
@@ -276,7 +334,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 out.write(event(start, end, rf"AUDITORIA LOCAL  |  Frame {index + 1}  |  {timestamp:.3f} s\N{labels}", 2))
             for _, color, box, sample in items:
                 visual=(sample.get("oftLayers") or {}).get("visualization") if is_open_field else None
-                if visual:box=visual.get("box")
+                if visual:
+                    box = (visual.get("box") or box) if visual.get("state") not in {"stopped", "suspended"} else None
                 if box:
                     out.write(event(start, end, rectangle(box, color, stroke, scale), 1))
                 subject = sample.get("animalId", "body")
@@ -300,22 +359,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         out.write(event(start, end, rf"{{\an1\pos(8,{height-8})\fs{max(10, round(font*.7))}}}"+
                                         ("Silhueta incerta | " if uncertain else "")+
                                         "Eixo da silhueta estimado - sem identidade anatômica", 2))
-                orientation = (sample.get("oftLayers") or {}).get("orientation") or {}
-                if visual:orientation=dict(state="estimated",head=visual.get("head"),tailBase=visual.get("tailBase"))
-                if orientation.get("state") == "estimated" and orientation.get("head") and orientation.get("tailBase"):
-                    head, tail = orientation["head"], orientation["tailBase"]
-                    triangle = head_triangle(head,tail,max(4,height*.007)/max(scale))
-                    if triangle:out.write(event(start,end,outline([*triangle,triangle[0]],UNCERTAIN,stroke,scale),1))
-                    radius=max(2,height*.003)
-                    circle=[(tail["x"]+radius*math.cos(t)/scale[0],tail["y"]+radius*math.sin(t)/scale[1]) for t in [i*math.tau/16 for i in range(17)]]
-                    out.write(event(start,end,outline(circle,UNCERTAIN,stroke,scale),1))
+                markers = head_tail_markers(sample)
+                if markers and sample.get("reason") not in ("researcher_intervention", "researcher_intervention_pending"):
+                    head, tail = markers
+                    head_pixels, tail_radius, marker_stroke = anatomical_marker_size(sample, head, tail, scale)
+                    head_radius = head_pixels/max(scale)
+                    triangle = head_triangle(head,tail,head_radius)
+                    circle = [(tail["x"]+tail_radius*math.cos(i*math.tau/16)/scale[0],
+                               tail["y"]+tail_radius*math.sin(i*math.tau/16)/scale[1]) for i in range(17)]
+                    if triangle:
+                        marker_frames += 1
+                        estimated = bool(((visual or {}).get("temporal") or {}).get("occlusionBridge"))
+                        for points, point, radius, is_head in (([*triangle,triangle[0]],head,head_radius,True),
+                                                                  (circle,tail,tail_radius/max(scale),False)):
+                            color, border = marker_colors(background, point, background_scale, radius, head=is_head)
+                            for segment in anatomical_outline(points, estimated):
+                                out.write(event(start,end,outline(segment,border,marker_stroke+1,scale),2))
+                                out.write(event(start,end,outline(segment,color,marker_stroke,scale),2))
                 candidate = layer_predictions.get(index)
                 if not is_open_field and candidate and candidate.get("classification", "").startswith("REARING_"):
                     out.write(event(start,end,rf"{{\an1\pos(8,{height-35})\fs{max(11,font*.7):.1f}}}REARING - proposta para revisao",2))
             values = chart.update(index, timestamp, items)
-            if not is_open_field:
-                for drawing in chart.drawing(timestamp, values, width, height):
-                    out.write(event(start, end, drawing, 3))
+            for drawing in chart.drawing(timestamp, values, width, height):
+                out.write(event(start, end, drawing, 3))
 
         for expected, (index, timestamp, items) in enumerate(observations(root, is_fst)):
             if cancelled():
@@ -344,9 +410,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return {"version": VISUALIZATION_VERSION, "skeletonMethod": "body-axis-2", "axisQualityReasons":axis_reasons,
             "anatomicalPose": False, "skeletonFrames": skeleton_frames,
             "inferredSkeletonFrames":inferred_skeletons,
-            "textOverlay": not is_open_field, "headMarker": "hollow_triangle",
+            "textOverlay": not is_open_field, "headMarker": "hollow_triangle", "headTailMarkerFrames": marker_frames,
             "uncertainSkeletonObservations": uncertain_skeletons, "skeletonVisibility": "body_core_and_temporal_outlier_gate",
-            "displacementChart": {"visible":not is_open_field,"position": "top_right" if not is_open_field else None, "units": "px/s", "reference": "box_center",
+            "displacementChart": {"visible":True,"position": "top_right", "units": "px/s", "reference": "box_center",
                                   "coordinateSpace": "source_image", "windowSec": 10, "maxPairGapSec": .5,
                                   "validPairs": chart.pairs, "scientificMetric": False}}
 

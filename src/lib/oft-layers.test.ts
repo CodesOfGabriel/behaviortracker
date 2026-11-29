@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PoseSample } from "../types";
 import { parseCanonicalPoseCsv, poseToCsv } from "./csv";
 import { metricEligible, referencePoseSamples, visiblePose } from "./pose";
-import { headTriangle, parseLayeredObservation } from "./oft-layers";
+import { anatomicalMarkerSize, headTriangle, parseLayeredObservation } from "./oft-layers";
 import { scalePoseToOriginal } from "../features/colab/videoGeometry";
 import { LocalBodyOverlay } from "../features/local/LocalBodyOverlay";
 import { drawPose } from "./video-export";
@@ -66,6 +66,19 @@ describe("camadas de Campo Aberto",()=>{
       const value=JSON.parse(metadata(row));value.oftLayers.visualization.temporal[key]=invalid;
       expect(()=>parseLayeredObservation(JSON.stringify(value),row)).toThrow();
     }
+  });
+  it("mantém a origem da orientação inferida pelo deslocamento",()=>{
+    const row=structuredClone(sample);
+    row.oftLayers!.visualization={version:"image_flow_and_mask_v1",state:"estimated",source:"observed_geometry",
+      points:row.bodyAxis!.points,head:{x:73,y:50},tailBase:{x:25,y:50},box:row.bbox!,
+      orientationSource:"bidirectional_recovery",ageSec:.5,supportScore:.4,metricEligible:false,
+      temporal:{version:"offline_pose_v3",orientationState:"estimated",anchorFrameIndex:10,anchorKind:"locomotion",
+        margin:1,uncertaintyPx:2,metricEligible:false}};
+    const [restored]=parseCanonicalPoseCsv(poseToCsv([row]));
+    expect(restored.oftLayers!.visualization!.temporal).toEqual(row.oftLayers!.visualization!.temporal);
+    const value=JSON.parse(metadata(row));
+    delete value.oftLayers.visualization.temporal.anchorKind;
+    expect(()=>parseLayeredObservation(JSON.stringify(value),row)).toThrow();
   });
   it("preserva estimativas explícitas durante perdas sem promover os dados originais",()=>{
     const row=structuredClone(sample);row.status="missing";row.xPx=null;row.yPx=null;row.trackingAccepted=false;
@@ -164,7 +177,9 @@ describe("camadas de Campo Aberto",()=>{
     drawPose(context as unknown as CanvasRenderingContext2D,[sample]);
     expect(context.fillText).not.toHaveBeenCalled();
     expect(context.lineTo).toHaveBeenCalled();
-    expect(context.arc).toHaveBeenCalledWith(25,50,3,0,Math.PI*2);
+    const tailRadius=anatomicalMarkerSize({x:73,y:50},{x:25,y:50},sample.bbox).tailRadius;
+    expect(context.arc).toHaveBeenCalledWith(25,50,tailRadius,0,Math.PI*2);
+    expect(tailRadius).toBeLessThan(3);
     vi.clearAllMocks();
     drawPose(context as unknown as CanvasRenderingContext2D,[{...sample,reason:"researcher_intervention"}]);
     expect(context.stroke).not.toHaveBeenCalled();expect(context.strokeRect).not.toHaveBeenCalled();

@@ -45,7 +45,7 @@ Approval and subsequent corrections must therefore cover both files.
 | Repository | `repository-code` and `url` | `related_identifiers` |
 | English | English text and a language comment | `language: eng` |
 | Nine supplied keywords | `keywords` | Identical ordered `keywords` |
-| Gabriel's ORCID | Full URI in `authors[].orcid` | Identifier in `creators[].orcid` |
+| Both authors' ORCIDs | Full URI in `authors[].orcid` | Identifier in `creators[].orcid` |
 | Thiago's ResearchGate profile | `authors[].website` | Attributed profile URL in `notes` |
 | Individual affiliations | Confirmed affiliation in `authors[].affiliation` | Identical affiliation in `creators[].affiliation` |
 | Project license | `license: Apache-2.0` | `license: Apache-2.0` |
@@ -61,7 +61,7 @@ currently distributed installers or replace the actual installed application
 version. The public download fallback and GitHub Latest reference remain at the
 verified 0.1.6 installers. The institutional page displays the installer version
 separately from the archived source citation. The About page also shows the
-running application's own version. See [CHANGELOG.md](../CHANGELOG.md).
+running application's own version. See [CHANGELOG.md](releases/CHANGELOG.md).
 
 The DOI, metadata and deposited files were checked against the public Zenodo
 record. The requested CFF `date-released`, **2026-11-27**, is the GitHub release
@@ -88,17 +88,15 @@ Alves Vargas. The author order is preserved.
 | Supplied name | Full name confirmed | Individual affiliation | ORCID |
 | --- | --- | --- | --- |
 | Gabriel Silva Santos | Supplied by maintainer | Confirmed, see below | `0009-0005-1967-0084`, supplied by maintainer |
-| Thiago Alves Vargas | Supplied by maintainer | Confirmed, see below | Not supplied; ResearchGate only |
+| Thiago Alves Vargas | Supplied by maintainer | Confirmed, see below | `0000-0002-9178-0684`, supplied by maintainer |
 
-Gabriel's ORCID is recorded as a full `https://orcid.org/...` URI in CFF and as
-the bare identifier in JSON. Its format and check digit have been verified;
-the identity association is based on the maintainer's confirmation, not an
-independent verification of the public profile.
+Each ORCID is recorded as a full `https://orcid.org/...` URI in CFF and as
+the bare identifier in JSON. The formats and check digits were verified.
+The maintainer supplied the association between each ORCID and its author.
 
 Thiago's supplied [ResearchGate profile](https://www.researchgate.net/profile/Thiago-Vargas-5)
 is recorded as his `website` in CFF and as an attributed URL in the Zenodo
-`notes`. It is not an ORCID. The absence of a supplied ORCID does not establish
-that he has none; his ORCID field remains absent unless confirmed later.
+`notes`.
 
 The maintainer confirmed the Institute of Biology and Department of Physiology
 and Pharmacology in the UFPel affiliation context for both authors. Both files
@@ -151,16 +149,15 @@ fields and remove the previous edition's `doi` and `date-released` from CFF; aft
 Zenodo publishes it, record the newly confirmed version DOI/date and update the
 shared citation and badge. Never retag a published source snapshot.
 
-- Review final author metadata/order; add Thiago's ORCID only if supplied and
-  confirmed. Names, affiliations and the project license are already recorded.
+- Review the final author order, affiliations and ORCIDs in both metadata files.
 - Confirm rights for the materials actually included in the source archive.
   The approved local-only study-material list is in
   [the archive plan](releases/v0.1.7-archive-plan.json); retain all original
   application artwork and synthetic UI illustrations. Preserve the separate
   custom-weight, data and upstream-license limitations described in
   [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-  Consult the root [model](../MODEL_CARD.md), [dataset](../DATASET_CARD.md)
-  and [asset](../ASSET_LICENSES.md) cards. The maintainer declares authorship
+  Consult the [model](research/MODEL_CARD.md), [dataset](research/DATASET_CARD.md)
+  and [asset](licenses/ASSET_LICENSES.md) cards. The maintainer declares authorship
   of application images/icons; no visual replacement is authorized.
 - Approve the scientific description and the documented reproducibility limits.
 - Match the application version, both metadata files, and the source snapshot

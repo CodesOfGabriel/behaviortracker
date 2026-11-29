@@ -35,7 +35,9 @@ def write_json(path, value):
 
 
 def timestamps(video, ffprobe):
-    child = subprocess.Popen([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_frames",
+    # The clock is decoded alongside the images. A single-threaded probe can
+    # stall tracking even when FFmpeg already has the next image ready.
+    child = subprocess.Popen([ffprobe, "-v", "error", "-threads", "0", "-select_streams", "v:0", "-show_frames",
                               "-show_entries", "frame=best_effort_timestamp_time", "-of", "compact=p=1:nk=0", video],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     previous = None

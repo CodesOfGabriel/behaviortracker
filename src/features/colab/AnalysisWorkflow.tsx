@@ -63,7 +63,6 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
   const localStatus = localJob && localStep && !renderingLocalVideo && processed != null
     ? `${localStep.title} · ${processed.toLocaleString("pt-BR")}${total ? ` / ${total.toLocaleString("pt-BR")}` : ""} frames`
     : localStep?.title;
-  const flowRef = useRef<HTMLDivElement>(null);
   const [technicalLog, setTechnicalLog] = useState<string | null>(null);
   const [loadingLog, setLoadingLog] = useState(false);
   const selectedJob = useRef(job?.jobId);
@@ -82,20 +81,6 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
       if (selectedJob.current === jobId) setLoadingLog(false);
     }
   };
-  useEffect(() => {
-    const flow = flowRef.current;
-    if (!flow) return;
-    const focusCheckpoint = () => {
-      const current = flow.querySelector<HTMLElement>(".checkpoint-active, .checkpoint-failed");
-      if (!current) return;
-      flow.scrollTo({ left: Math.max(0, current.offsetLeft - (flow.clientWidth - current.clientWidth) / 2),
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-    };
-    focusCheckpoint();
-    const observer = new ResizeObserver(focusCheckpoint);
-    observer.observe(flow);
-    return () => observer.disconnect();
-  }, [engine, job?.jobId, job?.stage, job?.status, localJob?.jobId, localJob?.state, localJob?.report.phase, preparing, localError]);
   return (
     <section className="analysis-workflow" aria-label={logOnly ? "Diário da execução" : "Etapas do processamento"}>
       <div className="workflow-heading">
@@ -125,7 +110,7 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
         <div><span>Restantes nesta etapa</span><strong>{frameProgress.remaining.toLocaleString("pt-BR")}</strong></div>
         <p>Contagem informada pelo Colab para esta etapa.</p>
       </div>}
-      {!logOnly && <div ref={flowRef} className="workflow-scroll" tabIndex={0} aria-label="Fluxograma horizontal; deslize para ver todas as etapas">
+      {!logOnly && <div className="workflow-steps">
         <ol className={`workflow-checkpoints${isLocal ? " workflow-checkpoints-local"
           : protocol === "forced_swim" ? " workflow-checkpoints-fst" : ""}`}>
           {steps.map((step, index) => {
@@ -157,7 +142,7 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
           : displayAnalysisMessage(message || "As etapas serão atualizadas durante a análise.")}</span>
       </div>
       {job ? (
-        <details className="workflow-log" open>
+        <details className="workflow-log">
           <summary>Diário da execução</summary>
           {compactEvents.length > 0 && <ol aria-label="Eventos da análise">
             {[...compactEvents].reverse().map((event) => (

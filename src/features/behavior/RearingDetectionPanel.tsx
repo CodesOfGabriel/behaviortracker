@@ -13,19 +13,45 @@ const evidenceLabels:Record<string,string>={shortened_axis:"Eixo corporal encurt
   compact_silhouette:"Corpo mais compacto",image_supported_head_on_wall:"Cabeça projetada na parede com apoio na imagem",
   posture_transition:"Mudança de postura",low_displacement:"Pouco deslocamento",axis_unresolved:"Skeleton sem direção confiável"};
 
-export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,savedCandidates=[],disabled,onSeek,reviews,onReview,advancedContent}: {
+export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,savedCandidates=[],disabled,onSeek,reviews,onReview,onComplete,advancedContent}: {
   experimentId:string;trackingJobId:string;videoSha256:string;savedCandidates?:Candidate[];disabled:boolean;
   onSeek:(time:number)=>boolean;reviews:Record<number,ProposalReviewState>;
-  onReview:(review:Omit<ProposalReviewInput,"annotatorId">)=>Promise<boolean>;advancedContent?:ReactNode;
+  onReview:(review:Omit<ProposalReviewInput,"annotatorId">)=>Promise<boolean>;onComplete:()=>void;advancedContent?:ReactNode;
 }) {
   const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [modelPath,setModelPath]=useState(""),[installed,setInstalled]=useState(false);
-  const [selected,setSelected]=useState<number|null>(null),[visible,setVisible]=useState(8);
+  const [selected,setSelected]=useState<number|null>(null);
+  const [pendingSeek,setPendingSeek]=useState<number|null>(null);
   const [tags,setTags]=useState<Record<number,RearingTag>>({});
   const live=useRef(true);
   const settings=useRef<HTMLDialogElement>(null);
+  const proposalCard=useRef<HTMLElement>(null);
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
   const candidates:Candidate[]=preview?.value.candidates??savedCandidates;
+  const reviewedCount=candidates.filter(candidate=>reviews[candidate.frameIndex]).length;
+  const complete=candidates.length>0&&reviewedCount===candidates.length;
+  const candidate=candidates.find(item=>item.frameIndex===selected)
+    ??candidates.find(item=>!reviews[item.frameIndex])??candidates[0];
+  const currentIndex=candidate?candidates.indexOf(candidate):-1;
+  const review=candidate?reviews[candidate.frameIndex]:undefined;
+  const tag=review?.label??(candidate?tags[candidate.frameIndex]:undefined)??"REARING_UNSPECIFIED";
+  useEffect(()=>{
+    if(pendingSeek==null||disabled||busy)return;
+    const active=candidates.find(item=>item.frameIndex===pendingSeek);
+    setPendingSeek(null);
+    if(active&&onSeek(active.timestampSec))proposalCard.current?.querySelector("button")?.focus({preventScroll:true});
+  },[pendingSeek,disabled,busy,candidates,onSeek]);
+  function select(candidate:Candidate) {
+    if(onSeek(candidate.timestampSec))setSelected(candidate.frameIndex);
+  }
+  async function save(candidate:Candidate,decision:"accept"|"reject",label:RearingTag,advance:boolean) {
+    const saved=await onReview({frameIndex:candidate.frameIndex,timestampSec:candidate.timestampSec,decision,...(decision==="accept"?{label}:{})});
+    if(!saved||!live.current||!advance)return;
+    const index=candidates.indexOf(candidate);
+    const next=[...candidates.slice(index+1),...candidates.slice(0,index)].find(item=>!reviews[item.frameIndex]);
+    if(next){setSelected(next.frameIndex);setPendingSeek(next.frameIndex);}
+    else setSelected(candidate.frameIndex);
+  }
   async function operation(action:()=>Promise<void>) {
     setBusy(true);setError(null);
     try{await action();}catch(reason){if(live.current)setError(String(reason));}finally{if(live.current)setBusy(false);}
@@ -35,7 +61,7 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
       const value:Preview=kind==="geometry"
         ? {kind,value:await previewLocalRearingGeometry(experimentId,trackingJobId,videoSha256)}
         : {kind,value:await previewLocalRearingPeaks(experimentId,trackingJobId,videoSha256,modelPath)};
-      if(live.current){setPreview(value);setSelected(null);setVisible(8);}
+      if(live.current){setPreview(value);setSelected(null);setPendingSeek(null);}
     });
   }
   return <section className="behavior-detection" aria-label="Detector automático no estúdio">
@@ -45,15 +71,13 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
     </div>
     {error&&<p role="alert" className="validation-box invalid">{error}</p>}
     <section className="behavior-automatic-results" aria-label="Propostas encontradas automaticamente">
-      <div className="behavior-proposals-heading"><h4>Propostas encontradas automaticamente · {candidates.length}</h4>
-        <p>Confira o vídeo e salve com ✓ ou ×.</p></div>
-      <div className="behavior-evidence-proposals" role="region" aria-label="Lista de sugestões" tabIndex={0}>{candidates.slice(0,visible).map(candidate=>{
-        const review=reviews[candidate.frameIndex],tag=review?.label??tags[candidate.frameIndex]??"REARING_UNSPECIFIED";
-        const save=(decision:"accept"|"reject",label:RearingTag=tag)=>onReview({frameIndex:candidate.frameIndex,timestampSec:candidate.timestampSec,decision,...(decision==="accept"?{label}:{})});
-        return <article key={candidate.frameIndex} className="behavior-proposal" data-review={review?.decision??"pending"} aria-label={`Sugestão em ${candidate.timestampSec.toFixed(3)} s`}>
+      <div className="behavior-proposals-heading"><h4>Propostas de rearing</h4>
+        <p aria-live="polite">{reviewedCount} de {candidates.length} revisadas</p></div>
+      <div className="behavior-evidence-proposals" role="region" aria-label="Lista de sugestões">
+        {candidate&&<article ref={proposalCard} key={candidate.frameIndex} className="behavior-proposal" data-frame-index={candidate.frameIndex} data-review={review?.decision??"pending"} aria-label={`Sugestão em ${candidate.timestampSec.toFixed(3)} s`}>
         <Button type="button" variant="secondary"
         className="behavior-proposal-card" aria-label={`Revisar proposta em ${candidate.timestampSec.toFixed(3)} s`} aria-pressed={selected===candidate.frameIndex}
-        disabled={disabled||busy} onClick={()=>{if(onSeek(candidate.timestampSec))setSelected(candidate.frameIndex);}}>
+        disabled={disabled||busy} onClick={()=>select(candidate)}>
         <strong>{candidate.timestampSec.toFixed(3)} s · {candidate.verification==="consistent"?"Sinais concordantes":candidate.verification==="limited"?"Evidência limitada":candidate.observation==="UNCERTAIN"?"Tracking incerto":"Revisão necessária"}</strong>
         {!!candidate.reasons?.length&&<span>{candidate.reasons.map(reason=>evidenceLabels[reason]??reason).join(" · ")}</span>}
         {candidate.startSec!=null&&candidate.endSec!=null&&<span>Trecho sugerido: {candidate.startSec.toFixed(2)}–{candidate.endSec.toFixed(2)} s (limites estimados).</span>}
@@ -65,22 +89,29 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
             <span>{review?.decision==="accept"?"Confirmado":review?.decision==="reject"?"Rejeitado":"Pendente"}</span>
             <Button type="button" size="sm" variant="secondary" className="behavior-proposal-accept"
               aria-label={`Confirmar proposta em ${candidate.timestampSec.toFixed(3)} s`} title="Confirmar rearing" aria-pressed={review?.decision==="accept"}
-              disabled={disabled||busy||review?.decision==="accept"} onClick={()=>void save("accept")}><Check size={18} aria-hidden="true"/></Button>
+              disabled={disabled||busy||review?.decision==="accept"} onClick={()=>void save(candidate,"accept",tag,true)}><Check size={18} aria-hidden="true"/></Button>
             <Button type="button" size="sm" variant="secondary" className="behavior-proposal-reject"
               aria-label={`Rejeitar proposta em ${candidate.timestampSec.toFixed(3)} s`} title="Não é rearing" aria-pressed={review?.decision==="reject"}
-              disabled={disabled||busy||review?.decision==="reject"} onClick={()=>void save("reject")}><X size={18} aria-hidden="true"/></Button>
+              disabled={disabled||busy||review?.decision==="reject"} onClick={()=>void save(candidate,"reject",tag,true)}><X size={18} aria-hidden="true"/></Button>
           </div>
           <SelectMenu label="Tag (opcional)" value={tag} disabled={disabled||busy}
             options={[{value:"REARING_UNSPECIFIED",label:"Sem tag"},{value:"REARING_SUPPORTED",label:"Com apoio"},{value:"REARING_UNSUPPORTED",label:"Sem apoio"}]}
             onChange={value=>{
-              if(review?.decision==="accept")void save("accept",value as RearingTag);
+              if(review?.decision==="accept")void save(candidate,"accept",value as RearingTag,false);
               else setTags(old=>({...old,[candidate.frameIndex]:value as RearingTag}));
             }}/>
         </div>
-      </article>;})}
+      </article>}
       {!candidates.length&&<p>{preview?"Nenhuma proposta encontrada nesta busca.":"Execute a busca para localizar propostas neste tracking."}</p>}
-      {visible<candidates.length&&<Button type="button" variant="secondary" size="sm" onClick={()=>setVisible(old=>old+8)}>Mostrar mais propostas</Button>}
       </div>
+      {candidates.length>1&&<nav className="behavior-proposal-navigation" aria-label="Navegar propostas">
+        <Button size="sm" variant="secondary" disabled={disabled||busy||currentIndex<=0}
+          onClick={()=>select(candidates[currentIndex-1])}>Anterior</Button>
+        <output aria-label="Posição da proposta">{currentIndex+1} / {candidates.length}</output>
+        <Button size="sm" variant="secondary" disabled={disabled||busy||currentIndex>=candidates.length-1}
+          onClick={()=>select(candidates[currentIndex+1])}>Próxima</Button>
+      </nav>}
+      {complete&&<div className="behavior-proposals-complete"><Button type="button" size="sm" disabled={disabled||busy} onClick={onComplete}>Concluir revisão</Button></div>}
     </section>
     <dialog ref={settings} className="behavior-data-dialog" aria-label="Configuração da detecção"><header><h3>Configuração da detecção</h3><Button size="sm" variant="secondary" onClick={()=>settings.current?.close()}>Voltar às sugestões</Button></header>
     <p>Os candidatos são propostas para revisão humana, sem duração validada automaticamente.</p>

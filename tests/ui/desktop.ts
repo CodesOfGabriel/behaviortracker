@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { test as base, expect, type Page } from "@playwright/test";
 import { experimentFixture, jobFixture, sampleFixture } from "../fixtures/experiment";
 
-type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow";
+type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow" | "video-gallery";
 type Call = { command: string; args: Record<string, unknown> };
 declare global {
   interface Window {
@@ -33,11 +33,16 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "get_google_oauth_config": return { connected: scenario!=="fresh-login"||Boolean(state.connected), accountEmail: "researcher@example.test", eligibleGpuCount: 0, runtimes: [], profiles: [] };
         case "list_local_tracking_jobs":
           if(scenario === "jobs-slow")return new Promise(()=>{});
+          if(scenario === "video-gallery") return [currentJob,
+            { ...currentJob, jobId: "tracking-00", createdAt: "2025-12-01T12:00:00Z" }];
           return scenario === "empty" ? [] : [currentJob];
         case "list_colab_jobs": case "list_local_behavior_jobs": return [];
         case "get_local_tracking_result": return scenario === "tracking-slow" ? new Promise(()=>{}) : samples;
         case "get_local_wistar_result": case "get_colab_job_preparation": return null;
-        case "get_local_audit_video": return { videoPath: video, videoError: null };
+        case "get_local_audit_video":
+          return { videoPath: scenario === "video-gallery" ? `/results/${args.jobId}-local-audit.mp4` : video, videoError: null };
+        case "get_result_video_thumbnail": return `/results/${args.fileName}.jpg`;
+        case "reveal_result_video": return null;
         case "get_staged_video_path": return video;
         case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false };
         case "get_behavior_model_status":
@@ -102,7 +107,9 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
     Object.assign(window, {
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-        convertFileSrc: (path: string) => path, transformCallback: () => 1, unregisterCallback: () => {}, invoke },
+        convertFileSrc: (path: string) => scenario === "video-gallery" && path.startsWith("/results/")
+          ? path.endsWith(".mp4") ? `${video}#${path}` : "/gallery-test-poster.jpg" : path,
+        transformCallback: () => 1, unregisterCallback: () => {}, invoke },
     });
   }, { experiment: experimentFixture(), job: jobFixture(scenario === "running" || scenario === "cancel-error" ? "running" : "succeeded"),
     samples, video, scenario, annotations });

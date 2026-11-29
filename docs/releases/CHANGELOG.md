@@ -38,10 +38,10 @@ annotation/training infrastructure and experimental protocol limitations are
 described in the scientific metadata and technical documentation.
 
 The source archive's file selection is recorded in
-[the source review](docs/releases/v0.1.7-source-review.md). The 62 local-only files
+[the source review](v0.1.7-source-review.md). The 62 local-only files
 are absent from new Git trees and source archives; their local copies and public
 history are preserved. The approved source release is published on GitHub and Zenodo.
 
 The earlier release notes available in this repository are preserved in
-[docs/releases/v0.1.5.md](docs/releases/v0.1.5.md). A complete historical changelog
+[docs/releases/v0.1.5.md](v0.1.5.md). A complete historical changelog
 has not been reconstructed.

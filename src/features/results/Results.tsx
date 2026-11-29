@@ -158,7 +158,7 @@ export function Results({ experimentId }: { experimentId: string }) {
           <div><div className="eyebrow">Análise Completa · Open Field Test</div><h1>{experiment.title}</h1><p>{experiment.subjectId} · Aguardando resultado do tracking</p></div>
         </section>
         <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
-        {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource}/></div>}
+        {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}
         {workspace}
         {resultView === "trajectory" && <div role="tabpanel" id="oft-result-trajectory-panel" aria-labelledby="oft-result-trajectory-tab">
           <RunZoneOccupancy experiment={experiment} samples={inputSamples} colabJobs={analysis.history} loading={analysis.loadingResult} onSelect={analysis.selectSource}/>
@@ -241,7 +241,7 @@ export function Results({ experimentId }: { experimentId: string }) {
       </section>
       {analysis.error && resultView !== "runs" && <div className="validation-box invalid"><AlertTriangle size={16} />{analysis.error}</div>}
       <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
-      {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource}/></div>}
+      {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}
       {workspace}
 
       <div role="tabpanel" id="oft-result-exports-panel" aria-labelledby="oft-result-exports-tab" hidden={resultView !== "exports"}>
@@ -252,6 +252,7 @@ export function Results({ experimentId }: { experimentId: string }) {
             <Button size="sm" variant="secondary" onClick={() => downloadText("poses_raw.csv", poseToCsv(rawSamples), "text/csv")}>poses_raw.csv</Button>
             <Button size="sm" variant="secondary" onClick={() => downloadText("poses_reviewed.csv", poseToCsv(reviewedSamples), "text/csv")}>poses_reviewed.csv</Button>
             <Button size="sm" variant="secondary" onClick={exportCorrections}>corrections.jsonl</Button>
+            <Button size="sm" variant="secondary" onClick={() => navigate({ name: "validation", experimentId: experiment.id })}>Referência humana</Button>
             {rawSamples.some(sample => sample.features) && <Button size="sm" variant="secondary" onClick={() => downloadText("motion_features.jsonl",
               rawSamples.map(sample => JSON.stringify({ frameIndex: sample.frameIndex, timestampSec: sample.timestampSec,
                 source: sample.source, status: sample.status, reason: sample.reason, features: sample.features ?? null,
@@ -308,6 +309,7 @@ export function Results({ experimentId }: { experimentId: string }) {
       <div role="tabpanel" id="oft-result-details-panel" aria-labelledby="oft-result-details-tab" hidden={resultView !== "details"}>
       {resultView === "details" && <TrackingDetails experiment={experiment} samples={reviewedSamples}>
         <RunZoneOccupancy experiment={experiment} samples={inputSamples} colabJobs={analysis.history} loading={analysis.loadingResult} onSelect={analysis.selectSource}/>
+        <BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} compact={false} onOpen={()=>setResultView("behavior")}/>
         <Card className="detail-table-card">
           <CardHeader><CardTitle>{metricMode==="floor_box_estimate"?"Indicadores geométricos complementares":"Métricas complementares"}</CardTitle><CardDescription>{metricMode==="floor_box_estimate"?"Estimativas nos trechos observados no piso.":"Definições operacionais versionadas."}</CardDescription></CardHeader>
           <CardContent className="detail-table">

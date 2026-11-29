@@ -13,6 +13,7 @@
   <a href="#protocolos-experimentais">Protocolos</a> ·
   <a href="#fundamentação-matemática">Metodologia</a> ·
   <a href="#rearing-top-down--linha-de-desenvolvimento">Pesquisa em rearing</a> ·
+  <a href="#tecnologias-e-documentação">Documentação</a> ·
   <a href="#referências">Referências</a>
 </p>
 
@@ -337,7 +338,7 @@ Esses indicadores medem alteração visual. Iluminação, reflexos, erros de má
 | Observações sem alertas | 3,11% | 8,90% |
 | Velocidade do motor, sem renderização | 162,6 FPS | 80,5 FPS |
 
-O aumento da aceitação não demonstra aumento da acurácia. Na execução v9, a política de estimativa no piso utilizou somente 23,54 s de aproximadamente 306,46 s (7,68%). A referência revisada permaneceu sem pares elegíveis. Os números não sustentam conclusões biológicas sobre a sessão inteira. O DD2 foi utilizado durante o desenvolvimento; não é um teste independente. Os relatórios experimentais de tracking são mantidos localmente, conforme as [condições de acesso aos dados](DATASET_CARD.md). A documentação de [métricas geométricas](docs/local-floor-box-metrics.md) permanece pública.
+O aumento da aceitação não demonstra aumento da acurácia. Na execução v9, a política de estimativa no piso utilizou somente 23,54 s de aproximadamente 306,46 s (7,68%). A referência revisada permaneceu sem pares elegíveis. Os números não sustentam conclusões biológicas sobre a sessão inteira. O DD2 foi utilizado durante o desenvolvimento; não é um teste independente. Os relatórios experimentais de tracking são mantidos localmente, conforme as [condições de acesso aos dados](docs/research/DATASET_CARD.md). A documentação de [métricas geométricas](docs/local-floor-box-metrics.md) permanece pública.
 
 A política `oft-0.2` preserva a referência revisada. A alternativa `oft-floor-box-estimate-1` identifica explicitamente estimativas de centro de caixa no piso, sem promover `referenceApproved` ou alterar os dados originais.
 
@@ -838,11 +839,11 @@ O desempenho varia conforme arena, câmera, linhagem, coloração, reflexos e oc
 
 ## Como citar
 
-Os metadados estão em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json), com o título científico e a versão `0.1.7`. Ambos os autores estão afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel), conforme confirmação do responsável. O ORCID de Gabriel Silva Santos foi informado; de Thiago Alves Vargas, foi fornecido apenas o perfil ResearchGate. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](CHANGELOG.md).
+Os metadados estão em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json), com o título científico e a versão `0.1.7`. Ambos os autores estão afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel), conforme confirmação do responsável. Os metadados incluem os ORCIDs de Gabriel Silva Santos e Thiago Alves Vargas, fornecidos pelo responsável. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](docs/releases/CHANGELOG.md).
 
-O código próprio do projeto adota a [Apache License 2.0](LICENSE), com autorização dos titulares confirmada pelo responsável. Dependências, pesos, datasets, mídias e marcas mantêm seus termos específicos. SuperAnimal e CoTracker têm restrições de uso não comercial; veja a [auditoria de licenças](docs/THIRD_PARTY_LICENSES.md) e os [avisos de terceiros](THIRD_PARTY_NOTICES.md).
+O código próprio do projeto adota a [Apache License 2.0](LICENSE), com autorização dos titulares confirmada pelo responsável. Dependências, pesos, datasets, mídias e marcas mantêm seus termos específicos. SuperAnimal e CoTracker têm restrições de uso não comercial; veja a [auditoria de licenças](docs/THIRD_PARTY_LICENSES.md) e os [avisos de terceiros](docs/licenses/THIRD_PARTY_NOTICES.md).
 
-A documentação modular está em [MODEL_CARD.md](MODEL_CARD.md), [DATASET_CARD.md](DATASET_CARD.md) e [ASSET_LICENSES.md](ASSET_LICENSES.md). O responsável declara a autoria das imagens e ícones da aplicação, que foram preservados integralmente. A autorização para redistribuir os vídeos experimentais e a linhagem exata dos checkpoints Wistar ainda estão em revisão; a licença do código não se estende automaticamente a esses materiais.
+A documentação modular está em [MODEL_CARD.md](docs/research/MODEL_CARD.md), [DATASET_CARD.md](docs/research/DATASET_CARD.md) e [ASSET_LICENSES.md](docs/licenses/ASSET_LICENSES.md). O responsável declara a autoria das imagens e ícones da aplicação, que foram preservados integralmente. A autorização para redistribuir os vídeos experimentais e a linhagem exata dos checkpoints Wistar ainda estão em revisão; a licença do código não se estende automaticamente a esses materiais.
 
 Referência científica definitiva da versão arquivada, publicada em **27 de novembro de 2026**:
 

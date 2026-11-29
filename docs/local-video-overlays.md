@@ -2,7 +2,7 @@
 
 Os relatórios experimentais indicados como registros locais não integram a
 distribuição pública. Seus resumos históricos abaixo não substituem validação
-independente. Veja as [condições de acesso aos dados](../DATASET_CARD.md) e os
+independente. Veja as [condições de acesso aos dados](research/DATASET_CARD.md) e os
 [procedimentos públicos de validação](VALIDATION_GUIDE.md).
 
 O exportador `local-audit-4` reutiliza `samples.jsonl` e seus contornos. Os players de revisão dos três protocolos exibem a linha corporal e o gráfico no canto superior direito. O player usa secções do contorno rasterizado em até 64 px; o exportador pondera as secções pela distância ao fundo em até 96 px. Ambos são aproximações geométricas sem nomes anatômicos. A geração do MP4 acrescenta a visualização sem repetir o rastreamento e sem mudar as observações ou métricas salvas.

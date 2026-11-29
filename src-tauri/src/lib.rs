@@ -114,6 +114,8 @@ pub fn run() {
             video::get_colab_job_preparation,
             video::check_video_staging,
             video::get_staged_analysis_video,
+            video::get_result_video_thumbnail,
+            video::reveal_result_video,
             colab::start_colab_analysis,
             colab::hybrid_bundle_status,
             colab::hybrid_bundle_available,

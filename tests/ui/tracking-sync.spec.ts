@@ -2,6 +2,15 @@ import {test,expect,openExperiment} from "./desktop";
 import {sampleFixture} from "../fixtures/experiment";
 import type {PoseSample} from "../../src/types";
 
+test("Campo Aberto opens the human reference editor from Arquivos", async ({page}) => {
+  await openExperiment(page);
+  await page.getByRole("tab", {name: "Arquivos", exact: true}).click();
+  await page.getByRole("button", {name: "Referência humana", exact: true}).click();
+  await expect(page.getByLabel("Plano de amostragem JSON")).toBeVisible();
+  await expect(page.getByLabel("Vídeo original")).toBeVisible();
+  await expect(page.locator(".validation-video-stage")).toHaveCount(0);
+});
+
 test("Visual estimates fill axis and box gaps without resuming after intervention",async({page})=>{
   const samples:PoseSample[]=sampleFixture().map(row=>{
     const stopped=row.frameIndex>=30,gap=row.frameIndex===20||row.frameIndex===21,unknown=row.frameIndex===23;

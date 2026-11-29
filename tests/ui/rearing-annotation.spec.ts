@@ -1,15 +1,20 @@
 import { test, expect, openExperiment } from "./desktop";
 
-test("the studio keeps video, timeline and save actions fixed while only proposal cards scroll",async({page})=>{
+test("the studio advances through every proposal without scrolling",async({page})=>{
   await openExperiment(page,"many-proposals");
   await page.getByRole("tab",{name:"Rearing",exact:true}).click();
   await page.getByRole("button",{name:"Abrir estúdio de anotação"}).click();
   const studio=page.getByRole("dialog",{name:"Estúdio de rearing",exact:true});
   const list=studio.getByRole("region",{name:"Lista de sugestões",exact:true});
+  await expect(list.getByRole("article")).toHaveCount(1);
+  await expect(studio.getByLabel("Posição da proposta")).toHaveText("1 / 24");
+  await expect(list.getByRole("button",{name:"Mostrar mais propostas"})).toHaveCount(0);
   await expect(studio.getByRole("tab",{name:"Detecção automática",exact:true})).toHaveAttribute("aria-selected","true");
   await studio.getByRole("textbox",{name:"Anotador",exact:true}).fill("layout-reviewer");
   await studio.getByRole("button",{name:"Confirmar proposta em 0.000 s",exact:true}).click();
-  await expect(studio.getByRole("article",{name:"Sugestão em 0.000 s",exact:true})).toHaveAttribute("data-review","accept");
+  await expect(studio.getByLabel("Posição da proposta")).toHaveText("2 / 24");
+  await expect(studio.getByRole("button",{name:"Revisar proposta em 0.080 s",exact:true})).toBeFocused();
+  await expect(studio.getByRole("slider",{name:"Posição no vídeo para anotação",exact:true})).toHaveValue("0.08");
   for(const viewport of [{width:1440,height:900},{width:980,height:620},{width:768,height:600}]){
     await page.setViewportSize(viewport);
     // The viewport command can return before native dialog/dvh layout updates.
@@ -25,13 +30,12 @@ test("the studio keeps video, timeline and save actions fixed while only proposa
       expect(await container.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
       expect(await container.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     }
-    expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+    expect(await list.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
     await list.hover();await page.mouse.wheel(0,600);
-    await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+    expect(await list.evaluate(el=>el.scrollTop)).toBe(0);
     expect(await studio.locator(".behavior-video-stage").boundingBox()).toEqual(before);
     expect(await studio.evaluate(el=>el.scrollTop)).toBe(0);
     await test.info().attach(`estudio-fixo-${viewport.width}x${viewport.height}`,{body:await studio.screenshot(),contentType:"image/png"});
-    await list.evaluate(el=>{el.scrollTop=0;});
   }
 });
 
@@ -51,13 +55,18 @@ test("proposal cards save check/X decisions, allow optional tag changes and rest
   const second=studio.getByRole("article",{name:"Sugestão em 1.200 s",exact:true});
   await first.getByRole("button",{name:"Revisar proposta em 0.400 s",exact:true}).click();
   await first.getByRole("button",{name:"Confirmar proposta em 0.400 s",exact:true}).click();
-  await expect(first.getByText("Confirmado",{exact:true})).toBeVisible();
+  await expect(second.getByRole("button",{name:"Revisar proposta em 1.200 s",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(studio.getByRole("slider",{name:"Posição no vídeo para anotação"})).toHaveValue("1.2");
+  await expect(studio.getByRole("button",{name:"Concluir revisão"})).toHaveCount(0);
   let annotations=await page.evaluate(()=>window.__desktopTest.annotations);
   expect(annotations.find(a=>a.type==="PEAK")).toMatchObject({frameIndex:10,timestampSec:.4,label:"REARING_UNSPECIFIED",annotatorId:"proposal-reviewer"});
   expect(annotations.filter(a=>a.type==="INTERVAL")).toHaveLength(0);
+  await studio.getByRole("button",{name:"Anterior",exact:true}).click();
+  await expect(first.getByText("Confirmado",{exact:true})).toBeVisible();
   await first.getByRole("combobox").click();
   await page.getByRole("option",{name:"Com apoio",exact:true}).click();
   await expect(first.getByRole("combobox")).toHaveText("Com apoio");
+  await studio.getByRole("button",{name:"Próxima",exact:true}).click();
   await second.getByRole("button",{name:"Rejeitar proposta em 1.200 s",exact:true}).click();
   await expect(second.getByText("Rejeitado",{exact:true})).toBeVisible();
   await test.info().attach("revisao-rapida-dos-cards",{body:await studio.screenshot(),contentType:"image/png"});
@@ -65,6 +74,15 @@ test("proposal cards save check/X decisions, allow optional tag changes and rest
   expect(annotations.filter(a=>a.type==="PEAK")).toHaveLength(1);
   expect(annotations.find(a=>a.type==="LABEL_PEAK")).toMatchObject({label:"REARING_SUPPORTED",annotatorId:"proposal-reviewer"});
   expect(annotations.find(a=>a.type==="PROPOSAL_REVIEW"&&a.decision==="reject")).toMatchObject({frameIndex:30});
+  await studio.getByRole("button",{name:"Concluir revisão"}).click();
+  await expect(studio).not.toBeVisible();
+  for(const tab of ["Resumo","Detalhes"]){
+    await page.getByRole("tab",{name:tab,exact:true}).click();
+    const metrics=page.getByRole("region",{name:"Rearing · revisão manual"});
+    await expect(metrics.getByText("Rearing confirmado",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
+    await expect(metrics.getByText("Com apoio",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
+    await expect(metrics.getByText("Não medido",{exact:true})).toBeVisible();
+  }
   await page.reload();
   await expect(page.locator("#startup-splash")).toHaveCount(0);
   await page.getByRole("heading",{name:"Campo aberto de teste",exact:true}).click();
@@ -73,7 +91,9 @@ test("proposal cards save check/X decisions, allow optional tag changes and rest
   const restored=studio.getByRole("article",{name:"Sugestão em 0.400 s",exact:true});
   await expect(restored.getByText("Confirmado",{exact:true})).toBeVisible();
   await expect(restored.getByRole("combobox")).toHaveText("Com apoio");
+  await studio.getByRole("button",{name:"Próxima",exact:true}).click();
   await expect(studio.getByRole("article",{name:"Sugestão em 1.200 s",exact:true}).getByText("Rejeitado",{exact:true})).toBeVisible();
+  await studio.getByRole("button",{name:"Anterior",exact:true}).click();
   await restored.getByRole("button",{name:"Rejeitar proposta em 0.400 s",exact:true}).click();
   await expect(restored.getByText("Rejeitado",{exact:true})).toBeVisible();
   expect((await page.evaluate(()=>window.__desktopTest.annotations)).some(a=>a.type==="UNDO")).toBe(true);
@@ -95,7 +115,7 @@ test("failed quick review stays pending and can be saved with one retry",async({
   await accept.click();await expect(studio.getByRole("alert")).toContainText("Falha de teste ao salvar a revisão");
   await expect(card.getByText("Pendente",{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>window.__desktopTest.annotations)).toHaveLength(0);
-  await accept.click();await expect(card.getByText("Confirmado",{exact:true})).toBeVisible();
+  await accept.click();await expect(studio.getByLabel("Posição da proposta")).toHaveText("2 / 2");
   expect((await page.evaluate(()=>window.__desktopTest.annotations)).find(a=>a.type==="PEAK")).toMatchObject({label:"REARING_UNSUPPORTED"});
 });
 
@@ -106,6 +126,7 @@ test("saved automatic proposals are available inside the studio without running 
   const studio=page.getByRole("dialog",{name:"Estúdio de rearing",exact:true});
   await studio.getByRole("tab",{name:"Detecção automática",exact:true}).click();
   for(const time of [1.2,.4,1.2]){
+    await studio.getByRole("button",{name:time===1.2?"Próxima":"Anterior",exact:true}).click();
     await studio.getByRole("button",{name:`Revisar proposta em ${time.toFixed(3)} s`,exact:true}).click();
     await expect(studio.getByRole("slider",{name:"Posição no vídeo para anotação"})).toHaveValue(String(time));
     await expect.poll(()=>studio.locator("video").evaluate(v=>(v as HTMLVideoElement).currentTime)).toBeCloseTo(time,3);
@@ -122,7 +143,7 @@ test("reviewing a proposal preserves an unsaved human annotation until it is sav
   const mark=studio.getByRole("button",{name:"Marcar ápice agora (R)",exact:true});
   await expect(mark).toBeEnabled();await mark.click();
   await studio.getByRole("tab",{name:"Detecção automática",exact:true}).click();
-  const card=studio.getByRole("button",{name:"Revisar proposta em 1.200 s",exact:true});
+  const card=studio.getByRole("button",{name:"Revisar proposta em 0.400 s",exact:true});
   await card.click();
   await expect(studio.getByRole("alert")).toContainText("Salve ou descarte a anotação em edição");
   await expect(card).toHaveAttribute("aria-pressed","false");
@@ -131,7 +152,7 @@ test("reviewing a proposal preserves an unsaved human annotation until it is sav
   await studio.getByRole("button",{name:"Descartar marcação",exact:true}).click();
   await studio.getByRole("tab",{name:"Detecção automática",exact:true}).click();
   await card.click();
-  await expect(studio.getByRole("slider",{name:"Posição no vídeo para anotação"})).toHaveValue("1.2");
+  await expect(studio.getByRole("slider",{name:"Posição no vídeo para anotação"})).toHaveValue("0.4");
   expect(await page.evaluate(()=>window.__desktopTest.annotations)).toEqual([]);
 });
 

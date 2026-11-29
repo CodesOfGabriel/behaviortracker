@@ -2,7 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { WebEntry } from "./features/web/WebEntry";
-import { WindowChrome } from "./components/WindowChrome";
 import { AppStoreProvider } from "./store/AppStore";
 import { isTauriRuntime } from "./features/colab/connection";
 import "./styles.css";
@@ -79,7 +78,6 @@ if (desktop && /Mac/i.test(navigator.platform)) document.documentElement.classLi
 
 createRoot(rootElement).render(
   <StrictMode>
-    {desktop && <WindowChrome />}
     <AppStoreProvider>
       {desktop ? <App onInitialSessionResolved={revealApp} /> : <WebEntry onInitialSessionResolved={revealApp} />}
     </AppStoreProvider>

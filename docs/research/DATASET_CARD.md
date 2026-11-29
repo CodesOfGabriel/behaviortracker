@@ -58,13 +58,13 @@ not found in the current tracked source list.
 
 The maintainer approved removing 62 individually identified development reports,
 study-derived images, tables and diagnostics from Git tracking. Exact paths and
-original hashes are in [the selection inventory](docs/releases/v0.1.7-archive-plan.json).
+original hashes are in [the selection inventory](../releases/v0.1.7-archive-plan.json).
 They remain unchanged on the maintainer's workstation, with individual ignore
 rules, and are absent from new source archives. Historical public commits and
 releases retain their copies. No history rewrite is performed. Software/synthetic
 examples, reusable training/validation scripts, methodological documentation and
 authored application artwork remain public. General validation procedures are
-preserved in [the public guide](docs/VALIDATION_GUIDE.md), without the private
+preserved in [the public guide](../VALIDATION_GUIDE.md), without the private
 pilot manifest or study-result files.
 
 Store new private inputs/outputs under the ignored root directories `private/`,

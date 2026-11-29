@@ -102,6 +102,78 @@ class TemporalPoseTests(unittest.TestCase):
         refine(rows)
         self.assertTrue(all(r['oftLayers']['visualization']['head']['x']>r['oftLayers']['visualization']['tailBase']['x'] for r in rows))
 
+    def test_aligned_locomotion_seeds_direction_once_then_allows_backing_up(self):
+        rows=sequence(24)
+        for i,row in enumerate(rows):
+            shift=5.*min(i,24-i)
+            row['xPx']+=shift
+            visual=row['oftLayers']['visualization']
+            for point in visual['points']+row['contour']:
+                point['x']+=shift
+            if i%2:
+                visual['points'].reverse()
+        refine(rows)
+        for row in rows:
+            visual=row['oftLayers']['visualization']
+            self.assertGreater(visual['head']['x'],visual['tailBase']['x'])
+            self.assertEqual(visual['temporal']['anchorKind'],'locomotion')
+            self.assertFalse(visual['metricEligible'])
+        self.assertGreater(rows[12]['oftLayers']['visualization']['head']['x'],
+                           rows[-1]['oftLayers']['visualization']['head']['x'])
+
+    def test_displacement_cannot_label_lateral_motion_or_unaccepted_tracking(self):
+        for lateral in (False,True):
+            rows=sequence(12)
+            for i,row in enumerate(rows):
+                row['yPx' if lateral else 'xPx']+=i*5.
+                row['trackingAccepted']=lateral
+            refine(rows)
+            self.assertTrue(all(row['oftLayers']['visualization']['head'] is None for row in rows))
+
+    def test_repeated_tail_evidence_and_locomotion_can_correct_a_persistent_error(self):
+        rows=sequence(28)
+        for i,row in enumerate(rows):
+            shift=5.*min(i,28-i)
+            row['xPx']+=shift
+            visual=row['oftLayers']['visualization']
+            for point in visual['points']+row['contour']:
+                point['x']+=shift
+            if i<10 or i>=15:
+                anchor(row,reverse=i>=15)
+                for point in row['oftLayers']['orientationEvidence'].values():
+                    if isinstance(point,dict):
+                        point['x']+=shift
+        refine(rows)
+        visuals=[row['oftLayers']['visualization'] for row in rows]
+        self.assertTrue(all(v['head']['x']>v['tailBase']['x'] for v in visuals[:10]))
+        self.assertTrue(any(v['head'] is None for v in visuals[10:19]))
+        self.assertTrue(all(v['head']['x']<v['tailBase']['x'] for v in visuals[19:]))
+
+    def test_tail_base_uses_the_visible_attachment_only_on_the_correct_end(self):
+        rows=sequence()
+        for row in rows:
+            anchor(row)
+        rows[4]['oftLayers']['orientationEvidence']['tailAttachment']=dict(x=26.,y=51.)
+        rows[4]['oftLayers']['orientationEvidence']['tailBounds']=dict(x=6.,y=48.,width=24.,height=6.)
+        rows[8]['oftLayers']['orientationEvidence']['tailAttachment']=dict(x=85.,y=51.)
+        refine(rows)
+        self.assertEqual(rows[4]['oftLayers']['visualization']['tailBase'],dict(x=26.,y=51.))
+        self.assertEqual(rows[4]['oftLayers']['visualization']['box']['x'],6.)
+        self.assertAlmostEqual(rows[8]['oftLayers']['visualization']['tailBase']['x'],30.)
+
+    def test_implausible_pixel_rotation_and_false_tails_cannot_switch_ends(self):
+        rows=sequence()
+        for i,row in enumerate(rows):
+            anchor(row,reverse=8<=i<12)
+            if i in (8,12):
+                row['oftLayers']['temporalEvidence']={'flowMatrix':[[-1.,0.,120.],[0.,-1.,100.]]}
+        refine(rows)
+        for i,row in enumerate(rows):
+            visual=row['oftLayers']['visualization']
+            if 8<=i<12:
+                self.assertTrue(visual['temporal']['occlusionBridge'])
+            self.assertGreater(visual['head']['x'],visual['tailBase']['x'])
+
     def test_rotating_image_motion_preserves_identity_through_a_half_turn(self):
         angles=np.linspace(0,np.pi,20)
         base=np.column_stack([np.linspace(-30,30,7),np.zeros(7)])
@@ -123,6 +195,7 @@ class TemporalPoseTests(unittest.TestCase):
             row['oftLayers']['visualization']['source']='held_estimate'
             row.pop('contour');row['source']='predicted'
         refine(rows)
+        self.assertTrue(all(r['oftLayers']['visualization']['head'] is None for r in rows[1:-1]))
         self.assertTrue(all(r['oftLayers']['visualization']['points']==[] for r in rows[8:-1]))
         self.assertLess(rows[-1]['oftLayers']['visualization']['head']['x'],rows[-1]['oftLayers']['visualization']['tailBase']['x'])
 
@@ -132,6 +205,23 @@ class TemporalPoseTests(unittest.TestCase):
         refine(rows)
         self.assertIsNotNone(rows[9]['oftLayers']['visualization']['head'])
         self.assertIsNone(rows[10]['oftLayers']['visualization']['head'])
+
+    def test_short_missing_silhouette_keeps_estimated_points_and_box(self):
+        rows=sequence()
+        anchor(rows[3]);anchor(rows[10])
+        for index in (6,7):
+            row=rows[index]
+            row.update(reason="no_contour", source="predicted", status="missing", trackingAccepted=False)
+            row["oftLayers"]["visualization"].update(state="unavailable", source=None, points=[], head=None, tailBase=None, box=None)
+        refine(rows)
+        for row in rows[6:8]:
+            v=row["oftLayers"]["visualization"]
+            self.assertEqual(v["source"],"interpolated_geometry")
+            self.assertIsNotNone(v["head"])
+            self.assertIsNotNone(v["box"])
+            self.assertTrue(v["temporal"]["occlusionBridge"])
+            self.assertFalse(v["metricEligible"])
+            self.assertFalse(row["trackingAccepted"])
 
     def test_intervention_blocks_future_backfilling_and_latches_stop(self):
         rows=sequence();anchor(rows[-1])

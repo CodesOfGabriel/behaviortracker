@@ -215,6 +215,9 @@ def tail_evidence(frame, contour, axis, original_size, arena=None, background=No
     thickness = cv.distanceTransform(selected.astype(np.uint8), cv.DIST_L2, 3)
     body_pixels = np.column_stack(np.nonzero(mask > 0))[:, ::-1]
     proposals = []
+    a, b = coordinates(axis[0]), coordinates(axis[-1])
+    length = max(1., np.linalg.norm(a-b))
+    scaled_length = np.linalg.norm((a-b)*scale)
     for label in range(1, count):
         yy, xx = np.nonzero(components == label)
         if len(xx) < 4 or np.min(from_body[yy, xx]) > 3:
@@ -222,7 +225,8 @@ def tail_evidence(frame, contour, axis, original_size, arena=None, background=No
         if min(xx)<=1 or min(yy)<=1 or max(xx)>=gray.shape[1]-2 or max(yy)>=gray.shape[0]-2:
             continue
         extension = float(np.max(from_body[yy, xx]))
-        if extension < max(5., radius*.8) or float(np.percentile(thickness[yy, xx], 70)) > radius*.45:
+        branch_width = float(np.percentile(thickness[yy, xx], 70))
+        if extension < max(5., radius*.8, scaled_length*.30) or branch_width > radius*.45:
             continue
         at = int(np.argmin(from_body[yy, xx]))
         attachment = np.array([xx[at], yy[at]])
@@ -231,25 +235,28 @@ def tail_evidence(frame, contour, axis, original_size, arena=None, background=No
         end = np.array([xx[far], yy[far]])
         root = (root+[left, top])/scale
         end = (end+[left, top])/scale
-        a, b = coordinates(axis[0]), coordinates(axis[-1])
-        length = max(1., np.linalg.norm(a-b))
         endpoint,other=(a,b) if np.linalg.norm(root-a)<np.linalg.norm(root-b) else (b,a)
         outward=(endpoint-other)/length
         # A paw, floor seam or shadow attached to the middle is not a tail.
         # Require attachment near one end and extension beyond that end.
         attachment=root-endpoint
-        if (np.dot(attachment,outward)<-length*.25 or
+        span = np.linalg.norm(end-root)
+        curved = extension >= scaled_length*.6 and branch_width <= radius*.34
+        if (np.dot(attachment,outward)<-length*.20 or
                 abs(attachment[0]*outward[1]-attachment[1]*outward[0])>max(4.,length*.3) or
-                np.linalg.norm(end-root)>length*1.75 or
-                np.dot(end-endpoint,outward)<max(4.,length*.15) or
-                np.dot(end-root,outward)<np.linalg.norm(end-root)*.3):
+                not .38*length <= span <= length*2.5 or
+                np.dot(end-endpoint,outward)<(0. if curved else max(4.,length*.15)) or
+                np.dot(end-root,outward)<span*(.02 if curved else .35)):
             continue
-        proposals.append((extension, root, end))
+        low = (np.array([min(xx), min(yy)])+[left, top])/scale
+        high = (np.array([max(xx)+1, max(yy)+1])+[left, top])/scale
+        bounds = dict(x=float(low[0]), y=float(low[1]), width=float(high[0]-low[0]), height=float(high[1]-low[1]))
+        proposals.append((extension / max(1., branch_width)**.5, root, end, bounds))
     proposals.sort(key=lambda p: p[0], reverse=True)
     if not proposals or len(proposals) > 1 and proposals[1][0] > proposals[0][0]*.7:
         return None
-    _, root, tip = proposals[0]
-    return root, tip
+    _, root, tip, bounds = proposals[0]
+    return root, tip, bounds
 
 
 def head_location(contour, head, tail):
@@ -418,12 +425,14 @@ class LayeredTracker:
         a, b = coordinates(path[0]), coordinates(path[-1])
         tip = None
         if evidence is not None:
-            root, tip = evidence
+            root, tip, *bounds = evidence
             head, tail = (b, a) if np.linalg.norm(a-root) < np.linalg.norm(b-root) else (a, b)
             # Preserve the current-image hypothesis before the preview's causal
             # hysteresis. The offline decoder must evaluate both directions.
             result["orientationEvidence"]=dict(source="tail_silhouette", head=point(head),
-                tailBase=point(tail),tailTip=point(tip))
+                tailBase=point(tail),tailTip=point(tip),tailAttachment=point(root))
+            if bounds:
+                result["orientationEvidence"]["tailBounds"] = bounds[0]
             source, confidence = "tail_silhouette", .75
             if previous and np.dot(head-tail, previous["direction"]) < 0:
                 if self.pending is None:
@@ -506,7 +515,7 @@ def classify_rearing(root, model_directory=None, config=None):
 
 def draw_overlay(frame, sample, prediction=None):
     """Shared visual semantics for CPU/Colab exports: geometry, hollow estimates."""
-    from local_audit_video import AXIS, UNCERTAIN, accepted_body, head_triangle
+    from local_audit_video import AXIS, UNCERTAIN, accepted_body, anatomical_marker_size, anatomical_outline, head_tail_markers, head_triangle, marker_colors
     if sample.get("reason") in {"researcher_intervention", "researcher_intervention_pending"}:
         return frame
     color = tuple(bytes.fromhex(AXIS if accepted_body(sample) else UNCERTAIN))
@@ -523,11 +532,28 @@ def draw_overlay(frame, sample, prediction=None):
             radius = max(2, round(frame.shape[0] * .003))
             for x, y in nodes:
                 cv.rectangle(frame, (x-radius, y-radius), (x+radius, y+radius), color, -1)
-    orientation = (sample.get("oftLayers") or {}).get("orientation") or {}
-    if visual:orientation=dict(state="estimated",head=visual.get("head"),tailBase=visual.get("tailBase"))
-    if orientation.get("state") == "estimated" and orientation.get("head") and orientation.get("tailBase"):
-        triangle=head_triangle(orientation["head"],orientation["tailBase"],max(4,frame.shape[0]*.007))
-        if triangle:cv.polylines(frame,[np.rint(triangle).astype(np.int32)],True,estimated_color,1,cv.LINE_AA)
-        p=orientation["tailBase"]
-        cv.circle(frame,tuple(np.rint([p["x"],p["y"]]).astype(int)),max(2,round(frame.shape[0]*.003)),estimated_color,1,cv.LINE_AA)
+    markers = head_tail_markers(sample)
+    if markers:
+        head, tail = markers
+        head_radius, tail_radius, width = anatomical_marker_size(sample, head, tail)
+        triangle = head_triangle(head,tail,head_radius)
+        if triangle:
+            head_colors = marker_colors(frame,head,(1,1),head_radius,head=True)
+            tail_colors = marker_colors(frame,tail,(1,1),tail_radius,head=False)
+            stroke = max(1, round(width))
+            estimated = bool(((visual or {}).get("temporal") or {}).get("occlusionBridge"))
+            head_paths = [np.rint(line).astype(np.int32) for line in anatomical_outline(
+                [*triangle, triangle[0]] if estimated else triangle, estimated)]
+            if estimated:
+                circle = [(tail["x"]+tail_radius*math.cos(i*math.tau/16),
+                           tail["y"]+tail_radius*math.sin(i*math.tau/16)) for i in range(17)]
+                tail_paths = [np.rint(line).astype(np.int32) for line in anatomical_outline(circle, True)]
+            for layer, thickness in ((1,stroke+1),(0,stroke)):
+                head_color = tuple(bytes.fromhex(head_colors[layer]))
+                tail_color = tuple(bytes.fromhex(tail_colors[layer]))
+                cv.polylines(frame,head_paths,not estimated,head_color,thickness,cv.LINE_AA)
+                if estimated:
+                    cv.polylines(frame,tail_paths,False,tail_color,thickness,cv.LINE_AA)
+                else:
+                    cv.circle(frame,(round(tail["x"]),round(tail["y"])),round(tail_radius),tail_color,thickness,cv.LINE_AA)
     return frame

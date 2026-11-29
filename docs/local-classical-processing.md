@@ -2,7 +2,7 @@
 
 Os relatórios experimentais indicados como registros locais não integram a
 distribuição pública. Seus resumos históricos abaixo não substituem validação
-independente. Veja as [condições de acesso aos dados](../DATASET_CARD.md) e os
+independente. Veja as [condições de acesso aos dados](research/DATASET_CARD.md) e os
 [procedimentos públicos de validação](VALIDATION_GUIDE.md).
 
 O processamento local de Campo Aberto e RAM oferece a estratégia `classical_roi_v1`, selecionada inicialmente na interface. O fluxo usa OpenCV em CPU, sem pesos neurais. Wistar + HRNet, RAM Color e o processamento pelo Colab continuam disponíveis como alternativas independentes.

@@ -729,9 +729,9 @@ pub async fn get_local_audit_video(app: AppHandle, job_id: String, render: bool)
             let overlay = read_json(&directory.join("video_overlay.json")).unwrap_or(Value::Null);
             let needs_refresh = if config["strategy"] == WISTAR_STRATEGY {
                 let artifact=read_json(&directory.join("video_artifact.json")).unwrap_or(Value::Null);
-                artifact["visualization"]["version"] != "oft-layered-video-8"
+                artifact["visualization"]["version"] != "oft-layered-video-11"
             } else {
-                overlay["version"] != "local-audit-11" || overlay["skeletonMethod"] != "body-axis-2"
+                overlay["version"] != "local-audit-14" || overlay["skeletonMethod"] != "body-axis-2"
             };
             return Ok(json!({"videoPath": destination, "videoError": null, "needsRefresh": needs_refresh}));
         }

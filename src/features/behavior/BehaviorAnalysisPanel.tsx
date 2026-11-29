@@ -22,7 +22,7 @@ import { RearingDetectionPanel } from "./RearingDetectionPanel";
 const stateLabels:Record<BehaviorJob["state"],string>={queued:"Na fila",preparing:"Preparando",extracting:"Extraindo imagem e movimento",classifying:"Classificando",decoding:"Organizando episódios",succeeded:"Concluída",cancelled:"Cancelada",failed:"Falhou"};
 const terminal=(state:BehaviorJob["state"])=>["succeeded","cancelled","failed"].includes(state);
 
-function BehaviorRun({experiment,jobId,savedCandidates}: {experiment:OpenFieldExperiment;jobId:string;savedCandidates:NonNullable<LocalJob["report"]["rearing"]>["candidates"]}) {
+function BehaviorRun({experiment,jobId,savedCandidates,onComplete}: {experiment:OpenFieldExperiment;jobId:string;savedCandidates:NonNullable<LocalJob["report"]["rearing"]>["candidates"];onComplete:()=>void}) {
   const {updateExperiment}=useAppStore();
   const cachedJobs=cachedBehaviorJobs(experiment.id,jobId)??[];
   const cachedRun=selectedBehaviorRun(cachedJobs,experiment.video.sha256!,experiment.behaviorSelections?.[jobId]);
@@ -121,7 +121,7 @@ function BehaviorRun({experiment,jobId,savedCandidates}: {experiment:OpenFieldEx
         <header><div><div className="eyebrow">Campo aberto · anotação humana</div><h2 id="behavior-studio-title">Estúdio de rearing</h2></div><Button variant="secondary" size="sm" onClick={()=>studioDialog.current?.close()}>Fechar estúdio</Button></header>
         <BehaviorAnnotationEditor key={`${experiment.id}:${jobId}:${digest}`} experimentId={experiment.id} trackingJobId={jobId} videoSha256={digest} videoId={experiment.id} width={experiment.video.width} height={experiment.video.height} animalId={experiment.subjectId} active={studioOpen}
           renderDetection={({disabled,...controls})=><RearingDetectionPanel experimentId={experiment.id} trackingJobId={jobId} videoSha256={digest}
-            savedCandidates={savedCandidates} disabled={disabled||busy||Boolean(active)} {...controls} advancedContent={detectorOptions}/>}/>
+            savedCandidates={savedCandidates} disabled={disabled||busy||Boolean(active)} {...controls} onComplete={()=>{studioDialog.current?.close();onComplete();}} advancedContent={detectorOptions}/>}/>
       </dialog>
     </div>
     {tab==="review"&&<div role="tabpanel" id="behavior-review-panel" aria-labelledby="behavior-review-tab">
@@ -146,7 +146,7 @@ function BehaviorRun({experiment,jobId,savedCandidates}: {experiment:OpenFieldEx
   </>;
 }
 
-export function BehaviorAnalysisPanel({experiment,onSelect}: {experiment:OpenFieldExperiment;onSelect:(selection:TrackingSelection)=>Promise<boolean>}) {
+export function BehaviorAnalysisPanel({experiment,onSelect,onComplete}: {experiment:OpenFieldExperiment;onSelect:(selection:TrackingSelection)=>Promise<boolean>;onComplete:()=>void}) {
   const [jobs,setJobs]=useState<LocalJob[]>(()=>rearingTrackingJobs(cachedLocalJobs(experiment.id)??[],experiment.video.sha256)),[error,setError]=useState<string|null>(null);
   const selected=experiment.trackingSelection?.engine==="opencv"?experiment.trackingSelection.jobId:"";
   useEffect(()=>{if(!isTauriRuntime())return;let live=true;void listLocalJobs(experiment.id,false).then(value=>{if(live)setJobs(rearingTrackingJobs(value,experiment.video.sha256));}).catch(reason=>{if(live)setError(String(reason));});return()=>{live=false;};},[experiment.id,selected,experiment.video.sha256]);
@@ -155,7 +155,7 @@ export function BehaviorAnalysisPanel({experiment,onSelect}: {experiment:OpenFie
       {error&&<p role="alert">{error}</p>}
       <SelectMenu label="Tracking usado na análise comportamental" value={jobs.some(j=>j.jobId===selected)?selected:""} onChange={jobId=>void onSelect({engine:"opencv",jobId})} placeholder="Selecione um tracking OpenCV concluído" options={jobs.map(job=>({value:job.jobId,label:`${new Date(job.createdAt).toLocaleString("pt-BR")} · OpenCV · ${job.jobId.slice(0,8)}`}))}/>
       {!jobs.length&&<p>Execute primeiro o OpenCV rápido na aba Análise para este vídeo.</p>}
-      {selected&&jobs.some(j=>j.jobId===selected)&&experiment.video.sha256&&<BehaviorRun key={`${experiment.id}:${selected}:${experiment.video.sha256}`} experiment={experiment} jobId={selected} savedCandidates={jobs.find(job=>job.jobId===selected)?.report.rearing?.candidates??[]}/>}
+      {selected&&jobs.some(j=>j.jobId===selected)&&experiment.video.sha256&&<BehaviorRun key={`${experiment.id}:${selected}:${experiment.video.sha256}`} experiment={experiment} jobId={selected} savedCandidates={jobs.find(job=>job.jobId===selected)?.report.rearing?.candidates??[]} onComplete={onComplete}/>}
     </>}
   </section>;
 }

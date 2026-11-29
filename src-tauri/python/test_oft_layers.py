@@ -99,6 +99,17 @@ class OrientationTests(unittest.TestCase):
         stopped={**row,"reason":"researcher_intervention"}
         self.assertFalse(draw_overlay(blank.copy(),stopped).any())
 
+    def test_endpoint_markers_adapt_to_dark_and_light_backgrounds(self):
+        from oft_layers import draw_overlay
+        endpoints = dict(head={"x": 210, "y": 120}, tailBase={"x": 100, "y": 120})
+        row = {"oftLayers": {"visualization": None, "orientation": {"state": "estimated", **endpoints}}}
+        for floor, colors in [(25, ("FFFF40", "FF90FF")), (230, ("543707", "631451"))]:
+            frame = np.full((240,320,3),floor,np.uint8)
+            draw_overlay(frame,row)
+            for color, region in zip(colors, (frame[:,190:230],frame[:,80:120])):
+                difference = np.abs(region.astype(int)-np.array(list(bytes.fromhex(color))))
+                self.assertLess(np.max(difference, axis=2).min(), 70)
+
     def test_actual_tail_pixels_define_direction_for_both_polarities_and_eight_angles(self):
         for angle in range(0,360,45):
             for light in [False,True]:
@@ -236,10 +247,17 @@ class LayerPipelineTests(unittest.TestCase):
             artifact=render(video,output,{})
             self.assertTrue(artifact["available"],artifact.get("error"))
             from layer_video import capture
-            cap=capture(output/artifact["filename"]);count=0
-            while cap.read()[0]:count+=1
-            cap.release();self.assertEqual(count,len(detections))
-            self.assertEqual(artifact["visualization"]["version"],"oft-layered-video-8")
+            cap=capture(output/artifact["filename"])
+            try:
+                ok, first=cap.read();count=int(ok)
+                while cap.read()[0]:count+=1
+            finally:
+                cap.release()
+            self.assertTrue(ok)
+            self.assertLess(float(first[26:30,285:306].mean()),30)
+            self.assertEqual(count,len(detections))
+            self.assertEqual(artifact["visualization"]["version"],"oft-layered-video-11")
+            self.assertEqual(artifact["visualization"]["displacementChart"]["position"],"top_right")
             self.assertEqual(artifact["visualization"]["skeletonFrames"],len(rows))
             self.assertLess(sum(r["bodyAxis"]["state"]=="reliable" for r in rows),len(rows))
             self.assertTrue(all(r["oftLayers"]["visualization"]["metricEligible"] is False for r in rows))
@@ -250,7 +268,7 @@ class LayerPipelineTests(unittest.TestCase):
             estimates=[r for r in canonical if r["source"]=="recovered" and r["x_px"]]
             self.assertTrue(estimates)
             self.assertTrue(all(r["status"]=="low_confidence" and r["raw_status"]=="missing" for r in estimates))
-            self.assertTrue(all(r['oftLayers']['visualization']['temporal']['version']=='offline_pose_v2' for r in rows))
+            self.assertTrue(all(r['oftLayers']['visualization']['temporal']['version']=='offline_pose_v4' for r in rows))
             for row in rows:
                 head=next(p for p in canonical if int(p['frame_index'])==row['frameIndex'] and p['keypoint']=='head_midpoint')
                 visual_head=row['oftLayers']['visualization']['head']

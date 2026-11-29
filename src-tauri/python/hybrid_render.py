@@ -12,7 +12,7 @@ import sys
 
 
 SOURCE = "behavetracker-hybrid-df-v2"
-SKELETON_VIDEO_VERSION = "oft-layered-video-8"
+SKELETON_VIDEO_VERSION = "oft-layered-video-11"
 VISUAL_LIKELIHOOD = .50
 METRIC_LIKELIHOOD = .60
 MAX_PAIR_GAP_SEC = .5
@@ -69,6 +69,20 @@ def floor_speed_pairs(values, layers):
                 and row.get("reason") not in {"researcher_intervention", "researcher_intervention_pending"}
                 for row in layers]
     return [value if i and eligible[i] and eligible[i-1] else None for i, value in enumerate(values)]
+
+
+def image_displacement_series(layers, timestamps):
+    """Use the same observed-box displacement as the local inspection video."""
+    from local_audit_video import DisplacementChart
+    chart = DisplacementChart()
+    values = []
+    stopped = False
+    for index, (row, timestamp) in enumerate(zip(layers, timestamps)):
+        reason = row.get("reason")
+        stopped |= reason in {"researcher_intervention", "animal_removed"}
+        box = row.get("bbox") if not stopped and reason != "researcher_intervention_pending" else None
+        values.append(chart.update(index, timestamp, [(None, None, box, row)]).get("body"))
+    return values
 
 
 def locomotor_series(poses, timestamps, arena, width, height):
@@ -163,18 +177,29 @@ def draw_panel(frame, index, timestamp, total, model, animal, valid_count, score
     pose_text = f"SKELETON {skeleton_count}/7" if skeleton_count is not None else f"POSE >=0.60 {valid_count}/{point_count}"
     label(f"{pose_text}   {detector_text}", margin + 11, margin + round(71 * scale),
           (153, 211, 52) if valid_count >= 2 else (80, 180, 250), .55)
+    draw_locomotion(frame, index, timestamp, speed, series, timestamps, immobile, calibrated)
 
+
+def draw_locomotion(frame, index, timestamp, speed, series, timestamps, immobile, calibrated, units="cm/s"):
+    import cv2
+
+    height, width = frame.shape[:2]
+    scale = max(.48, min(width / 1280, height / 720, 1.25))
+    margin = max(8, round(16 * scale))
     # Janela temporal de 10 segundos. Cada ponto vem do frame já renderizado.
-    chart_w = min(round(width * .28), round(350 * scale))
+    chart_w = min(round(width * .43), round(350 * scale))
     chart_h = round(145 * scale)
-    if chart_w < 110 or width < 600 or chart_h + 2 * margin > height:
+    if chart_w < 110 or chart_h + 2 * margin > height:
         return
     left, top = width - margin - chart_w, margin
-    overlay = frame.copy()
-    cv2.rectangle(overlay, (left, top), (left + chart_w, top + chart_h), (10, 14, 17), -1)
-    cv2.addWeighted(overlay, .78, frame, .22, 0, frame)
-    label("ATIVIDADE LOCOMOTORA", left + 9, top + round(20 * scale), size=.42)
-    label(f"{speed:.1f} cm/s" if speed is not None else "-- cm/s", left + 9, top + round(45 * scale),
+    panel = frame[top:top+chart_h+1,left:left+chart_w+1]
+    background = panel.copy()
+    background[:] = (10, 14, 17)
+    cv2.addWeighted(background, .78, panel, .22, 0, panel)
+    def label(value, x, y, color=(238, 241, 244), size=.58):
+        cv2.putText(frame, value, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size * scale, color, max(1, round(2 * scale)), cv2.LINE_AA)
+    label("DESLOCAMENTO NA IMAGEM" if units == "px/s" else "ATIVIDADE LOCOMOTORA", left + 9, top + round(20 * scale), size=.42)
+    label(f"{speed:.1f} {units}" if speed is not None else f"-- {units}", left + 9, top + round(45 * scale),
           (153, 211, 52) if speed is not None else (175, 175, 175), .66)
     if immobile:
         label("IMOBILIDADE OPERACIONAL", left + round(112 * scale), top + round(44 * scale),
@@ -187,7 +212,7 @@ def draw_panel(frame, index, timestamp, total, model, animal, valid_count, score
     visible = range(bisect_left(timestamps, visible_start), index + 1)
     cap = max((series[j] for j in visible if series[j] is not None), default=1.0)
     if not any(series[j] is not None for j in visible):
-        label("SEM PARES VALIDOS NESTE TRECHO" if calibrated else "CALIBRACAO INDISPONIVEL",
+        label("SEM PARES VALIDOS NESTE TRECHO" if calibrated or units == "px/s" else "CALIBRACAO INDISPONIVEL",
               x0 + round(6 * scale), (y0 + y1) // 2, (175, 175, 175), .35)
     cap = max(2.0, cap)
     label(f"{cap:.0f}", left + round(4 * scale), y0 + round(4 * scale), size=.34)
@@ -282,7 +307,8 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
         if body_overlay:
             raw_speeds = floor_speed_pairs(raw_speeds, layer_rows)
         calibrated = has_calibration(arena)
-        speeds = smooth_series(raw_speeds, timestamps)
+        chart_values = image_displacement_series(layer_rows, timestamps) if body_overlay else raw_speeds
+        speeds = smooth_series(chart_values, timestamps)
         immobility = immobility_flags(raw_speeds, timestamps)
         from layer_video import capture as open_video
         capture = open_video(video,ffmpeg)
@@ -309,10 +335,12 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
             detection = detections[index]
             if int(detection["frame"]) != index:
                 raise ValueError("Detecções fora de ordem")
-            stopped = body_overlay and layer_rows[index].get("reason") in ["researcher_intervention", "researcher_intervention_pending"]
+            visual = (layer_rows[index].get("oftLayers") or {}).get("visualization") if body_overlay else None
+            stopped = body_overlay and (
+                (visual or {}).get("state") in {"stopped", "suspended"} or layer_rows[index].get("reason") in
+                {"researcher_intervention", "researcher_intervention_pending", "animal_removed"})
             if body_overlay and not stopped:
-                visual=(layer_rows[index].get("oftLayers") or {}).get("visualization")
-                box=visual.get("box") if visual else tracking_box(layer_rows[index])
+                box=(visual or {}).get("box") or tracking_box(layer_rows[index])
                 if box:
                     x,y,w,h=(round(box[key]) for key in ("x","y","width","height"))
                     color=(45,185,245) if layer_rows[index].get("boxSource")=="recovered" else (248,189,56)
@@ -327,7 +355,6 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
             if body_overlay:
                 draw_overlay(frame, layer_rows[index], layer_predictions[index])
                 axis = layer_rows[index].get("bodyAxis") or {}
-                visual=(layer_rows[index].get("oftLayers") or {}).get("visualization")
                 skeleton_count = len(visual["points"]) if visual and not stopped else len(axis.get("points") or []) if not stopped and axis.get("state") == "reliable" else 0
                 skeleton_frames += skeleton_count == 7
                 inferred_skeleton_frames += bool(skeleton_count==7 and visual and visual.get("source")!="observed_geometry")
@@ -347,7 +374,9 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
                 recovered_count += pose.get("source") == "recovered"
                 if pose["status"] == "valid" and likelihood >= METRIC_LIKELIHOOD:
                     valid_count += 1
-            if not body_overlay:
+            if body_overlay:
+                draw_locomotion(frame, index, timestamps[index], speeds[index], speeds, timestamps, False, calibrated, "px/s")
+            else:
                 draw_panel(frame, index, timestamps[index], expected, manifest.get("modelBundleId", "Wistar D+F"),
                            poses[index][0].get("animal_id", "animal_1"), valid_count, score,
                            speeds[index], speeds, timestamps, immobility[index], calibrated, point_count, skeleton_count)
@@ -392,6 +421,9 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
                                      "inferredSkeletonFrames":inferred_skeleton_frames,
                                      "trackingBoxPolicy": TRACKING_BOX_POLICY if body_overlay else None,
                                      "textOverlay":not body_overlay,"headMarker":"hollow_triangle" if body_overlay else None,
+                                     "displacementChart": {"position": "top_right", "windowSec": 10,
+                                                           "units": "px/s" if body_overlay else "cm/s",
+                                                           "validPairs": sum(value is not None for value in chart_values)},
                                      "anatomicalPose": False if body_overlay else None,
                                      "recoveryStyle": "hollow_amber_pending_review",
                                      "estimatedPointsMetricEligible": False,

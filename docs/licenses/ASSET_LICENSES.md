@@ -76,8 +76,8 @@ public. The maintainer approved keeping 62 individually identified study-derived
 files local and removing them from Git tracking; all local copies are preserved.
 This includes experimental overlays, not the authored application artwork above.
 Study data have a separate rights/provenance review; see
-[DATASET_CARD.md](DATASET_CARD.md) and
-[the exact selection](docs/releases/v0.1.7-archive-plan.json).
+[DATASET_CARD.md](../research/DATASET_CARD.md) and
+[the exact selection](../releases/v0.1.7-archive-plan.json).
 
 The inline Google sign-in mark and operating-system symbols are functional
 vendor identifiers in application code; this inventory does not claim their

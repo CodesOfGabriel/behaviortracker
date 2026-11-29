@@ -24,7 +24,7 @@ No tracking, metric policy or model execution path was changed by this review.
 ## Exact distributed Wistar identities
 
 The delivery manifest is
-[`models/wistar_df_v2/manifest.json`](models/wistar_df_v2/manifest.json).
+[`models/wistar_df_v2/manifest.json`](../../models/wistar_df_v2/manifest.json).
 
 | Asset | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -96,7 +96,7 @@ results. Human review, observation-quality masks and protocol-specific
 geometry remain necessary. FST lacks a committed immutable weight manifest
 with expected payload hashes; Python inference/training environments are not
 fully locked. See [DATASET_CARD.md](DATASET_CARD.md) and
-[docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md).
+[docs/REPRODUCIBILITY.md](../REPRODUCIBILITY.md).
 
 ## Proposed modular delivery
 

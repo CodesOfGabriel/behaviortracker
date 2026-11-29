@@ -51,7 +51,7 @@ export async function loadLocalAuditVideo(jobId: string, render = false) {
   const { videoPath, videoError, needsRefresh } = await invoke<{ videoPath: string | null; videoError: string | null; needsRefresh?:boolean }>(
     "get_local_audit_video", { jobId, render },
   );
-  return { videoUrl: videoPath ? convertFileSrc(videoPath)+(render ? `?v=${Date.now()}` : "") : null, videoError, needsRefresh };
+  return { videoPath, videoUrl: videoPath ? convertFileSrc(videoPath)+(render ? `?v=${Date.now()}` : "") : null, videoError, needsRefresh };
 }
 export const getLocalEnvironment = () => invoke<LocalEnvironment>("get_local_tracking_environment");
 export const setupLocalEnvironment = () => invoke<LocalEnvironment>("setup_local_tracking_environment");

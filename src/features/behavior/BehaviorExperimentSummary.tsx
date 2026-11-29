@@ -1,21 +1,30 @@
 import { useEffect, useState } from "react";
 import type { OpenFieldExperiment } from "../../types";
-import type { BehaviorJob, BehaviorResult, BehaviorReview } from "../../lib/behavior/types";
+import type { BehaviorAnnotation, BehaviorJob, BehaviorResult, BehaviorReview } from "../../lib/behavior/types";
 import { assertBehaviorSource, selectedBehaviorRun } from "../../lib/behavior/selection";
 import { reviewedEvents } from "../../lib/behavior/events";
+import { manualRearingSummary } from "../../lib/behavior/metrics";
 import { Button } from "../../components/ui/Button";
 import { isTauriRuntime } from "../colab/connection";
-import { listBehaviorJobs, listBehaviorReviews, loadBehaviorResult } from "./api";
+import { cachedAnnotations, listAnnotations, listBehaviorJobs, listBehaviorReviews, loadBehaviorResult } from "./api";
 import { BehaviorMetricSummary } from "./BehaviorMetricSummary";
 
-export function BehaviorExperimentSummary({experiment,onOpen}: {experiment:OpenFieldExperiment;onOpen:()=>void}) {
+export function BehaviorExperimentSummary({experiment,onOpen,compact=true}: {experiment:OpenFieldExperiment;onOpen:()=>void;compact?:boolean}) {
   const trackingId=experiment.trackingSelection?.engine==="opencv"?experiment.trackingSelection.jobId:"";
   const digest=experiment.video.sha256??"";
   const [jobs,setJobs]=useState<BehaviorJob[]>([]);
   const [error,setError]=useState<string|null>(null);
+  const [annotationError,setAnnotationError]=useState<string|null>(null);
+  const [annotations,setAnnotations]=useState<BehaviorAnnotation[]>(()=>cachedAnnotations(trackingId)??[]);
   const [loaded,setLoaded]=useState<{jobId:string;result:BehaviorResult;reviews:BehaviorReview[]}|null>(null);
   const selected=selectedBehaviorRun(jobs,digest,experiment.behaviorSelections?.[trackingId]);
   const state=jobs.find(job=>job.jobId===selected)?.state;
+  useEffect(()=>{
+    if(!isTauriRuntime()||!trackingId||!digest)return;
+    let live=true;
+    void listAnnotations(trackingId).then(value=>{if(live)setAnnotations(value);}).catch(reason=>{if(live)setAnnotationError(String(reason));});
+    return()=>{live=false;};
+  },[trackingId,digest]);
   useEffect(()=>{
     if(!isTauriRuntime()||!trackingId||!digest)return;
     let live=true;
@@ -35,10 +44,25 @@ export function BehaviorExperimentSummary({experiment,onOpen}: {experiment:OpenF
   },[selected,state,experiment.id,trackingId,digest]);
   if(!isTauriRuntime()||!trackingId||!digest)return null;
   const data=loaded?.jobId===selected?loaded:null;
+  const source=annotations.filter(entry=>entry.experimentId===experiment.id&&entry.trackingJobId===trackingId&&entry.videoSha256===digest);
+  const manual=manualRearingSummary(source);
+  const hasManual=manual.count>0||source.some(entry=>entry.type==="PROPOSAL_REVIEW");
   return <section className="panel behavior-summary" aria-label="Resumo de rearing da execução selecionada">
+    {annotationError&&<p role="alert">{annotationError}</p>}
+    {hasManual&&<section className="behavior-metrics" aria-label="Rearing · revisão manual">
+      <h3>Rearing · revisão manual</h3>
+      <div className="behavior-metric-grid">{[
+        ["Rearing confirmado", manual.count],
+        ["Com apoio", manual.supported],
+        ["Sem apoio", manual.unsupported],
+        ["Apoio indeterminado", manual.count-manual.supported-manual.unsupported],
+        ["Tempo em intervalos anotados", manual.durationSec==null?"Não medido":`${manual.durationSec.toLocaleString("pt-BR",{maximumFractionDigits:2})} s`],
+      ].map(([label,value])=><div className="behavior-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+      <p>{manual.withoutDuration} ápices confirmados sem início e fim anotados.</p>
+    </section>}
     {error&&<p role="alert">{error}</p>}
-    {data?<><BehaviorMetricSummary metrics={data.result.metrics} events={reviewedEvents(data.result.events,data.reviews)} compact/>
-      <p className="behavior-help">Modelo {data.result.manifest.model.modelVersion} · execução {selected.slice(0,8)} · mesmo vídeo e tracking dos indicadores acima.</p></>:<><h3>Exploração vertical</h3><p>{state&&state!=="succeeded"?"A execução comportamental selecionada ainda não possui resultado concluído.":"Rearing ainda não mensurado neste tracking. Anote os episódios ou selecione uma classificação na aba Rearing."}</p></>}
-    <Button variant="secondary" size="sm" onClick={onOpen}>{data?"Revisar episódios de rearing":"Abrir rearing"}</Button>
+    {data?<><BehaviorMetricSummary metrics={data.result.metrics} events={reviewedEvents(data.result.events,data.reviews)} compact={compact}/>
+      <p className="behavior-help">Modelo {data.result.manifest.model.modelVersion} · execução {selected.slice(0,8)} · mesmo vídeo e tracking dos indicadores acima.</p></>:!hasManual&&<><h3>Exploração vertical</h3><p>{state&&state!=="succeeded"?"A execução comportamental selecionada ainda não possui resultado concluído.":"Rearing ainda não mensurado neste tracking. Anote os episódios ou selecione uma classificação na aba Rearing."}</p></>}
+    <Button variant="secondary" size="sm" onClick={onOpen}>{data||hasManual?"Revisar episódios de rearing":"Abrir rearing"}</Button>
   </section>;
 }

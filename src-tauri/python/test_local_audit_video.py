@@ -5,7 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from local_audit_video import AXIS, DisplacementChart, accepted_body, finalize, render, silhouette_axis, write_annotations
+from local_audit_video import AXIS, DisplacementChart, accepted_body, finalize, head_tail_markers, render, silhouette_axis, write_annotations
 from opencv_engine import write_json
 
 
@@ -22,6 +22,15 @@ def probe(filename):
 
 @unittest.skipUnless(FFMPEG and FFPROBE, "FFmpeg e ffprobe necessários")
 class LocalAuditVideoTests(unittest.TestCase):
+    def test_unresolved_visual_orientation_does_not_draw_raw_head_or_tail(self):
+        head, tail = {"x": 60, "y": 50}, {"x": 40, "y": 50}
+        layers = {"orientation": {"state": "estimated", "head": head, "tailBase": tail}}
+        self.assertEqual(head_tail_markers({"oftLayers": layers}), (head, tail))
+        layers["visualization"] = {"state": "estimated", "head": None, "tailBase": None}
+        self.assertIsNone(head_tail_markers({"oftLayers": layers}))
+        layers["visualization"]["state"] = "stopped"
+        self.assertIsNone(head_tail_markers({"oftLayers": layers}))
+
     def test_vfr_keeps_frame_times_and_draws_only_the_saved_boxes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -37,6 +46,7 @@ class LocalAuditVideoTests(unittest.TestCase):
             self.assertEqual(timestamps, [0, .08, .20, .24])
             saved = [
                 {"status": "valid", "source": "segmented", "bbox": {"x": 30, "y": 90, "width": 50, "height": 35},
+                 "oftLayers": {"orientation": {"state": "estimated", "head": {"x": 64, "y": 80}, "tailBase": {"x": 46, "y": 130}}},
                  "contour": [{"x": 30, "y": 90}, {"x": 80, "y": 90}, {"x": 80, "y": 125}, {"x": 30, "y": 125}]},
                 {"status": "low_confidence", "source": "predicted", "bbox": {"x": 90, "y": 90, "width": 50, "height": 35}},
                 {"status": "missing", "source": "segmented"},
@@ -50,8 +60,10 @@ class LocalAuditVideoTests(unittest.TestCase):
             metadata = render(request, root, annotated, lambda: False)
             self.assertEqual(probe(annotated), timestamps)
             self.assertEqual(metadata["skeletonFrames"], 1)
+            self.assertEqual(metadata["headTailMarkerFrames"], 1)
             self.assertFalse(metadata["textOverlay"])
-            self.assertFalse(metadata["displacementChart"]["visible"])
+            self.assertTrue(metadata["displacementChart"]["visible"])
+            self.assertEqual(metadata["displacementChart"]["position"], "top_right")
             decoded = subprocess.check_output([FFMPEG, "-v", "error", "-i", str(annotated), "-fps_mode", "passthrough",
                                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
 
@@ -65,7 +77,9 @@ class LocalAuditVideoTests(unittest.TestCase):
                     self.assertEqual(luminance > 60, x == expected_box, (frame, x, luminance))
             self.assertGreater(brightness(0, 55, 107), 150)
             self.assertLess(brightness(1, 55, 107), 60)
-            self.assertLess(max(brightness(0, x, y) for x in range(226, 310) for y in range(10, 26)), 60)
+            self.assertGreater(max(brightness(0, x, y) for x in range(226, 310) for y in range(10, 26)), 150)
+            self.assertGreater(max(brightness(0, x, y) for x in range(58, 74) for y in range(74, 87)), 240)
+            self.assertGreater(max(brightness(0, x, y) for x in range(39, 53) for y in range(125, 139)), 240)
 
     def test_render_failure_preserves_completed_tracking(self):
         with TemporaryDirectory() as directory:
@@ -158,7 +172,8 @@ class LocalAuditVideoTests(unittest.TestCase):
             data = target.read_text()
             self.assertNotIn("Eixo da silhueta estimado",data)
             self.assertIn(AXIS, data)
-            self.assertNotIn("DESLOCAMENTO - IMAGEM",data)
+            self.assertIn("DESLOCAMENTO - IMAGEM",data)
+            self.assertIn("Sem pares observados",data)
             self.assertEqual(metadata["skeletonFrames"], 2)
             self.assertEqual(metadata["displacementChart"]["validPairs"], 0)
             self.assertFalse(metadata["anatomicalPose"])

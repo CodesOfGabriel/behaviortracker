@@ -35,12 +35,12 @@ audited.
 
 | Asset or workflow | Observed provenance | Conditions and remaining requirements |
 | --- | --- | --- |
-| Wistar detector and HRNet | Versioned GitHub assets, sizes and SHA-256 in `models/wistar_df_v2/manifest.json`; full remote payload verification passed during this preparation | The maintainer reports custom Colab training/adaptation and earlier SuperAnimal transfer learning. Notebook and static checkpoint inspection did not establish the full chain to the distributed hashes. Weight/data redistribution remains unresolved; see `MODEL_CARD.md`. |
+| Wistar detector and HRNet | Versioned GitHub assets, sizes and SHA-256 in `models/wistar_df_v2/manifest.json`; full remote payload verification passed during this preparation | The maintainer reports custom Colab training/adaptation and earlier SuperAnimal transfer learning. Notebook and static checkpoint inspection did not establish the full chain to the distributed hashes. Weight/data redistribution remains unresolved; see [the model card](research/MODEL_CARD.md). |
 | SuperAnimal Quadruped / TopViewMouse | DeepLabCut model-zoo routes; the [DeepLabCut 3.0.2 README](https://github.com/DeepLabCut/DeepLabCut/blob/v3.0.2/README.md#license) restricts SuperAnimal models to non-commercial research use | These weights cannot be represented as unrestricted Apache-2.0 assets. FST still lacks a committed immutable weight manifest with expected hashes; no upstream permission or archival model DOI has been invented. |
 | CoTracker temporal recovery | Code commit `82e02e8029753ad4ef13cf06be7f4fc5facdda4d`, checkpoint revision `bf55ea50d4390e1820a267f131cd6587240fb2c5`; pinned sizes/hashes in `src-tauri/python/hybrid/temporal_assets.py` | [CC BY-NC 4.0](https://github.com/facebookresearch/co-tracker/blob/82e02e8029753ad4ef13cf06be7f4fc5facdda4d/LICENSE.md). Preserve attribution and non-commercial restrictions. The downloaded code/weights remain separate from this source archive. |
 | TorchVision pretrained initialization | `MobileNet_V3_Small_Weights.DEFAULT` in rearing training and Keypoint R-CNN defaults in custom training | Record the resolved weight version and training-data terms. [TorchVision explicitly distinguishes pretrained-weight terms](https://docs.pytorch.org/vision/stable/models.html) from the library's license. |
 | Distributed `oft_rearing_v1` | Untrained manifest with no weight files or validation results | There is no trained classifier to license or archive as a validated model. Locally fitted peak models require their own data/provenance records. |
-| Experimental videos and human annotations | The maintainer reports manually and pseudoannotated experimental frames; original-video ownership/redistribution still need confirmation | No public dataset license, consent to redistribute, or complete retraining archive has been established. The Apache grant for project code does not supply these permissions; see `DATASET_CARD.md`. |
+| Experimental videos and human annotations | The maintainer reports manually and pseudoannotated experimental frames; original-video ownership/redistribution still need confirmation | No public dataset license, consent to redistribute, or complete retraining archive has been established. The Apache grant for project code does not supply these permissions; see [the dataset card](research/DATASET_CARD.md). |
 
 The license review does not alter protocol eligibility, recovered-point
 handling, tracking, or scientific metrics. Non-commercial dependencies limit
@@ -56,7 +56,7 @@ The maintainer states that they created all images and icons and reports
 AI-assisted visual development. All original public assets, desktop icons,
 illustrations, video, GIF and application styling have been preserved. Their
 inventory and the distinction between authorship and asset-specific reuse
-terms are recorded in [ASSET_LICENSES.md](../ASSET_LICENSES.md). Academic
+terms are recorded in [ASSET_LICENSES.md](licenses/ASSET_LICENSES.md). Academic
 affiliation does not itself assign rights in institutional marks.
 
 The maintainer approved keeping the 62 study-specific images, tables and mixed

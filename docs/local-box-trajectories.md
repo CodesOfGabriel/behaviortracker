@@ -2,7 +2,7 @@
 
 Os relatórios experimentais indicados como registros locais não integram a
 distribuição pública. Seus resumos históricos abaixo não substituem validação
-independente. Veja as [condições de acesso aos dados](../DATASET_CARD.md) e os
+independente. Veja as [condições de acesso aos dados](research/DATASET_CARD.md) e os
 [procedimentos públicos de validação](VALIDATION_GUIDE.md).
 
 As trajetórias visuais de Campo Aberto e RAM usam o centro geométrico de cada caixa exibida: `x + width/2`, `y + height/2`. O FST aplica a mesma regra separadamente a cada cilindro, apenas quando há presença e caixa. O ponto desenhado no frame e o caminho usam a mesma referência.

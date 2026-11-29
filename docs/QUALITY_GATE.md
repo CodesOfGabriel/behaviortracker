@@ -42,7 +42,7 @@ O worker de interface é único para evitar concorrência entre decodificação 
 | `npm run verify:frontend` | Barreira de frontend completa |
 | `npm run verify` | Todas as etapas, incluindo Python/Rust |
 | `npm run verify:staged` | Exatamente o conteúdo preparado para commit |
-| `npm run test:regression-proof` | Restaura o defeito original em uma cópia isolada e exige reprovação por modal invisível |
+| `npm run test:regression-proof` | Desativa a ação Analisar em uma cópia isolada e verifica se o teste de navegador detecta a ausência da execução local |
 
 O controle negativo não altera o código de trabalho. Falhar por indisponibilidade do navegador ou por outro erro não conta como comprovação da regressão.
 

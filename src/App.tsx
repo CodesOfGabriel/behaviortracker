@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppShell } from "./components/AppShell";
+import { WindowChrome } from "./components/WindowChrome";
 import { LoginPage } from "./features/auth/LoginPage";
 import { About } from "./features/about/About";
 import { ColabGate } from "./features/colab/ColabGate";
@@ -145,11 +146,14 @@ export default function App({ onInitialSessionResolved }: { onInitialSessionReso
     }
   }
 
-  if (checkingSession && isTauriRuntime()) return null;
+  const desktop = isTauriRuntime();
+  if (checkingSession && desktop) return <WindowChrome />;
 
   if (!session.connected) {
-    return <LoginPage summary={session} checking={checkingSession} checkError={sessionError} onSessionChange={updateSession}
-      onRetry={() => void refreshSession()} />;
+    return <>{desktop && <WindowChrome />}
+      <LoginPage summary={session} checking={checkingSession} checkError={sessionError} onSessionChange={updateSession}
+        onRetry={() => void refreshSession()} />
+    </>;
   }
   let content = null;
   switch (route.name) {
