@@ -10,7 +10,7 @@ import { runLabel, useExperimentRuns, type ExperimentRun } from "./experiment-ru
 
 type SavedVideo = { url: string; fileName: string; title: string };
 type RunVideos = { videos: SavedVideo[]; message: string | null; needsUpdate: boolean };
-type Playback = { video: SavedVideo; label: string; poster?: string };
+type Playback = { video: SavedVideo; label: string; poster?: string; trigger: HTMLButtonElement };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const thumbnailQueue: Array<() => void> = [];
@@ -107,7 +107,7 @@ function VideoCard({ video, label, onPlay, action, updating }: {
 
   return <article className="video-gallery-card">
     <button type="button" ref={cover} className="video-gallery-cover" aria-label={`Reproduzir ${video.title} · ${label}`}
-      onClick={() => onPlay({ video, label, poster })}>
+      onClick={event => onPlay({ video, label, poster, trigger: event.currentTarget })}>
       {poster && <img src={poster} alt="" decoding="async" loading="lazy" onError={() => setPoster(undefined)} />}
       <span className="video-gallery-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
     </button>
@@ -202,6 +202,11 @@ export function ExperimentVideos({ experiment }: { experiment: Experiment }) {
     dialog.current?.showModal?.();
   }
 
+  function closePlayback() {
+    playback?.trigger.focus({ preventScroll: true });
+    setPlayback(null);
+  }
+
   return <div className="experiment-videos" aria-label="Vídeos das análises do experimento">
     <header className="video-gallery-heading">
       <h2>Vídeos do experimento</h2>
@@ -213,7 +218,7 @@ export function ExperimentVideos({ experiment }: { experiment: Experiment }) {
     <div className="video-gallery-grid">
       {runs.map(run => <RunVideoCards key={run.key} experiment={experiment} run={run} onPlay={play} />)}
     </div>
-    <dialog ref={dialog} className="video-gallery-dialog" aria-label="Reprodução do vídeo" onClose={() => setPlayback(null)}>
+    <dialog ref={dialog} className="video-gallery-dialog" aria-label="Reprodução do vídeo" onClose={closePlayback}>
       {playback && <>
         <header>
           <div><h3>{playback.video.title}</h3><p>{playback.label}</p></div>
