@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { loadLocalAuditVideo } from "./api";
 
-export function LocalAuditVideo({ jobId, protocol = "tracking", title = "Vídeo de auditoria" }: {
+export function LocalAuditVideo({ jobId, protocol = "tracking", title = "Vídeo de auditoria", anatomy = false }: {
   jobId: string;
   protocol?: "tracking" | "presence";
   title?: string;
+  anatomy?: boolean;
 }) {
   const [rendering, setRendering] = useState(false);
   const currentJob = useRef(jobId);
@@ -63,7 +64,9 @@ export function LocalAuditVideo({ jobId, protocol = "tracking", title = "Vídeo 
         <h2>{title}</h2>
         <p>{protocol === "presence" ? "MP4 com os cilindros, as caixas e os estados de presença por frame."
           : "MP4 com a região analisada, as caixas e os estados do rastreamento por frame."} As anotações pertencem a esta execução.</p>
-        <p>{protocol==="presence"?"O gráfico de deslocamento usa pixels por segundo.":"O triângulo indica a cabeça estimada e o círculo indica a base da cauda. O gráfico no canto superior direito mostra o deslocamento em pixels por segundo."}</p>
+        <p>{anatomy ? "Os pontos coloridos marcam focinho, centro da cabeça, nuca e base da cauda quando disponíveis. A orientação aparece na legenda. O gráfico mostra o deslocamento em pixels por segundo."
+          : protocol==="presence" ? "O gráfico de deslocamento usa pixels por segundo."
+          : "O triângulo indica a cabeça estimada e o círculo indica a base da cauda. O gráfico no canto superior direito mostra o deslocamento em pixels por segundo."}</p>
         {video?.needsRefresh&&<p role="status">Este MP4 usa a sobreposição anterior. Use Atualizar MP4 para aplicar a visualização atual.</p>}
       </div>
       {video && !video.videoUrl && <Button type="button" size="sm" variant="secondary"

@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from compare_oft_anatomy import digest, load_baseline, observed_box, read_reference, smooth_landmarks, statistics
+from compare_oft_anatomy import digest, load_baseline, observed_box, pose_boxes, read_reference, smooth_landmarks, statistics
 
 
 def sample(index, timestamp, **fields):
@@ -52,6 +52,19 @@ class AnatomyComparisonTest(unittest.TestCase):
         for index in (3, 6, 8):
             self.assertEqual(filtered[index], {})
         self.assertEqual(raw[1], {})
+
+    def test_short_gap_pose_crops_keep_provenance_and_respect_hard_gaps(self):
+        def observed(index, timestamp, x):
+            return sample(index, timestamp, source="segmented", contour=[{}],
+                          bbox=dict(x=x, y=15, width=30, height=20))
+
+        rows = [observed(0, .0, 10), sample(1, .05), observed(2, .1, 20),
+                sample(3, .15, reason="occluded"), observed(4, .2, 20), sample(5, .25)]
+        boxes = pose_boxes(rows, "local", 100, 100, False, .25, True)
+        self.assertEqual(boxes[1], ((2, 10, 56, 30), "neighbor_union"))
+        self.assertEqual(boxes[3], (None, "blocked"))
+        self.assertEqual(boxes[5], (None, "missing"))
+        self.assertEqual(pose_boxes(rows, "local", 100, 100, False, .25, False)[1], (None, "missing"))
 
     def test_swaps_and_coverage_require_paired_visible_reference(self):
         rows = [sample(i, i*.1) for i in range(4)]

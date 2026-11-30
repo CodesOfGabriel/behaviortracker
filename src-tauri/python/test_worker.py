@@ -127,6 +127,17 @@ class WorkerTests(unittest.TestCase):
         report = worker.snapshot(self.directory, "inference")
         self.assertEqual(report["progressText"], "Recuperação visual: 240/7356 frames verificados")
 
+    def test_detector_rate_replaces_an_older_batch_tuning_message(self):
+        files = worker.paths(self.directory, "inference")
+        worker.write_status(files["status"], {"state": "succeeded"})
+        progress = ("BEHAVETRACKER_HYBRID_PHASE=Detector Wistar · usando lote 4\n"
+                    "BEHAVETRACKER_DETECTOR_PROGRESS=240/7357 (12.50 frames/s) · lote 4\n")
+        files["log"].write_text(progress, encoding="utf-8")
+        self.assertEqual(worker.snapshot(self.directory, "inference")["progressText"],
+                         "Detector Wistar · 240/7357 (12.50 frames/s) · lote 4")
+        files["log"].write_text(progress + "BEHAVETRACKER_HYBRID_PHASE=Camadas 2–4\n", encoding="utf-8")
+        self.assertEqual(worker.snapshot(self.directory, "inference")["progressText"], "Camadas 2–4")
+
     def test_fst_frame_count_is_reported_only_during_inference(self):
         files = worker.paths(self.directory, "inference")
         worker.write_status(files["status"], {"state": "running"})

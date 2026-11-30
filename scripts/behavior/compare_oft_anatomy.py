@@ -1,4 +1,4 @@
-"""Compare open-field head/tail candidates on verified, frame-aligned inputs."""
+"""Compare open-field anatomical candidates on verified, frame-aligned inputs."""
 
 import argparse
 import csv
@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from time import perf_counter
+from time import perf_counter, process_time
 
 import numpy as np
 
@@ -20,7 +20,8 @@ from oft_layers import digest
 from temporal_pose.kalman_smoother import smooth
 
 
-POINTS = {"head_midpoint": "head", "tail_base": "tailBase"}
+POINTS = ("nose", "head_midpoint", "neck", "mid_back", "tail_base")
+GEOMETRY_POINTS = {"head_midpoint": "head", "tail_base": "tailBase"}
 METHODS = ("baseline", "hrnet", "hrnet_temporal")
 HARD_GAPS = {"occluded", "camera_shift", "animal_removed", "researcher_intervention",
              "researcher_intervention_pending"}
@@ -70,7 +71,7 @@ def landmarks_in_baseline(row):
         "optical_flow", "held_estimate", "interpolated_geometry",
     }
     result = {}
-    for point, field in POINTS.items():
+    for point, field in GEOMETRY_POINTS.items():
         value = visual.get(field)
         if value and math.isfinite(value["x"]) and math.isfinite(value["y"]):
             state = "estimated" if estimated else "silhouette_inference"
@@ -78,7 +79,7 @@ def landmarks_in_baseline(row):
     return result
 
 
-def observed_box(row, provider, width, height):
+def observed_box(row, provider, width, height, padding=None):
     # Do not feed predicted/display boxes to the anatomical network.
     if provider == "colab":
         box = row.get("detectorBox")
@@ -90,10 +91,36 @@ def observed_box(row, provider, width, height):
     if not all(map(math.isfinite, (x, y, w, h))) or min(w, h) <= 0:
         return None
     # The Wistar detector already supplies a pose box with contextual padding.
-    padding = .12 if provider == "local" else 0
+    if padding is None:
+        padding = .12 if provider == "local" else 0
     left, top = max(0, math.floor(x - w*padding)), max(0, math.floor(y - h*padding))
     right, bottom = min(width, math.ceil(x + w*(1+padding))), min(height, math.ceil(y + h*(1+padding)))
     return (left, top, right-left, bottom-top) if right > left and bottom > top else None
+
+
+def pose_boxes(rows, provider, width, height, stopped, padding, short_gap_crops):
+    inputs = []
+    for row in rows:
+        reason = row.get("reason")
+        stopped |= reason in TERMINATION
+        if stopped or reason in HARD_GAPS:
+            inputs.append((None, "blocked"))
+            continue
+        box = observed_box(row, provider, width, height, padding)
+        inputs.append((box, "observed" if box else "missing"))
+    if not short_gap_crops:
+        return inputs
+    observations = [i for i, (_, state) in enumerate(inputs) if state == "observed"]
+    for first, last in zip(observations, observations[1:]):
+        if last <= first + 1 or rows[last]["timestampSec"] - rows[first]["timestampSec"] > MAX_STEP_SECONDS:
+            continue
+        if any(state != "missing" for _, state in inputs[first+1:last]):
+            continue
+        a, b = inputs[first][0], inputs[last][0]
+        left, top = min(a[0], b[0]), min(a[1], b[1])
+        right, bottom = max(a[0]+a[2], b[0]+b[2]), max(a[1]+a[3], b[1]+b[3])
+        inputs[first+1:last] = [((left, top, right-left, bottom-top), "neighbor_union")] * (last-first-1)
+    return inputs
 
 
 def smooth_landmarks(rows, raw, boxes):
@@ -140,7 +167,8 @@ def smooth_landmarks(rows, raw, boxes):
     return result
 
 
-def infer(video, rows, start, stopped, provider, models, device, batch_size, threads, threshold, ffmpeg, ffprobe):
+def infer(video, rows, start, stopped, provider, models, device, batch_size, threads, threshold,
+          ffmpeg, ffprobe, padding=None, short_gap_crops=False):
     import cv2 as cv
     import torch
     from deeplabcut.pose_estimation_pytorch import get_pose_inference_runner
@@ -168,9 +196,22 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
     load_seconds = perf_counter() - began
     cap = capture(video, ffmpeg, ffprobe)
     raw = [{} for _ in rows]
-    boxes = [None for _ in rows]
+    candidates = [{} for _ in rows]
+    transforms = []
     batch, pending = [], []
     decode_seconds = pose_seconds = 0.
+
+    preprocess = runner.preprocessor
+
+    def record_transform(image, context):
+        value, context = preprocess(image, context)
+        offset = tuple(map(float, context["offsets"][0]))
+        scale = tuple(map(float, context["scales"][0]))
+        size = tuple(map(int, context["top_down_crop_size"]))
+        transforms.append((*offset, *scale, *size))
+        return value, context
+
+    runner.preprocessor = record_transform
 
     def flush():
         nonlocal pose_seconds
@@ -187,7 +228,9 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
             detection = dict(zip(("x", "y", "w", "h"), boxes[index]), observed=True)
             for point, column in columns.items():
                 value = body[0, column]
-                if point_usable(value, detection, width, height, threshold):
+                usable = point_usable(value, detection, width, height, threshold)
+                candidates[index][point] = (*[float(v) if np.isfinite(v) else None for v in value], usable)
+                if usable:
                     raw[index][point] = (*map(float, value), "model_prediction")
         pose_seconds += perf_counter() - began
         batch.clear()
@@ -197,6 +240,8 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
         width, height = (int(cap.get(prop)) for prop in (cv.CAP_PROP_FRAME_WIDTH, cv.CAP_PROP_FRAME_HEIGHT))
         if min(width, height) <= 0:
             raise ValueError("Dimensões do vídeo ausentes")
+        inputs = pose_boxes(rows, provider, width, height, stopped, padding, short_gap_crops)
+        boxes = [box for box, _ in inputs]
         began = perf_counter()
         # Sequential decoding keeps the absolute index exact for VFR and FFmpeg fallback.
         grab = cap.grab if hasattr(cap, "grab") else lambda: cap.read()[0]
@@ -204,14 +249,11 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
             if not grab():
                 raise ValueError(f"Vídeo terminou no quadro {i}")
         skip_seconds = perf_counter() - began
-        for i, row in enumerate(rows):
+        for i, box in enumerate(boxes):
             began = perf_counter()
             ok, frame = cap.read()
             if not ok or frame.shape[:2] != (height, width):
                 raise ValueError(f"Quadro {i+start} ausente ou com dimensões divergentes")
-            stopped |= row.get("reason") in TERMINATION
-            box = observed_box(row, provider, width, height) if not stopped and row.get("reason") not in HARD_GAPS else None
-            boxes[i] = box
             if box:
                 batch.append((cv.cvtColor(frame, cv.COLOR_BGR2RGB), {"bboxes": np.array([box], np.float32)}))
                 pending.append(i)
@@ -225,8 +267,14 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
     timings = dict(loadSeconds=load_seconds, seekPrefixSeconds=skip_seconds, decodeAndPrepareSeconds=decode_seconds,
                    inferenceSeconds=pose_seconds)
     environment = dict(device=device, hardware=hardware, torch=torch.__version__, openCV=cv.__version__,
-                       deepLabCut=version("deeplabcut"), batchSize=batch_size, threads=threads, weights=hashes)
-    return raw, boxes, timings, environment, (width, height)
+                       deepLabCut=version("deeplabcut"), batchSize=batch_size, threads=threads, weights=hashes,
+                       keypointIndices=columns)
+    if len(transforms) != sum(box is not None for box in boxes):
+        raise ValueError("As transformações de recorte não correspondem aos quadros inferidos")
+    transforms = iter(transforms)
+    return raw, boxes, timings, environment, (width, height), candidates, [
+        (state, next(transforms) if box is not None else None) for box, state in inputs
+    ]
 
 
 def read_reference(path, video_sha, times, dimensions, annotator):
@@ -293,17 +341,17 @@ def statistics(rows, values, reference, boxes):
                 counts["occluded"] += 1
                 counts["estimatedOnOccluded"] += estimated
                 counts["predictedOnOccluded"] += prediction is not None and not estimated
-        if not all(point in annotations and annotations[point][0] == "visible" for point in POINTS):
+        if not all(point in annotations and annotations[point][0] == "visible" for point in GEOMETRY_POINTS):
             continue
-        h, t = (annotations[p][1] for p in POINTS)
+        h, t = (annotations[p][1] for p in GEOMETRY_POINTS)
         length = math.dist(h, t)
         if length <= 0:
             continue
         both_visible += 1
-        if not all(point in result and result[point][3] != "estimated" for point in POINTS):
+        if not all(point in result and result[point][3] != "estimated" for point in GEOMETRY_POINTS):
             continue
         comparable += 1
-        head, tail = (result[p][:2] for p in POINTS)
+        head, tail = (result[p][:2] for p in GEOMETRY_POINTS)
         if (math.dist(head, t) + length*.10 < math.dist(head, h)
                 and math.dist(tail, h) + length*.10 < math.dist(tail, t)):
             flips.append((row["frameIndex"], row["timestampSec"]))
@@ -320,7 +368,10 @@ def statistics(rows, values, reference, boxes):
         error = errors[point]
         counts.update(
             coverage=counts["predictions"]/counts["visible"] if counts["visible"] else None,
+            pck5Px=sum(value <= 5 for value in error)/counts["visible"] if counts["visible"] else None,
             pck10Px=sum(value <= 10 for value in error)/counts["visible"] if counts["visible"] else None,
+            maePx=float(np.mean(error)) if error else None,
+            rmsePx=float(np.linalg.norm(error)/math.sqrt(len(error))) if error else None,
             medianErrorPx=float(np.median(error)) if error else None,
             p95ErrorPx=float(np.percentile(error, 95)) if error else None,
         )
@@ -328,25 +379,29 @@ def statistics(rows, values, reference, boxes):
                 swapRate=len(flips)/comparable if comparable else None, swapEpisodes=episodes)
 
 
-def run(args):
+def run(args, *, clock=frame_clock):
+    wall_begin, cpu_begin = perf_counter(), process_time()
     if not 0 <= args.confidence <= 1 or min(args.batch_size, args.threads) < 1:
         raise ValueError("Limiar, lote ou contagem de threads inválidos")
+    if args.crop_margin is not None and not 0 <= args.crop_margin <= 1:
+        raise ValueError("Margem de recorte deve ser uma fração entre 0 e 1")
     ffprobe = args.ffprobe or shutil.which("ffprobe")
     if not ffprobe:
         raise ValueError("FFprobe é necessário para verificar PTS")
     video_sha = digest(args.video)
     if video_sha != args.video_sha256.lower():
         raise ValueError("O arquivo de vídeo diverge do SHA-256 informado")
-    times = frame_clock(args.video, ffprobe)
+    times = clock(args.video, ffprobe)
     source, samples_sha = load_baseline(args.samples, args.manifest, video_sha, times)
     stop = args.end_frame if args.end_frame is not None else len(source)
     if not 0 <= args.start_frame < stop <= len(source):
         raise ValueError("Intervalo fora do vídeo")
     rows = source[args.start_frame:stop]
     stopped = any(row.get("reason") in TERMINATION for row in source[:args.start_frame])
-    raw, boxes, timings, environment, dimensions = infer(
+    raw, boxes, timings, environment, dimensions, candidates, crop_metadata = infer(
         args.video, rows, args.start_frame, stopped, args.provider, args.models, args.device,
         args.batch_size, args.threads, args.confidence, args.ffmpeg, ffprobe,
+        args.crop_margin, args.short_gap_crops,
     )
     started = perf_counter()
     filtered = smooth_landmarks(rows, raw, boxes)
@@ -362,7 +417,12 @@ def run(args):
         referenceSha256=digest(args.reference) if args.reference else None,
         provider=args.provider, baselineTemporalVersions=versions, startFrame=args.start_frame, endFrameExclusive=stop,
         dimensions=dimensions, confidenceThreshold=args.confidence, maximumBridgeSeconds=MAX_BRIDGE_SECONDS,
-        engine=environment, time=timings, noObservedCrop=sum(box is None for box in boxes),
+        engine=environment, time=timings, cropMarginPerSide=args.crop_margin if args.crop_margin is not None
+        else (.12 if args.provider == "local" else 0.),
+        noObservedCrop=sum(state != "observed" for state, _ in crop_metadata),
+        noInferenceCrop=sum(box is None for box in boxes),
+        inferredFrames=sum(box is not None for box in boxes),
+        neighborUnionCrops=sum(state == "neighbor_union" for state, _ in crop_metadata),
         hardGaps=sum(row.get("reason") in HARD_GAPS for row in rows), approvedReferenceFrames=scored,
         accuracy=metrics, temporalCodeSha256=digest(PYTHON_SOURCE / "temporal_pose/kalman_smoother.py"),
         comparatorCodeSha256=digest(__file__),
@@ -373,10 +433,26 @@ def run(args):
         writer.writerow(("frame_index", "timestamp_sec", "method", "keypoint", "x_px", "y_px",
                          "score", "state", "observed_crop", "tracking_reason"))
         for method, values in variants.items():
-            for row, value, box in zip(rows, values, boxes):
+            for row, value, (crop_state, _) in zip(rows, values, crop_metadata):
                 for point in POINTS:
                     writer.writerow((row["frameIndex"], row["timestampSec"], method, point,
-                                     *value.get(point, (None, None, None, "missing")), bool(box), row.get("reason")))
+                                     *value.get(point, (None, None, None, "missing")),
+                                     crop_state == "observed", row.get("reason")))
+    with (args.output / "hrnet_candidates.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("frame_index", "timestamp_sec", "keypoint", "x_px", "y_px", "score", "accepted", "crop_source"))
+        for row, values, (state, _) in zip(rows, candidates, crop_metadata):
+            for point in POINTS:
+                writer.writerow((row["frameIndex"], row["timestampSec"], point,
+                                 *values.get(point, (None, None, None, False)), state))
+    with (args.output / "crops.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("frame_index", "timestamp_sec", "crop_source", "input_x", "input_y", "input_w", "input_h",
+                         "offset_x", "offset_y", "scale_x", "scale_y", "net_w", "net_h"))
+        for row, box, (state, transform) in zip(rows, boxes, crop_metadata):
+            writer.writerow((row["frameIndex"], row["timestampSec"], state, *(box or [None]*4),
+                             *(transform or [None]*6)))
+    timings.update(wallSeconds=perf_counter()-wall_begin, processCpuSeconds=process_time()-cpu_begin)
     (args.output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     return report
 
@@ -395,6 +471,9 @@ def main():
     parser.add_argument("--confidence", type=float, default=.60)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--crop-margin", type=float, help="Margem externa por lado, como fração da caixa")
+    parser.add_argument("--short-gap-crops", action="store_true",
+                        help="Usa a união de caixas observadas vizinhas em lacunas curtas de detecção")
     parser.add_argument("--ffmpeg")
     parser.add_argument("--ffprobe")
     args = parser.parse_args()

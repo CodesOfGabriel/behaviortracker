@@ -76,13 +76,14 @@ test("proposal cards save check/X decisions, allow optional tag changes and rest
   expect(annotations.find(a=>a.type==="PROPOSAL_REVIEW"&&a.decision==="reject")).toMatchObject({frameIndex:30});
   await studio.getByRole("button",{name:"Concluir revisão"}).click();
   await expect(studio).not.toBeVisible();
-  for(const tab of ["Resumo","Detalhes"]){
-    await page.getByRole("tab",{name:tab,exact:true}).click();
-    const metrics=page.getByRole("region",{name:"Rearing · revisão manual"});
-    await expect(metrics.getByText("Rearing confirmado",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
-    await expect(metrics.getByText("Com apoio",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
-    await expect(metrics.getByText("Não medido",{exact:true})).toBeVisible();
-  }
+  const overview=page.getByRole("article",{name:"Episódios de rearing"});
+  await expect(overview.getByText("Revisados",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
+  await expect(overview.getByText("Não revisados",{exact:true}).locator("..").getByText("0",{exact:true})).toBeVisible();
+  await expect(overview.getByText("1 proposta rejeitada",{exact:true})).toBeVisible();
+  await page.getByRole("tab",{name:"Detalhes",exact:true}).click();
+  const metrics=page.getByRole("region",{name:"Rearing · revisão manual"});
+  await expect(metrics.getByText("Com apoio",{exact:true}).locator("..").getByText("1",{exact:true})).toBeVisible();
+  await expect(metrics.getByText("Não medido",{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.locator("#startup-splash")).toHaveCount(0);
   await page.getByRole("heading",{name:"Campo aberto de teste",exact:true}).click();

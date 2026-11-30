@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "opencv-box-19"
+VERSION = "opencv-box-20"
 
 
 def write_json(path, value):
@@ -242,7 +242,8 @@ class HybridSegmenter:
         kalman, segmenter = self.kalman, self.segmenter
         predicted = kalman.predict(timestamp)
         age = timestamp-kalman.last_observed if kalman.last_observed is not None else float("inf")
-        guide = kalman.provisional_box(predicted) if predicted and age <= kalman.max_gap else None
+        guide = (kalman.provisional_box(predicted)
+                 if predicted and age <= kalman.max_gap and segmenter.contains_tracking_point(*predicted[:2]) else None)
         result = segmenter.process(frame, timestamp, guide_box=guide)
         if result["source"] == "recovered":
             # Evidência estática auxiliar não realimenta a previsão de posição.
@@ -252,15 +253,12 @@ class HybridSegmenter:
             if accepted:
                 kalman.observe((result["xPx"], result["yPx"]), result["bbox"], timestamp, predicted is not None)
             return {**result, "reason": "hybrid_"+result["reason"], "kalmanUpdated": bool(accepted)}
-        if predicted and age <= kalman.max_gap:
-            x, y, uncertainty = predicted
-            if 0 <= x < kalman.width and 0 <= y < kalman.height and segmenter.cv.pointPolygonTest(segmenter.enclosure, (x, y), False) >= 0:
-                box = kalman.provisional_box(predicted)
-                if box:
-                    return {"xPx": box["x"]+box["width"]/2, "yPx": box["y"]+box["height"]/2,
-                            "bbox": box, "source": "predicted", "status": "low_confidence",
-                            "reason": "kalman_prediction", "uncertaintyPx": uncertainty,
-                            "trackingAccepted": False, "kalmanUpdated": False}
+        if guide:
+            x, y = guide["x"]+guide["width"]/2, guide["y"]+guide["height"]/2
+            if segmenter.contains_tracking_point(x, y):
+                return {"xPx": x, "yPx": y, "bbox": guide, "source": "predicted", "status": "low_confidence",
+                        "reason": "kalman_prediction", "uncertaintyPx": predicted[2],
+                        "trackingAccepted": False, "kalmanUpdated": False}
         return {"xPx": None, "yPx": None, "source": "predicted", "status": "missing", "reason": "hybrid_no_observation",
                 "trackingAccepted": False, "kalmanUpdated": False}
 
@@ -273,15 +271,23 @@ class ReferenceSegmenter:
     """
     def __init__(self, primary, fallback=None):
         self.primary, self.fallback = primary, fallback
-        self.cv, self.enclosure = primary.cv, primary.enclosure
+        self.last_visible = None
+
+    def contains_tracking_point(self, x, y):
+        return self.primary.contains_tracking_point(x, y)
 
     def process(self, frame, timestamp, guide_box=None):
         result = self.primary.process(frame, timestamp, guide_box)
         if result["source"] == "segmented" and result.get("bbox"):
+            self.last_visible = (result["bbox"], timestamp)
             if self.fallback and result.get("trackingAccepted", result["status"] == "valid"):
                 self.fallback.reset_to_anchor(result["bbox"], timestamp)
             return result
         if self.fallback:
+            if self.primary.open_field and guide_box is None and self.last_visible:
+                box, seen_at = self.last_visible
+                if 0 < timestamp-seen_at <= self.primary.tracker.max_gap:
+                    guide_box = box
             recovered = self.fallback.process(frame, timestamp, guide_box)
             if recovered["source"] == "segmented" and recovered.get("bbox"):
                 return {**recovered, "source": "recovered", "status": "low_confidence", "reason": "static_reference_overlap",
@@ -295,11 +301,12 @@ class ManualVisualTracker:
     Fluxo óptico orienta a busca, mas cada nova caixa exige correspondência
     visual com uma das imagens verificadas. Ao perder a evidência, para.
     """
-    def __init__(self, width, height, scale):
+    def __init__(self, width, height, scale, roi=None):
         import cv2
         import numpy as np
         self.cv, self.np = cv2, np
         self.width, self.height, self.scale = width, height, scale
+        self.roi = roi
         self.templates = []
         self.previous = None
         self.points = None
@@ -307,7 +314,8 @@ class ManualVisualTracker:
         self.misses = 0
 
     def gray(self, frame):
-        return self.cv.cvtColor(self.cv.resize(frame, (round(self.width*self.scale), round(self.height*self.scale))), self.cv.COLOR_BGR2GRAY)
+        gray = self.cv.cvtColor(self.cv.resize(frame, (round(self.width*self.scale), round(self.height*self.scale))), self.cv.COLOR_BGR2GRAY)
+        return self.cv.bitwise_and(gray, gray, mask=self.roi) if self.roi is not None else gray
 
     def scaled_box(self, box):
         return [int(round(box[key]*self.scale)) for key in ("x", "y", "width", "height")]
@@ -471,7 +479,7 @@ class Segmenter:
         if self.open_field:
             from arena import open_field_tracking_polygon, open_field_tracking_mask
             self.enclosure = np.asarray(open_field_tracking_polygon(config["arena"], self.width, self.height), np.float32)
-            self.roi = cv2.resize(open_field_tracking_mask(config["arena"], self.width, self.height), self.size, interpolation=cv2.INTER_NEAREST)
+            self.roi = open_field_tracking_mask(config["arena"], self.width, self.height, self.size)
         else:
             cv2.fillPoly(self.roi, [np.round(self.enclosure*self.scale).astype(np.int32)], 255)
         self.roi_area = cv2.countNonZero(self.roi)
@@ -490,9 +498,24 @@ class Segmenter:
         self.last_box = None
         self.appearance = None
 
-    def gray(self, frame):
-        source = self.cv.UMat(frame) if self.opencl else frame
-        result = self.cv.GaussianBlur(self.cv.cvtColor(self.cv.resize(source, self.size), self.cv.COLOR_BGR2GRAY), (5, 5), 0)
+    def contains_tracking_point(self, x, y):
+        if not (0 <= x < self.width and 0 <= y < self.height
+                and self.cv.pointPolygonTest(self.enclosure, (float(x), float(y)), False) >= 0):
+            return False
+        return not self.open_field or bool(self.roi[int(y*self.size[1]/self.height), int(x*self.size[0]/self.width)])
+
+    def detection_frame(self, frame):
+        resized = self.cv.resize(frame, self.size)
+        return self.cv.bitwise_and(resized, resized, mask=self.roi) if self.open_field else resized
+
+    def gray(self, frame, detection=True):
+        if self.open_field and detection:
+            source = self.detection_frame(frame)
+        else:
+            source = self.cv.resize(self.cv.UMat(frame) if self.opencl else frame, self.size)
+        if self.opencl and self.open_field and detection:
+            source = self.cv.UMat(source)
+        result = self.cv.GaussianBlur(self.cv.cvtColor(source, self.cv.COLOR_BGR2GRAY), (5, 5), 0)
         return result.get() if self.opencl else result
 
     def reset_to_anchor(self, box, timestamp):
@@ -507,14 +530,14 @@ class Segmenter:
         if self.motion_guard.reference is not None and self.motion_guard.points is None:
             return self.motion_guard.state
         if force or frame_index == 0 or frame_index % 6 == 0:
-            return self.motion_guard.assess(self.gray(frame), frame_index, exclude_box)
+            return self.motion_guard.assess(self.gray(frame, detection=False), frame_index, exclude_box)
         return self.motion_guard.state
 
     def process(self, frame, timestamp, guide_box=None):
         cv, np, config = self.cv, self.np, self.config
         # Conversões, limiar e morfologia ficam no retângulo da ROI. Contornos
         # voltam às coordenadas da imagem reduzida antes de qualquer seleção.
-        resized = cv.resize(frame, self.size)
+        resized = self.detection_frame(frame)
         rx, ry, rw, rh = self.roi_rect
         gray = cv.GaussianBlur(cv.cvtColor(resized[ry:ry+rh, rx:rx+rw], cv.COLOR_BGR2GRAY), (5, 5), 0)
         roi = self.roi[ry:ry+rh, rx:rx+rw]
@@ -550,6 +573,8 @@ class Segmenter:
                 continue
             x, y, width, height = cv.boundingRect(contour)
             center = ((x + width/2)/self.scale, (y + height/2)/self.scale)
+            if self.open_field and not self.contains_tracking_point(*center):
+                continue
             if guide_box:
                 gx, gy = guide_box["x"]*self.scale, guide_box["y"]*self.scale
                 gw, gh = guide_box["width"]*self.scale, guide_box["height"]*self.scale
@@ -590,13 +615,14 @@ class Segmenter:
                 self.features.previous = None
             if prediction:
                 x, y, gap = prediction
-                if 0 <= x < self.width and 0 <= y < self.height and cv.pointPolygonTest(self.enclosure, (float(x), float(y)), False) >= 0:
+                if self.contains_tracking_point(x, y):
                     box = None
                     if self.last_box:
                         box = {**self.last_box, "x": max(0., min(self.width-self.last_box["width"], x-self.last_box["width"]/2)),
                                "y": max(0., min(self.height-self.last_box["height"], y-self.last_box["height"]/2))}
                         x, y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
-                    return {"xPx": x, "yPx": y, "bbox": box, "source": "predicted", "status": "low_confidence", "reason": "prediction_only", "uncertaintyPx": self.width*.01 + gap*self.width*.2}
+                    if self.contains_tracking_point(x, y):
+                        return {"xPx": x, "yPx": y, "bbox": box, "source": "predicted", "status": "low_confidence", "reason": "prediction_only", "uncertaintyPx": self.width*.01 + gap*self.width*.2}
             return {"xPx": None, "yPx": None, "source": "segmented", "status": "missing", "reason": "ambiguous" if ambiguous else "no_contour"}
         contour, area, center, appearance = candidates[0]
         x, y, width, height = cv.boundingRect(contour)
@@ -688,7 +714,7 @@ class RobustSegmenter(Segmenter):
             self.body_roi_distance = cv.distanceTransform(self.roi, cv.DIST_L2, 3)
         rx, ry, rw, rh = self.roi_rect
         self.background_crop = self.background[ry:ry+rh, rx:rx+rw]
-        background_view = cv.resize(background, self.size)[ry:ry+rh, rx:rx+rw]
+        background_view = self.detection_frame(background)[ry:ry+rh, rx:rx+rw]
         self.background_lab = cv.cvtColor(cv.GaussianBlur(background_view, (5, 5), 0), cv.COLOR_BGR2LAB).astype(np.float32)
         self.active_roi = self.roi[ry:ry+rh, rx:rx+rw] > 0
         self.probe_y, self.probe_x = np.unravel_index(np.flatnonzero(self.active_roi.ravel())[::8], (rh, rw))
@@ -709,7 +735,7 @@ class RobustSegmenter(Segmenter):
                 residual = gray.astype(np.float32)-self.background_crop.astype(np.float32)
                 residual -= float(np.median(residual[self.active_roi][::8]))
                 residuals.append(residual)
-                view = cv.resize(frame, self.size)[ry:ry+rh, rx:rx+rw]
+                view = self.detection_frame(frame)[ry:ry+rh, rx:rx+rw]
                 lab = cv.cvtColor(cv.GaussianBlur(view, (5, 5), 0), cv.COLOR_BGR2LAB).astype(np.float32)
                 chroma = lab[:, :, 1:]-self.background_lab[:, :, 1:]
                 chroma -= np.median(chroma[self.active_roi][::8], axis=0)
@@ -822,9 +848,11 @@ class RobustSegmenter(Segmenter):
         x,y,w,h=cv.boundingRect(contour)
         # Do not silently publish a head truncated by this bounded search.
         if x<=rx+left or y<=ry+top or x+w>=rx+right or y+h>=ry+bottom:return chosen,0
+        center = ((x+w/2)/self.scale, (y+h/2)/self.scale)
+        if not self.contains_tracking_point(*center):return chosen,0
         body=np.zeros((h,w),np.uint8);cv.drawContours(body,[contour],-1,255,-1,offset=(-x,-y))
         floor_fraction=float(np.count_nonzero((body>0)&(self.floor_mask[y:y+h,x:x+w]>0))/max(1,cv.countNonZero(body)))
-        return {**chosen,"contour":contour,"area":area,"center":((x+w/2)/self.scale,(y+h/2)/self.scale),
+        return {**chosen,"contour":contour,"area":area,"center":center,
             "bbox":dict(x=x/self.scale,y=y/self.scale,width=w/self.scale,height=h/self.scale),
             "density":area/max(1,w*h),"aspect":max(w,h)/max(1,min(w,h)),"floor_fraction":floor_fraction,
             "area_ratio":area/reference_area if reference_area else 1.},added
@@ -832,7 +860,7 @@ class RobustSegmenter(Segmenter):
     def process(self, frame, timestamp, guide_box=None):
         cv, np = self.cv, self.np
         rx, ry, rw, rh = self.roi_rect
-        view = cv.resize(frame, self.size)
+        view = self.detection_frame(frame)
         gray = cv.GaussianBlur(cv.cvtColor(view[ry:ry+rh, rx:rx+rw], cv.COLOR_BGR2GRAY), (5, 5), 0)
         residual = gray.astype(np.float32)-self.background_crop.astype(np.float32)
         # A mediana esparsa mede a mudança global de brilho sem atualizar o fundo.
@@ -884,6 +912,8 @@ class RobustSegmenter(Segmenter):
                 continue
             x, y, w, h = cv.boundingRect(contour)
             center = ((x+w/2)/self.scale, (y+h/2)/self.scale)
+            if self.open_field and not self.contains_tracking_point(*center):
+                continue
             density = area/max(1, w*h)
             aspect = max(w, h)/max(1, min(w, h))
             component = np.zeros((h, w), np.uint8)
@@ -1211,7 +1241,8 @@ def run(request_path):
     anchors = guidance.get("anchors") or []
     by_frame = {anchor["frameIndex"]: anchor for anchor in anchors}
     last_anchor = anchors[-1]["frameIndex"] if anchors else -1
-    visual = ManualVisualTracker(config["width"], config["height"], segmenter.scale) if anchors else None
+    visual = ManualVisualTracker(config["width"], config["height"], segmenter.scale,
+                                 segmenter.roi if segmenter.open_field else None) if anchors else None
     # Amostra no máximo oito posturas verificadas, distribuídas pelo trecho.
     template_frames = {anchors[round(i*(len(anchors)-1)/min(7,len(anchors)-1))]["frameIndex"]
                        for i in range(min(8,len(anchors)))} if anchors else set()
@@ -1350,6 +1381,10 @@ def run(request_path):
                     result = hybrid.process(frame, timestamp)
                 else:
                     result = segmenter.process(frame, timestamp)
+                if (segmenter.open_field and result["source"] in {"predicted", "recovered"}
+                        and result.get("bbox") and not segmenter.contains_tracking_point(result["xPx"], result["yPx"])):
+                    result = {"xPx": None, "yPx": None, "source": result["source"], "status": "missing",
+                              "reason": "outside_tracking_area", "trackingAccepted": False}
                 if intervention:
                     termination = intervention.update(frame, timestamp, result)
                     if termination:
@@ -1404,6 +1439,31 @@ def run(request_path):
                 ffmpeg=request["ffmpeg"],ffprobe=request["ffprobe"])
             atomic_json(root/"layer_manifest.json", dict(policy=POLICY, frameCount=index,
                 samplesSha256=digest(samples_path), sourceVideoPreserved=True))
+        if request.get("wistarLabDirectory") and report["state"] == "succeeded":
+            from wistar_lab import run as run_wistar_lab
+            anatomy_started = time.perf_counter()
+            report.update(state="running",phase="anatomy",anatomyFramesProcessed=0,anatomyProcessingFps=None)
+            write_json(status_path,report)
+
+            def update_anatomy(done):
+                now = time.perf_counter()
+                report.update(anatomyFramesProcessed=done, elapsedSec=now-started,
+                              anatomyProcessingFps=done/max(.001, now-anatomy_started))
+                write_json(status_path,report)
+
+            def update_hardware(calibrating, backend):
+                report.update(anatomyCalibrating=calibrating, anatomyBackend=backend)
+                write_json(status_path,report)
+
+            def update_orientation_recovery(done, total):
+                report.update(phase="orientation_recovery", orientationRecoveryFramesProcessed=done,
+                              orientationRecoveryFramesTotal=total, elapsedSec=time.perf_counter()-started)
+                write_json(status_path, report)
+
+            report["wistarLab"] = run_wistar_lab(request,root,frame_size,autorotate,read_frames,
+                lambda: (root/"cancel").exists() or os.getppid()!=parent, update_anatomy,update_hardware,index,
+                update_orientation_recovery)
+            report.update(state="succeeded",anatomyFramesProcessed=index,elapsedSec=time.perf_counter()-started)
         if request.get("auditVideo"):
             from local_audit_video import finalize
             finalize(request, root, report, parent, write_json)

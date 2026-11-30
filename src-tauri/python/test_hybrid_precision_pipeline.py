@@ -21,6 +21,13 @@ import numpy as np
 import pandas as pd
 
 
+class DetectorTensor:
+    def __init__(self, value): self.value = value
+    def to(self, _, **kwargs): return self
+    def cpu(self): return self
+    def numpy(self): return np.asarray(self.value)
+
+
 def load_pipeline(root, bundle="wistar_df_v2", local=False):
     models = root / "models"
     models.mkdir()
@@ -45,7 +52,8 @@ def load_pipeline(root, bundle="wistar_df_v2", local=False):
     tree = ast.fix_missing_locations(Replace().visit(tree))
     scope = {"__name__": "pipeline_test", "torch": types.SimpleNamespace(
         cuda=types.SimpleNamespace(is_available=lambda: True),
-        device=lambda _: types.SimpleNamespace(type="cuda", index=0)),
+        device=lambda _: types.SimpleNamespace(type="cuda", index=0),
+        column_stack=np.column_stack, cat=lambda parts: DetectorTensor(np.concatenate(parts))),
         "torchvision": types.SimpleNamespace(__version__="simulated")}
     if local:
         scope["LOCAL_PROGRESS"] = lambda *_: None
@@ -172,12 +180,6 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pipeline = load_pipeline(Path(tmp))
             pipeline["OUTPUT"].mkdir()
-            class Tensor:
-                def __init__(self, value): self.value = value
-                def to(self, _): return self
-                def detach(self): return self
-                def cpu(self): return self
-                def numpy(self): return np.asarray(self.value)
             class Capture:
                 def isOpened(self): return True
                 def __init__(self, _): self.index = 0
@@ -196,14 +198,15 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
                 def __call__(self, batch):
                     self.calls.append((self.transform.min_size[0], [item.value for item in batch]))
                     return [{"scores": [.99 if item.value == 0 or item.value == 1 and self.transform.min_size[0] == 1280 else .1],
-                             "labels": [1], "boxes": [Tensor([10+item.value, 10, 30+item.value, 30])]} for item in batch]
+                             "labels": [1], "boxes": [[10+item.value, 10, 30+item.value, 30]]} for item in batch]
             model = Model()
             pipeline["detector"] = lambda: model
-            pipeline["to_tensor"] = lambda image: Tensor(int(image[0, 0, 0]))
+            pipeline["detector_rgb_tensor"] = lambda image: DetectorTensor(int(image[0, 0, 0]))
             pipeline["torch"].inference_mode = contextlib.nullcontext
             pipeline["torch"].cuda = types.SimpleNamespace(
                 get_device_properties=lambda _: types.SimpleNamespace(total_memory=40*1024**3),
-                get_device_name=lambda _: "simulated-GPU", empty_cache=lambda: None, synchronize=lambda: None)
+                get_device_name=lambda _: "simulated-GPU", empty_cache=lambda: None,
+                mem_get_info=lambda _: (32*1024**3, 40*1024**3))
             with patch.object(cv2, "VideoCapture", Capture), contextlib.redirect_stdout(io.StringIO()):
                 rows, contexts, count, *_ = pipeline["run_detector"]("fake", np.full((100, 100), 255, np.uint8))
             self.assertEqual(count, 3)
@@ -217,6 +220,64 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
             self.assertEqual(len(json.loads(rows[1]["candidate_audit"])["retries"]), 3)
             self.assertEqual(len(json.loads(rows[2]["candidate_audit"])["retries"]), 3)
             self.assertTrue(all(a["mask"]=="visible_arena" for a in json.loads(rows[1]["candidate_audit"])["retries"]))
+
+    def test_cuda_detector_tunes_then_reuses_decoded_frames_after_oom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = load_pipeline(Path(tmp))
+            pipeline["OUTPUT"].mkdir()
+            events = []
+            class Capture:
+                def isOpened(self): return True
+                def __init__(self, _): self.index = 0
+                def get(self, prop):
+                    return {cv2.CAP_PROP_FRAME_WIDTH: 100, cv2.CAP_PROP_FRAME_HEIGHT: 100,
+                            cv2.CAP_PROP_FPS: 24., cv2.CAP_PROP_FRAME_COUNT: 15}[prop]
+                def read(self):
+                    if self.index == 15:
+                        return False, None
+                    frame = np.full((100, 100, 3), self.index, np.uint8)
+                    events.append(("decoded", self.index))
+                    self.index += 1
+                    return True, frame
+                def release(self): events.append(("release",))
+
+            def predict(_, batch):
+                events.append(("batch", tuple(batch)))
+                if len(batch) == 4:
+                    raise RuntimeError("CUDA out of memory")
+                return [np.array([[.99, 1, x + 10, 10, x + 30, 30]]) for x in batch]
+
+            timer = iter(range(1000))
+            pipeline["time"] = types.SimpleNamespace(monotonic=lambda: next(timer))
+            pipeline["detector"] = object
+            pipeline["detector_predictions"] = predict
+            pipeline["detector_rgb_tensor"] = lambda image: int(image[0, 0, 0])
+            pipeline["torch"].inference_mode = contextlib.nullcontext
+            pipeline["torch"].cuda = types.SimpleNamespace(
+                get_device_properties=lambda _: types.SimpleNamespace(total_memory=15*1024**3),
+                get_device_name=lambda _: "simulated-GPU", empty_cache=lambda: events.append(("oom",)),
+                mem_get_info=lambda _: (13*1024**3, 15*1024**3))
+            with patch.object(cv2, "VideoCapture", Capture), contextlib.redirect_stdout(io.StringIO()):
+                rows, _, count, *_ = pipeline["run_detector"]("fake", np.full((100, 100), 255, np.uint8))
+            self.assertEqual(count, 15)
+            self.assertEqual([event[1] for event in events if event[0] == "decoded"], list(range(15)))
+            self.assertEqual([row["raw_x1"] for row in rows], list(range(10, 25)))
+            batches = [event[1] for event in events if event[0] == "batch"]
+            self.assertEqual(batches, [(0,), (1,), (2,), (3, 4), (5, 6), (7, 8),
+                                       (9, 10, 11, 12), (9, 10), (11, 12), (13, 14)])
+            self.assertEqual(events.count(("oom",)), 1)
+            self.assertEqual(events.count(("release",)), 1)
+
+    def test_parallel_preparation_keeps_rgb_chw_and_all_uint8_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = load_pipeline(Path(tmp))
+            pipeline["torch"].from_numpy = lambda value: value
+            channel = np.arange(256, dtype=np.uint8).reshape(16, 16)
+            rgb = np.stack((channel, channel[::-1], channel[:, ::-1]), axis=2)
+            result = pipeline["detector_rgb_tensor"](rgb)
+            self.assertEqual(result.dtype, np.float32)
+            self.assertTrue(result.flags.c_contiguous)
+            np.testing.assert_array_equal(result, rgb.transpose(2, 0, 1).astype(np.float32) / 255)
 
     def test_visible_wall_pixels_are_preserved_and_exclusions_stay_excluded(self):
         def quad(low, high):
@@ -234,7 +295,7 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
             self.assertEqual(floor[50, 50], 255)
             pipeline["OFT_PRECISION"]=False # Local Wistar must also see walls.
             self.assertEqual(pipeline["arena_mask"](100,100,arena)[20,20],255)
-            self.assertEqual(pipeline["arena_mask"](100,100,{"cornersPx":arena["cornersPx"]})[20,20],255)
+            self.assertEqual(pipeline["arena_mask"](100,100,{"cornersPx":arena["cornersPx"]})[20,20],0)
 
     def test_detector_retries_retain_animal_pixels_above_the_metric_floor(self):
         # Exercise the actual tensor preparation in the prior retry test with
@@ -244,9 +305,6 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
             pipeline["OUTPUT"].mkdir()
             pipeline["ARENA"]={"cornersPx":[{"x":20,"y":50},{"x":80,"y":50},{"x":80,"y":90},{"x":20,"y":90}],
                                "rimCornersPx":[{"x":10,"y":10},{"x":90,"y":10},{"x":90,"y":95},{"x":10,"y":95}]}
-            class Tensor:
-                def __init__(self,value):self.value=value
-                def to(self,_):return self
             class Capture:
                 def __init__(self,_):self.index=0
                 def isOpened(self):return True
@@ -258,28 +316,26 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
             class Model:
                 transform=types.SimpleNamespace(min_size=(640,),max_size=1280)
                 def __call__(self,batch):
-                    for tensor in batch:self_test.assertTrue((tensor.value[25,50]==200).all())
-                    return [{"scores":[],"labels":[],"boxes":[]} for _ in batch]
+                    for tensor in batch:
+                        self_test.assertTrue((tensor.value[25,50]==200).all())
+                        self_test.assertTrue((tensor.value[25,9]==0).all())
+                    return [{"scores":[.99],"labels":[1],"boxes":[[2,20,16,40]]} for _ in batch]
             self_test=self
             pipeline["detector"]=Model
-            pipeline["to_tensor"]=Tensor
+            pipeline["to_tensor"]=DetectorTensor
             pipeline["torch"].inference_mode=contextlib.nullcontext
             pipeline["DEVICE"]=types.SimpleNamespace(type="cpu")
             with patch.object(cv2,"VideoCapture",Capture),contextlib.redirect_stdout(io.StringIO()):
                 rows,*_=pipeline["run_detector"]("fake",pipeline["arena_mask"](100,100,pipeline["ARENA"]))
             self.assertFalse(rows[0]["observed"])
-            self.assertEqual(len(json.loads(rows[0]["candidate_audit"])["retries"]),3)
+            attempts = json.loads(rows[0]["candidate_audit"])["retries"]
+            self.assertEqual(len(attempts),3)
+            self.assertTrue(all(entry["audit"]["rejected"]["roi"] == 1 for entry in attempts))
 
     def test_detector_oom_retry_preserves_frame_alignment_and_reduces_batch(self):
         with tempfile.TemporaryDirectory() as tmp:
             pipeline = load_pipeline(Path(tmp))
             pipeline["OUTPUT"].mkdir()
-            class Tensor:
-                def __init__(self, value): self.value = value
-                def to(self, _): return self
-                def detach(self): return self
-                def cpu(self): return self
-                def numpy(self): return np.asarray(self.value)
             class Capture:
                 def isOpened(self): return True
                 def __init__(self, _): self.index = 0
@@ -290,22 +346,20 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
                     index = self.index
                     self.index += 1
                     return (True, np.full((100, 100, 3), index, np.uint8)) if index < 7 else (False, None)
-                def set(self, prop, index):
-                    self.index = index
-                    return True
                 def release(self): pass
             calls = []
             def model(batch):
                 calls.append(len(batch))
                 if len(calls) == 1:
                     raise RuntimeError("CUDA out of memory")
-                return [{"scores": [.99], "labels": [1], "boxes": [Tensor([10+item.value, 10, 30+item.value, 30])]} for item in batch]
+                return [{"scores": [.99], "labels": [1], "boxes": [[10+item.value, 10, 30+item.value, 30]]} for item in batch]
             pipeline["detector"] = lambda: model
-            pipeline["to_tensor"] = lambda image: Tensor(int(image[0, 0, 0]))
+            pipeline["detector_rgb_tensor"] = lambda image: DetectorTensor(int(image[0, 0, 0]))
             pipeline["torch"].inference_mode = contextlib.nullcontext
             pipeline["torch"].cuda = types.SimpleNamespace(
                 get_device_properties=lambda _: types.SimpleNamespace(total_memory=40*1024**3),
-                get_device_name=lambda _: "simulated-GPU", empty_cache=lambda: None, synchronize=lambda: None)
+                get_device_name=lambda _: "simulated-GPU", empty_cache=lambda: None,
+                mem_get_info=lambda _: (32*1024**3, 40*1024**3))
             with patch.object(cv2, "VideoCapture", Capture), contextlib.redirect_stdout(io.StringIO()):
                 rows, contexts, count, *_ = pipeline["run_detector"]("fake", np.full((100, 100), 255, np.uint8))
             self.assertEqual(calls, [4, 2, 2, 2, 1])
@@ -371,6 +425,8 @@ class HybridPrecisionPipelineTests(unittest.TestCase):
             # Keep the legacy 27-point export covered independently of the new
             # default box -> silhouette layers, tested in test_oft_layers.
             pipeline["LAYERED_OFT"] = False
+            pipeline["ARENA"] = dict(videoWidth=100, videoHeight=100,
+                cornersPx=[dict(x=x,y=y) for x,y in [(0,0),(99,0),(99,99),(0,99)]])
             pipeline["torch"].__version__ = "simulated"
             pipeline["version"] = lambda _: "3.0.2-simulated"
             pipeline["VIDEO"] = str(root / "video.mp4")

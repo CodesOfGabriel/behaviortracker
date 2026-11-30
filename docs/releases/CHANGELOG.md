@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8
+
+- Add experimental Wistar Lab V1 anatomy for local Open Field and Radial Arm Maze runs. Download and verify the ONNX weights on demand.
+- Select the local inference backend and batch size using a comparison with CPU predictions. Keep estimated orientation in the video legend.
+- Limit Open Field detection to the calibrated enclosure and break trajectories at rejected boxes.
+- Adapt Wistar detector batches to Colab GPU throughput and prepare frames in parallel on the CPU.
+- Place the five main Open Field metrics before the analysis information and update the rearing counts from the selected run and saved review history.
+
 ## Documentation after the 0.1.7 publication
 
 - Add the confirmed version DOI, publication date, official DOI badge and final

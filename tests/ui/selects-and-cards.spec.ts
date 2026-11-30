@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect, openExperiment } from "./desktop";
 
@@ -35,16 +35,14 @@ for (const viewport of [{ width: 980, height: 620 }, { width: 1440, height: 900 
     expect(spacing.bottom).toBeGreaterThanOrEqual(16);
     expect(spacing.right).toBeGreaterThanOrEqual(16);
     expect(spacing.gap).toBeGreaterThanOrEqual(12);
-    const directory = resolve("artifacts/ui-selects-gpu-fallback-2026-11-26");
-    mkdirSync(directory, { recursive: true });
-    await card.screenshot({ path: resolve(directory, `empty-${testInfo.project.name}-${viewport.width}.png`) });
+    await card.screenshot({ path: testInfo.outputPath("empty-results.png") });
     await card.getByRole("button", { name: "Abrir análise" }).click();
     await expect(page.getByRole("tab", { name: "Análise", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.getByRole("tab", { name: "Rearing", exact: true }).click();
     const tracking = page.getByRole("combobox", { name: "Tracking usado na análise comportamental" });
     await expect(tracking).toBeDisabled();
     await expect(tracking).toContainText("Selecione um tracking OpenCV concluído");
-    await page.getByRole("region", { name: "Rearing no campo aberto" }).screenshot({ path: resolve(directory, `rearing-${testInfo.project.name}-${viewport.width}.png`) });
+    await page.getByRole("region", { name: "Rearing no campo aberto" }).screenshot({ path: testInfo.outputPath("empty-rearing.png") });
   });
 }
 

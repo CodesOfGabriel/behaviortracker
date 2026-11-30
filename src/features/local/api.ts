@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { parseCanonicalPoseCsv } from "../../lib/csv";
 import type { ArenaConfig, CorrectionEvent, PoseSample, SilhouetteMotionFeatures, VideoMetadata, VideoPreparation } from "../../types";
 import { getStagedVideoSha256, stageVideo, type HybridBundleId, type VideoPreparationProgress } from "../colab/analysis";
@@ -16,6 +16,12 @@ export type LocalJob = {
   uploadId: string;
   config: Record<string, unknown> & { videoPreparation?: VideoPreparation };
   report: { elapsedSec?: number; phase?: string; referenceFrames?: number; framesProcessed?: number | null; totalFrames?: number | null; processingFps?: number | null; observationCoveragePct?: number; computeBackend?: string;
+    anatomyFramesProcessed?: number; anatomyProcessingFps?: number | null; anatomyCalibrating?: boolean; anatomyBackend?: string;
+    orientationRecoveryFramesProcessed?: number; orientationRecoveryFramesTotal?: number;
+    wistarLab?: { modelVersion: string; modelSha256: string; frames: number; counts: Record<string, number>;
+      cpuThreads?: number; batchSize?: number; backend?: string; experimental: true;
+      orientationRecovery?: { policy: "conservative_v2"; records: number; newSigned: number; newUnsigned: number;
+        newCrops: number; headDirectionOnly: number; elapsedSec: number } };
     layers?: {version:string}; rearing?: {state:"model_unavailable"|"classified"|"proposed"|"insufficient_evidence";message:string;candidates:{frameIndex:number;timestampSec:number}[]};
     validObservationCoveragePct?: number; reviewRequiredFrames?: number;
     trackingObservedCoveragePct?: number; trackingObservedFrames?: number; geometryRejectedFrames?: number;
@@ -55,6 +61,12 @@ export async function loadLocalAuditVideo(jobId: string, render = false) {
 }
 export const getLocalEnvironment = () => invoke<LocalEnvironment>("get_local_tracking_environment");
 export const setupLocalEnvironment = () => invoke<LocalEnvironment>("setup_local_tracking_environment");
+export async function prepareWistarLab(onProgress: (message: string) => void) {
+  const progress = new Channel<{ phase: "runtime" | "accelerators" } | { phase: "weights"; percent: number }>();
+  progress.onmessage = update => onProgress(update.phase === "weights" ? `Baixando Wistar Lab V1 · ${update.percent}%`
+    : update.phase === "accelerators" ? "Preparando aceleração gráfica" : "Preparando o runtime do Wistar Lab V1");
+  await invoke<void>("prepare_wistar_lab", { progress });
+}
 export const cachedLocalJobs = (experimentId: string) => sessionCache.peek<LocalJob[]>(["localJobs", experimentId]);
 // Tracking panels poll explicitly; the rearing workspace can reuse their latest snapshot.
 export const listLocalJobs = (experimentId: string, refresh = true) => sessionCache.read(["localJobs", experimentId], () => invoke<LocalJob[]>("list_local_tracking_jobs", { experimentId }), refresh);

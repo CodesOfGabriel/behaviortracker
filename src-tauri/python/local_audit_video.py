@@ -18,6 +18,7 @@ MISSING = "A0A0A0"
 REGION = "E7A66B"
 AXIS = "FFE76B"
 VISUALIZATION_VERSION = "local-audit-14"
+WISTAR_VISUALIZATION_VERSION = "local-audit-15"
 
 
 def head_triangle(head, tail, radius):
@@ -262,6 +263,37 @@ def observations(root, is_fst):
             yield row["frameIndex"], row["timestampSec"], [(label, color, box, row)]
 
 
+def wistar_drawings(pose, stroke, scale, height):
+    colors={"nose":"64D1FF","head_midpoint":"EFD865","neck":"8EE48C","tail_base":"F7A4E7"}
+    names={"nose":"focinho","head_midpoint":"cabeça","neck":"nuca","tail_base":"cauda"}
+    skeleton=pose.get("skeleton")
+    if skeleton:
+        path=[(p["x"],p["y"]) for p in skeleton["points"]]
+        estimated=skeleton["state"]=="estimated"
+        color="5FD8FF" if estimated else "BDB3AB" if skeleton["state"]=="geometry" else "EDF4E7"
+        for section in anatomical_outline(path,estimated):
+            yield outline(section,color,stroke,scale)
+    for part,state in pose["landmarks"].items():
+        p=state["point"]
+        if p and state["state"]!="unknown":
+            radius=max(3,2*stroke)/max(scale)
+            loop=[(p["x"]+radius*math.cos(i*math.tau/16),p["y"]+radius*math.sin(i*math.tau/16)) for i in range(17)]
+            yield outline(loop,colors[part],stroke,scale)
+            if state["state"]=="observed":
+                yield filled_rectangle(p["x"]*scale[0]-stroke,p["y"]*scale[1]-stroke,2*stroke,2*stroke,colors[part])
+    angle=pose["orientation"]
+    labels={"observed":"Duas âncoras aceitas","estimated":"Orientação estimada","unoriented":"Eixo sem direção","unknown":"Orientação desconhecida"}
+    orientation_label = labels[angle["state"]]
+    if angle["state"] == "estimated" and angle["angleDeg"] is not None:
+        orientation_label += f" ({angle['angleDeg']:.1f}°)"
+    states={"observed":"aceito","estimated":"estimado","unknown":"desconhecido"}
+    signed=[]
+    for part, value in pose["landmarks"].items():
+        score="" if value["score"] is None else f" ({value['score']:.2f})"
+        signed.append(f"{names[part]} {states[value['state']]}{score}")
+    yield rf"{{\an1\pos(8,{height - 8})}}Wistar Lab V1 · {orientation_label}\N"+" · ".join(signed)
+
+
 def write_annotations(path, root, config, width, height, cancelled, behavior_predictions=None):
     from body_axis import BodyAxisFilter
     scale = width / config["width"], height / config["height"]
@@ -269,6 +301,23 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
     stroke = max(1, round(height * .003))
     is_fst = config.get("protocol") == "forced_swim"
     is_open_field = config.get("protocol", "open_field") == "open_field"
+    wistar_lab=config.get("anatomyMode")=="wistar_lab_v1"
+    anatomy={}
+    if wistar_lab:
+        with (root/"wistar-lab.jsonl").open(encoding="utf-8") as sidecar:
+            anatomy={p["frameIndex"]:p for p in map(json.loads,sidecar)}
+        if config.get("orientationRecovery") == "conservative_v2":
+            with (root/"wistar-orientation-recovery.jsonl").open(encoding="utf-8") as sidecar:
+                for recovery in map(json.loads, sidecar):
+                    pose = anatomy[recovery["frameIndex"]]
+                    if pose["timestampSec"] != recovery["timestampSec"]:
+                        raise ValueError("Relógio divergente na recuperação de orientação.")
+                    for key in ("orientation", "skeleton"):
+                        if key in recovery:
+                            pose[key] = recovery[key]
+                    if "landmarks" in recovery:
+                        pose["landmarks"] = {key: dict(value, state="estimated") if value.get("point") else value
+                                             for key, value in recovery["landmarks"].items()}
     chart = DisplacementChart(is_fst)
     skeleton_frames = 0
     uncertain_skeletons = 0
@@ -330,9 +379,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if score is not None and classification.startswith("REARING_"):
                     label += f" | {'confianca' if prediction.get('scoreKind') == 'probability' else 'model score'} {score*100:.0f}%"
                 labels += rf"\N{{\1c&H{behavior_color}&}}{label}"
-            if not is_open_field:
+            if not is_open_field or wistar_lab:
                 out.write(event(start, end, rf"AUDITORIA LOCAL  |  Frame {index + 1}  |  {timestamp:.3f} s\N{labels}", 2))
             for _, color, box, sample in items:
+                if wistar_lab:
+                    pose=anatomy.get(index)
+                    if pose is None or pose["timestampSec"]!=timestamp:
+                        raise ValueError("Série anatômica incompatível com o relógio do vídeo de auditoria")
+                    if box:
+                        out.write(event(start,end,rectangle(box,color,stroke,scale),1))
+                        if not pose.get("skeleton"):
+                            cx=(box["x"]+box["width"]/2)*scale[0]
+                            cy=(box["y"]+box["height"]/2)*scale[1]
+                            out.write(event(start,end,filled_rectangle(cx-stroke,cy-stroke,2*stroke,2*stroke,color),1))
+                    for drawing in wistar_drawings(pose,stroke,scale,height):
+                        out.write(event(start,end,drawing,2))
+                    skeleton_frames+=pose.get("skeleton") is not None
+                    inferred_skeletons+=bool(pose.get("skeleton") and pose["skeleton"]["state"]=="estimated")
+                    continue
                 visual=(sample.get("oftLayers") or {}).get("visualization") if is_open_field else None
                 if visual:
                     box = (visual.get("box") or box) if visual.get("state") not in {"stopped", "suspended"} else None
@@ -407,10 +471,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             polygon = config.get("walkablePolygonPx") or (config.get("arena") or {}).get("cornersPx", [])
             if polygon:
                 out.write(event(0, last_end, outline([(p["x"], p["y"]) for p in polygon], REGION, stroke, scale)))
-    return {"version": VISUALIZATION_VERSION, "skeletonMethod": "body-axis-2", "axisQualityReasons":axis_reasons,
-            "anatomicalPose": False, "skeletonFrames": skeleton_frames,
+    return {"version": WISTAR_VISUALIZATION_VERSION if wistar_lab else VISUALIZATION_VERSION,
+            "skeletonMethod": "wistar-lab-anatomy-1" if wistar_lab else "body-axis-2", "axisQualityReasons":axis_reasons,
+            "anatomicalPose": wistar_lab, "skeletonFrames": skeleton_frames,
             "inferredSkeletonFrames":inferred_skeletons,
-            "textOverlay": not is_open_field, "headMarker": "hollow_triangle", "headTailMarkerFrames": marker_frames,
+            "textOverlay": not is_open_field, "headMarker": "none" if wistar_lab else "hollow_triangle", "headTailMarkerFrames": marker_frames,
             "uncertainSkeletonObservations": uncertain_skeletons, "skeletonVisibility": "body_core_and_temporal_outlier_gate",
             "displacementChart": {"visible":True,"position": "top_right", "units": "px/s", "reference": "box_center",
                                   "coordinateSpace": "source_image", "windowSec": 10, "maxPairGapSec": .5,
@@ -472,6 +537,7 @@ def finalize(request, root, report, parent, write_json):
         return
     status = root / "status.json"
     write_json(status, {**report, "state": "running", "phase": "rendering"})
+    render_started=time.perf_counter()
     try:
         report["videoVisualization"] = render(request, root, Path(destination), lambda: (root / "cancel").exists() or os.getppid() != parent)
     except RenderCancelled:
@@ -479,6 +545,8 @@ def finalize(request, root, report, parent, write_json):
     except (OSError, ValueError, KeyError, TypeError) as error:
         report["videoError"] = str(error)[:1500]
     report["phase"] = "complete"
+    if report.get("wistarLab"):
+        report["wistarLab"]["stageSeconds"]["rendering"]=time.perf_counter()-render_started
 
 
 if __name__ == "__main__":

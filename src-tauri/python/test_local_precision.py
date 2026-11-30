@@ -179,16 +179,17 @@ class PrecisionTests(unittest.TestCase):
         self.assertLess(min(p["y"] for p in body["points"]),80)
         self.assertEqual(cfg["arena"],before)
 
-    def test_without_rim_the_metric_floor_does_not_crop_the_wall(self):
+    def test_without_rim_detection_is_limited_to_the_calibrated_floor(self):
         from test_arena import quad
-        cfg=settings(protocol="open_field",initialBox=dict(x=120,y=30,width=40,height=65))
+        cfg=settings(protocol="open_field")
         cfg["arena"]={"cornersPx":quad(70,80,250,210)}
         spatial=RobustSegmenter(cfg,frame(None))
-        result=spatial.process(frame(140,60,axes=(12,30)),0)
-        self.assertTrue(result["trackingAccepted"],result["reason"])
-        self.assertLess(result["bbox"]["y"],40)
-        self.assertEqual(result["spatialRegion"],"wall_projection")
-        self.assertEqual(result["status"],"low_confidence")
+        outside=spatial.process(frame(140,60,axes=(12,15)),0)
+        self.assertEqual(outside["status"],"missing")
+        self.assertIsNone(outside.get("bbox"))
+        inside=spatial.process(frame(140,105),.05)
+        self.assertEqual(inside["spatialRegion"],"floor")
+        self.assertIsNotNone(inside.get("bbox"))
 
     def test_ram_walkability_gates_center_without_clipping_body_to_arm(self):
         polygon = [{"x": 146, "y": 30}, {"x": 174, "y": 30}, {"x": 174, "y": 210}, {"x": 146, "y": 210}]

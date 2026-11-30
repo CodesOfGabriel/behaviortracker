@@ -55,6 +55,18 @@ describe("checkpoints da análise", () => {
     expect(steps[4].state).toBe("pending");
   });
 
+  it("mostra a etapa anatômica opcional após o rastreamento corporal e antes do vídeo", () => {
+    const anatomy: LocalJob = { jobId: "local-onnx", experimentId: "experiment-1", state: "running",
+      error: null, createdAt: "2026-11-30T12:00:00Z", videoSha256: "sha", uploadId: "video-1",
+      config: { strategy: "ram_color_geometry_v2", anatomyMode: "wistar_lab_v1" },
+      report: { phase: "anatomy", framesProcessed: 72, anatomyFramesProcessed: 24 } };
+    const steps = localCheckpoints(anatomy, false, false, "radial_arm_maze");
+    expect(steps.at(-3)).toMatchObject({ title: "Detectando animal", state: "done" });
+    expect(steps.at(-2)).toMatchObject({ title: "Estimando anatomia", state: "active" });
+    expect(localCheckpoints({ ...anatomy, report: { phase: "rendering" } }, false, false, "radial_arm_maze").at(-1))
+      .toMatchObject({ title: "Renderizando vídeo", state: "active" });
+  });
+
   it("mostra apenas contagens de frames explicitamente reportadas pelo Colab", () => {
     expect(reportedFrameProgress(job({stage:"inference",message:"SuperAnimal em execução · lote atual: Detector Wistar · 240/7356 (3.2 frames/s)"}),"open_field"))
       .toEqual({processed:240,total:7356,remaining:7116,scope:"Detecção"});

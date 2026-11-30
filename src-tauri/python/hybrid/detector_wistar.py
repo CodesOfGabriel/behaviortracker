@@ -54,7 +54,7 @@ def select_detection(
     detections, width, height, threshold=.30, margin=.12,
     roi_polygon=None, floor_polygon=None, previous_box=None,
     frame_gap=1, roi_area=None, roi_overlap_min=.22, return_audit=False,
-    precision=False,
+    precision=False, roi_accepts_center=None,
 ):
     """Seleciona uma bbox com os critérios geométricos e temporais do M4.
 
@@ -116,7 +116,8 @@ def select_detection(
         overlap = _overlap(box, roi) if roi is not None else 1.0
         center = ((x1 + x2) / 2, (y1 + y2) / 2)
         center_inside = roi is None or cv2.pointPolygonTest(roi, center, False) >= 0
-        if roi is not None and overlap < roi_overlap_min and not center_inside:
+        if (roi_accepts_center is not None and not roi_accepts_center(center)
+                or roi is not None and overlap < roi_overlap_min and not center_inside):
             rejected["roi"] += 1
             continue
         continuity, iou = 0.0, 0.0
@@ -170,9 +171,11 @@ def select_detection(
     pose_y1 = max(0.0, chosen.y1 - pad_y)
     pose_x2 = min(width, chosen.x2 + pad_x)
     pose_y2 = min(height, chosen.y2 + pad_y)
+    pose = {"x": pose_x1, "y": pose_y1, "width": pose_x2 - pose_x1, "height": pose_y2 - pose_y1}
+    if roi_accepts_center is not None and not roi_accepts_center(((pose_x1+pose_x2)/2, (pose_y1+pose_y2)/2)):
+        pose = dict(raw)
     return {"observed": True, "score": chosen.score, "bboxRaw": raw,
-            "bboxPose": {"x": pose_x1, "y": pose_y1, "width": pose_x2 - pose_x1,
-                         "height": pose_y2 - pose_y1},
+            "bboxPose": pose,
             "qualityFlags": [], "selectionRank": rank, "roiOverlap": overlap,
             "floorOverlap": floor_overlap, "anchorOnFloor": floor_anchor,
             "audit": {"rawCandidates": len(detections), "highestRawScore": highest_score,

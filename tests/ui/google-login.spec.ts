@@ -136,7 +136,7 @@ for(const viewport of [{width:980,height:620},{width:1440,height:900}]) {
     await expect(signIn).toBeInViewport();await signIn.click();
     await expect(page.getByRole("alert")).toContainText("navegador padrão");
     await expectGoogleOnlyLogin(page);
-    await page.screenshot({path:`artifacts/google-login-bundled-2026-11-25/${testInfo.project.name}-${viewport.width}x${viewport.height}.png`});
+    await page.screenshot({path:testInfo.outputPath("google-sign-in.png")});
     await signIn.click();await expect(page.locator(".app-shell")).toBeVisible();
   });
 }

@@ -321,6 +321,8 @@ class LayerPipelineTests(unittest.TestCase):
             root=Path(tmp);video,detections,output=video_fixture(root)
             scope=load_pipeline(root)
             scope.update(__file__=str(Path(__file__).with_name("hybrid_pipeline.py")),VIDEO=str(video),OUTPUT=output)
+            scope["ARENA"] = dict(videoWidth=320, videoHeight=240,
+                cornersPx=[dict(x=x,y=y) for x,y in [(0,0),(319,0),(319,239),(0,239)]])
             scope["run_detector"]=lambda *_:(detections,[],len(detections),20,320,240)
             scope["pose_dataframe"]=lambda *_:self.fail("HRNet must not run in layers")
             (root/"models/snapshot-hrnet_w32-001.pt").unlink()

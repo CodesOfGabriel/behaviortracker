@@ -55,6 +55,26 @@ describe("caixa macro e correções auditáveis",()=>{
       [{x:80,y:35}],
     ]);
   });
+  it("abre lacunas no traçado para caixas recortadas e rejeitadas fora do piso",()=>{
+    const frames:PoseSample[]=[0,1,2,3,4,5,6].map(frameIndex=>({...raw,frameIndex,timestampSec:frameIndex/25,
+      bbox:{x:frameIndex*10,y:20,width:20,height:30}}));
+    const reasons=["outside_floor_candidate","silhouette_clipped"];
+    for (const frameIndex of [2,3,5]) {
+      frames[frameIndex]={...frames[frameIndex],bbox:{x:0,y:50,width:10,height:20},
+        status:"low_confidence",spatialRegion:"wall_projection",trackingAccepted:false,
+        localQuality:{tracking:"uncertain",geometry:"wall_projection",reasons}};
+    }
+    frames[5]={...frames[5],source:"manual",status:"valid"};
+    frames[6]={...frames[6],spatialRegion:"wall_projection",trackingAccepted:true,
+      localQuality:{tracking:"observed",geometry:"wall_projection",reasons:["near_wall_or_partial"]}};
+    const track=boxCenterTrajectory(frames,100,80);
+    expect(track).toMatchObject({boxFrames:7,excludedFrames:2});
+    expect(track.centers[2].bbox).toEqual(frames[2].bbox);
+    expect(track.segments.map(segment=>segment.points)).toEqual([
+      [{x:10,y:35},{x:20,y:35}],
+      [{x:50,y:35},{x:5,y:60},{x:70,y:35}],
+    ]);
+  });
   it("prioriza a caixa corrigida e deduplica keypoints sem desenhar caixas inválidas ou ausentes",()=>{
     const frames:PoseSample[]=[...Array.from({length:27},(_,i)=>({...raw,keypoint:`point_${i}`})),
       {...raw,source:"manual",trackingAccepted:false,bbox:{x:10,y:20,width:20,height:30}},

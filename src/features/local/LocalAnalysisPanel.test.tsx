@@ -13,7 +13,7 @@ vi.mock("../../store/AppStore", () => ({ useAppStore: () => store }));
 vi.mock("../colab/connection", () => ({ isTauriRuntime: () => true }));
 vi.mock("./api", async importOriginal => ({ ...await importOriginal<typeof import("./api")>(),
   stageLocalOriginal: vi.fn(), getLocalEnvironment: vi.fn(), setupLocalEnvironment: vi.fn(), listLocalJobs: vi.fn(),
-  startLocalJob: vi.fn(), startLocalWistar: vi.fn(), cancelLocalJob: vi.fn() }));
+  startLocalJob: vi.fn(), startLocalWistar: vi.fn(), cancelLocalJob: vi.fn(), prepareWistarLab: vi.fn() }));
 vi.mock("../behavior/api", () => ({ getBehaviorModelStatus: vi.fn(), startBehavior: vi.fn() }));
 
 beforeEach(() => {
@@ -32,7 +32,7 @@ afterEach(cleanup);
 function mount(colabBusy = false) {
   const selectSource = vi.fn().mockResolvedValue(true);
   render(<LocalAnalysisPanel experiment={experimentFixture()} selectSource={selectSource} colabBusy={colabBusy}>
-    {controls => <><button onClick={controls.run}>Analisar</button><details><summary>Histórico</summary>{controls.panel}</details></>}
+    {controls => <>{controls.methodPanel}<button onClick={controls.run}>Analisar</button><details><summary>Histórico</summary>{controls.panel}</details></>}
   </LocalAnalysisPanel>);
   return { user: userEvent.setup(), selectSource };
 }
@@ -75,6 +75,52 @@ describe("local analysis state and command contracts", () => {
       { optimizeVideo: false, expectedVideoSha256: "a".repeat(64) });
     expect(behavior.startBehavior).not.toHaveBeenCalled();
     expect(local.setupLocalEnvironment).not.toHaveBeenCalled();
+    expect(local.prepareWistarLab).not.toHaveBeenCalled();
+  });
+
+  it("prepares the Wistar runtime and weights from Analisar without a file picker", async () => {
+    let finishPreparation!: () => void;
+    vi.mocked(local.prepareWistarLab).mockImplementation(progress => {
+      progress("Baixando Wistar Lab V1 · 25%");
+      return new Promise<void>(resolve => { finishPreparation = resolve; });
+    });
+    vi.mocked(local.listLocalJobs).mockResolvedValue([jobFixture()]);
+    const {user}=mount();
+    await user.click(screen.getByRole("combobox",{name:"Modelo local"}));
+    await user.click(await screen.findByRole("option",{name:"Wistar Lab V1 — Experimental"}));
+    expect(local.prepareWistarLab).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Importar pesos|Preparar runtime/)).toBeNull();
+    await user.click(screen.getByRole("button",{name:"Analisar"}));
+    await waitFor(() => expect(local.prepareWistarLab).toHaveBeenCalledOnce());
+    expect(local.startLocalJob).not.toHaveBeenCalled();
+    expect(store.setAnalysisActivity).toHaveBeenCalledWith("ui-open-field", { message: "Baixando Wistar Lab V1 · 25%", videoProgress: null });
+    finishPreparation();
+    await waitFor(()=>expect(local.startLocalJob).toHaveBeenCalledWith("ui-open-field","original-01",
+      expect.objectContaining({strategy:"classical_roi_v1",anatomyMode:"wistar_lab_v1",referenceApproved:false}),
+      {optimizeVideo:false,expectedVideoSha256:"a".repeat(64)}));
+  });
+
+  it("reports a failed weights download and allows a retry from the same button", async () => {
+    vi.mocked(local.prepareWistarLab).mockRejectedValue(new Error("Download indisponível"));
+    const {user}=mount();
+    await user.click(screen.getByRole("combobox",{name:"Modelo local"}));
+    await user.click(await screen.findByRole("option",{name:"Wistar Lab V1 — Experimental"}));
+    await user.click(screen.getByRole("button",{name:"Analisar"}));
+    await screen.findByText("Download indisponível");
+    expect(local.startLocalJob).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button",{name:"Analisar"}));
+    await waitFor(() => expect(local.prepareWistarLab).toHaveBeenCalledTimes(2));
+  });
+
+  it("opts in to orientation recovery only when selecting that local model", async () => {
+    vi.mocked(local.prepareWistarLab).mockResolvedValue();
+    const {user}=mount();
+    await user.click(screen.getByRole("combobox", {name:"Modelo local"}));
+    await user.click(await screen.findByRole("option", {name:/Wistar Lab V1 com recuperação de orientação/}));
+    await user.click(screen.getByRole("button", {name:"Analisar"}));
+    await waitFor(() => expect(local.startLocalJob).toHaveBeenCalledWith("ui-open-field", "original-01",
+      expect.objectContaining({anatomyMode:"wistar_lab_v1", orientationRecovery:"conservative_v2"}),
+      {optimizeVideo:false, expectedVideoSha256:"a".repeat(64)}));
   });
 
   it("failed environment preparation reports the problem and never starts a job", async () => {

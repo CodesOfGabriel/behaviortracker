@@ -20,6 +20,9 @@ static STARTING: AtomicBool = AtomicBool::new(false);
 static RENDERING_SAVED_VIDEO: AtomicBool = AtomicBool::new(false);
 const AUDIT_VIDEO_SCRIPT: &str = include_str!("../python/local_audit_video.py");
 const WISTAR_STRATEGY: &str = "wistar_hrnet";
+const WISTAR_LAB: &str = "wistar_lab_v1";
+const WISTAR_LAB_RUNTIME: &str = "1.24.3";
+const WISTAR_LAB_MANIFEST: &str = include_str!("../../models/wistar_lab_v1/manifest.json");
 
 struct OperationGuard(&'static AtomicBool);
 impl OperationGuard {
@@ -109,6 +112,130 @@ fn read_json(path: &std::path::Path) -> Option<Value> {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
 }
+fn wistar_lab_manifest() -> CommandResult<Value> {
+    serde_json::from_str(WISTAR_LAB_MANIFEST).map_err(|_| "Manifesto Wistar Lab V1 inválido".into())
+}
+fn wistar_lab_directory(app: &AppHandle) -> CommandResult<PathBuf> {
+    Ok(root(app)?.join("wistar-lab-v1"))
+}
+fn wistar_lab_runtime(app: &AppHandle) -> CommandResult<bool> {
+    Ok(Command::new(python(app)?)
+        .args(["-c", "import onnxruntime; print(onnxruntime.__version__)"])
+        .output().ok().filter(|result| result.status.success())
+        .is_some_and(|result| String::from_utf8_lossy(&result.stdout).trim() == WISTAR_LAB_RUNTIME))
+}
+fn wistar_lab_cached(app: &AppHandle, pinned: &Value) -> CommandResult<bool> {
+    let path = wistar_lab_directory(app)?.join("pose.onnx");
+    Ok(fs::metadata(&path).ok().is_some_and(|meta| Some(meta.len()) == pinned["sizeBytes"].as_u64())
+        && video::sha256(&path).ok().as_deref() == pinned["sha256"].as_str())
+}
+
+fn install_wistar_lab_runtime(app: &AppHandle, progress: &tauri::ipc::Channel<Value>) -> CommandResult<()> {
+    if wistar_lab_runtime(app)? { return Ok(()); }
+    if std::env::var_os("BEHAVETRACKER_PYTHON").is_some() {
+        return Err(format!("O Python local personalizado precisa de onnxruntime=={WISTAR_LAB_RUNTIME}."));
+    }
+    let active: bool = open_database(app)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))", [], |r| r.get(0),
+    ).map_err(|_| "Estado da análise local indisponível")?;
+    if active { return Err("Aguarde a análise local antes de instalar o runtime opcional.".into()); }
+    let _ = progress.send(json!({"phase":"runtime"}));
+    let log = File::create(root(app)?.join("wistar-lab-runtime.log")).map_err(|_| "Log de instalação indisponível")?;
+    let package = format!("onnxruntime=={WISTAR_LAB_RUNTIME}");
+    let status = Command::new(python(app)?)
+        .args(["-m", "pip", "install", "--only-binary=:all:", "--disable-pip-version-check", &package])
+        .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?)).stderr(Stdio::from(log)).status()
+        .map_err(|_| "Não foi possível iniciar pip")?;
+    if !status.success() || !wistar_lab_runtime(app)? {
+        return Err("Não foi possível preparar o runtime do Wistar Lab V1. Confira a conexão e tente novamente.".into());
+    }
+    Ok(())
+}
+
+fn download_wistar_lab(app: &AppHandle, pinned: &Value, progress: &tauri::ipc::Channel<Value>) -> CommandResult<()> {
+    if wistar_lab_cached(app, pinned)? { return Ok(()); }
+    let directory = wistar_lab_directory(app)?;
+    fs::create_dir_all(&directory).map_err(|_| "Cache do Wistar Lab indisponível")?;
+    fs::write(directory.join("model_delivery.py"), include_str!("../python/model_delivery.py"))
+        .map_err(|_| "Não foi possível preparar o download do Wistar Lab")?;
+    let log = File::create(directory.join("download.log")).map_err(|_| "Log do download indisponível")?;
+    let _ = progress.send(json!({"phase":"weights","percent":0}));
+    let mut child = Command::new(python(app)?)
+        .current_dir(&directory)
+        .args(["-X", "utf8", "-u", "-c",
+            "import sys; from model_delivery import fetch_model; fetch_model(sys.argv[1], 'pose.onnx', int(sys.argv[2]), sys.argv[3])"])
+        .arg(pinned["url"].as_str().ok_or("URL do Wistar Lab ausente")?)
+        .arg(pinned["sizeBytes"].as_u64().ok_or("Tamanho do Wistar Lab ausente")?.to_string())
+        .arg(pinned["sha256"].as_str().ok_or("SHA-256 do Wistar Lab ausente")?)
+        .stdout(Stdio::piped()).stderr(Stdio::from(log)).spawn()
+        .map_err(|_| "Não foi possível iniciar o download do Wistar Lab")?;
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Some((read, total)) = line.strip_prefix("BEHAVETRACKER_MODEL_PROGRESS=pose.onnx:")
+                .and_then(|line| line.split_once('/')) else { continue; };
+            let (Ok(read), Ok(total)) = (read.parse::<u64>(), total.parse::<u64>()) else { continue; };
+            if total > 0 {
+                let _ = progress.send(json!({"phase":"weights","percent":read.saturating_mul(100)/total}));
+            }
+        }
+    }
+    if !child.wait().map_err(|_| "Download do Wistar Lab interrompido")?.success() || !wistar_lab_cached(app, pinned)? {
+        return Err("Não foi possível baixar ou verificar o Wistar Lab V1. Confira a conexão e clique em Analisar para tentar novamente.".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn prepare_wistar_directml(app: &AppHandle, progress: &tauri::ipc::Channel<Value>) -> std::io::Result<()> {
+    let directory = wistar_lab_directory(app).map_err(std::io::Error::other)?
+        .join("providers").join(format!("directml-{WISTAR_LAB_RUNTIME}"));
+    let ready = directory.join("ready");
+    if ready.is_file() && directory.join("onnxruntime/capi/DirectML.dll").is_file() {
+        return Ok(());
+    }
+    let attempted = directory.join("attempted");
+    if fs::metadata(&attempted).and_then(|meta| meta.modified()).ok()
+        .and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() < 24 * 3600)
+    {
+        return Ok(());
+    }
+    fs::create_dir_all(&directory)?;
+    fs::write(&attempted, b"")?;
+    let program = python(app).map_err(std::io::Error::other)?;
+    let _ = progress.send(json!({"phase":"accelerators"}));
+    let log = File::create(directory.join("install.log"))?;
+    let package = format!("onnxruntime-directml=={WISTAR_LAB_RUNTIME}");
+    let installed = Command::new(&program)
+        .args(["-m", "pip", "install", "--only-binary=:all:", "--no-deps", "--upgrade",
+            "--disable-pip-version-check", "--timeout", "8", "--retries", "0", "--target"])
+        .arg(&directory).arg(package)
+        .stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log)).status()?;
+    if installed.success() {
+        let verification = Command::new(&program).args(["-c",
+            "import sys, numpy; sys.path.insert(0, sys.argv[1]); import onnxruntime as ort; assert ort.__version__ == sys.argv[2] and 'DmlExecutionProvider' in ort.get_available_providers()"])
+            .arg(&directory).arg(WISTAR_LAB_RUNTIME).output()?;
+        if verification.status.success() {
+            fs::write(ready, b"directml")?;
+        } else {
+            fs::write(directory.join("verification.log"), verification.stderr)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn prepare_wistar_lab(app: AppHandle, progress: tauri::ipc::Channel<Value>) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = OperationGuard::acquire(&STARTING)?;
+        install_wistar_lab_runtime(&app, &progress)?;
+        download_wistar_lab(&app, &wistar_lab_manifest()?["files"]["pose.onnx"], &progress)?;
+        #[cfg(windows)]
+        if let Err(error) = prepare_wistar_directml(&app, &progress) {
+            eprintln!("Wistar DirectML indisponível: {error}");
+        }
+        Ok(())
+    }).await.map_err(|_| "Preparação do Wistar Lab interrompida".to_string())?
+}
 fn validate_config(config: &Value) -> CommandResult<()> {
     let width = config["width"]
         .as_u64()
@@ -127,6 +254,20 @@ fn validate_config(config: &Value) -> CommandResult<()> {
     };
     if !["classic", "classical_roi_v1", "hybrid_kalman_v1", "ram_color_geometry_v2"].contains(&strategy) {
         return Err("Estratégia local inválida".into());
+    }
+    if let Some(mode)=config.get("anatomyMode").filter(|v| !v.is_null()) {
+        if mode!=WISTAR_LAB || config["referenceApproved"]!=false || !matches!(config["protocol"].as_str(),Some("open_field"|"radial_arm_maze")) {
+            return Err("Anatomia Wistar Lab exige OFT ou RAM e análise experimental.".into());
+        }
+        if (config["protocol"]=="open_field" && strategy!="classical_roi_v1")
+            || (config["protocol"]=="radial_arm_maze" && strategy!="ram_color_geometry_v2") {
+            return Err("Detector corporal incompatível com o protocolo Wistar Lab.".into());
+        }
+    }
+    if let Some(recovery) = config.get("orientationRecovery").filter(|v| !v.is_null()) {
+        if recovery != "conservative_v2" || config["anatomyMode"] != WISTAR_LAB || config["protocol"] != "open_field" {
+            return Err("A recuperação de orientação experimental exige Wistar Lab V1 em Campo Aberto.".into());
+        }
     }
     if strategy == "classical_roi_v1" && (config["mode"] != "auto" || config["referenceApproved"] != false
         || !["open_field", "radial_arm_maze"].contains(&config["protocol"].as_str().unwrap_or(""))
@@ -351,9 +492,10 @@ pub async fn start_local_tracking(
         let connection=open_database(&app)?;
         let active:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))",[],|r|r.get(0)).map_err(|_|"Consulta local indisponível")?;
         if active{return Err("Aguarde ou cancele a análise local ativa".into());}
-        let optimize_video = optimize_video.unwrap_or(false);
+        let wistar_lab=config["anatomyMode"]==WISTAR_LAB;
+        let optimize_video = !wistar_lab && optimize_video.unwrap_or(false);
         let requested_id = upload_id;
-        let upload_id = if optimize_video {
+        let upload_id = if optimize_video || wistar_lab {
             video::original_upload_id(&connection, &requested_id)?
         } else {
             requested_id.clone()
@@ -394,6 +536,26 @@ pub async fn start_local_tracking(
         }
         let id=new_uuid_v4();let directory=folder(&app,&id)?;fs::create_dir_all(&directory).map_err(|_|"Pasta da execução indisponível")?;
         let mut request=json!({"video":path,"config":config,"ffprobe":ffprobe,"ffmpeg":ffmpeg,"auditVideo":audit_video_path(&app,&id)?});
+        if wistar_lab {
+            let manifest = wistar_lab_manifest()?;
+            if !wistar_lab_runtime(&app)? || !wistar_lab_cached(&app, &manifest["files"]["pose.onnx"])? {
+                return Err("O Wistar Lab V1 ainda está indisponível. Clique em Analisar para preparar o modelo novamente.".into());
+            }
+            let model=wistar_lab_directory(&app)?;
+            fs::write(model.join("manifest.json"),WISTAR_LAB_MANIFEST).map_err(|_| "Manifesto Wistar Lab indisponível")?;
+            request["wistarLabDirectory"]=json!(model);
+            request["wistarLabCache"]=json!(model.join("pose-cache.sqlite3"));
+            request["sourceVideoSha256"]=json!(digest);
+            for (name,body) in [("wistar_lab.py",include_str!("../python/wistar_lab.py")),
+                ("wistar_hardware.py",include_str!("../python/wistar_hardware.py")),
+                ("model_delivery.py",include_str!("../python/model_delivery.py"))] {
+                fs::write(directory.join(name),body).map_err(|_| "Motor anatômico indisponível")?;
+            }
+            if config["orientationRecovery"] == "conservative_v2" {
+                fs::write(directory.join("wistar_orientation_recovery.py"), include_str!("../python/wistar_orientation_recovery.py"))
+                    .map_err(|_| "Motor de recuperação de orientação indisponível")?;
+            }
+        }
         if config["protocol"] == "open_field" {
             request["rearingModelDirectory"] = json!(crate::local_behavior::apex_model_path(&app)?);
         }
@@ -731,7 +893,12 @@ pub async fn get_local_audit_video(app: AppHandle, job_id: String, render: bool)
                 let artifact=read_json(&directory.join("video_artifact.json")).unwrap_or(Value::Null);
                 artifact["visualization"]["version"] != "oft-layered-video-11"
             } else {
-                overlay["version"] != "local-audit-14" || overlay["skeletonMethod"] != "body-axis-2"
+                let (version, skeleton) = if config["anatomyMode"] == WISTAR_LAB {
+                    ("local-audit-15", "wistar-lab-anatomy-1")
+                } else {
+                    ("local-audit-14", "body-axis-2")
+                };
+                overlay["version"] != version || overlay["skeletonMethod"] != skeleton
             };
             return Ok(json!({"videoPath": destination, "videoError": null, "needsRefresh": needs_refresh}));
         }
@@ -910,6 +1077,47 @@ fn read_local_tracking_result(directory: &std::path::Path) -> CommandResult<Vec<
         })
         .collect::<CommandResult<_>>()?;
     attach_layer_predictions(directory, &mut samples)?;
+    if report["wistarLab"].is_object() {
+        let file=File::open(directory.join("wistar-lab.jsonl")).map_err(|_| "Anatomia Wistar Lab indisponível")?;
+        if file.metadata().map_err(|_| "Anatomia Wistar Lab indisponível")?.len()>256*1024*1024 {
+            return Err("Anatomia Wistar Lab excede 256 MiB".into());
+        }
+        let mut rows=BufReader::new(file).lines();
+        for sample in &mut samples {
+            let line=rows.next().ok_or("Série anatômica incompleta")?.map_err(|_| "Série anatômica ilegível")?;
+            let pose:Value=serde_json::from_str(&line).map_err(|_| "Série anatômica inválida")?;
+            if pose["schemaVersion"]!="wistar-lab-anatomy-1" || pose["frameIndex"]!=sample["frameIndex"]
+                || pose["timestampSec"]!=sample["timestampSec"] || pose["modelSha256"]!=report["wistarLab"]["modelSha256"] {
+                return Err("A anatomia não corresponde ao tracking e ao relógio da sessão".into());
+            }
+            sample["wistarLab"]=pose;
+        }
+        if rows.next().is_some() { return Err("Série anatômica contém quadros extras".into()); }
+        if let Some(expected) = report["wistarLab"]["orientationRecovery"]["records"].as_u64() {
+            let file = File::open(directory.join("wistar-orientation-recovery.jsonl"))
+                .map_err(|_| "Recuperação de orientação indisponível")?;
+            if file.metadata().map_err(|_| "Recuperação de orientação indisponível")?.len() > 256 * 1024 * 1024 {
+                return Err("Recuperação de orientação excede 256 MiB".into());
+            }
+            let mut count = 0;
+            for line in BufReader::new(file).lines() {
+                let entry: Value = serde_json::from_str(&line.map_err(|_| "Recuperação de orientação ilegível")?)
+                    .map_err(|_| "Recuperação de orientação inválida")?;
+                let i = entry["frameIndex"].as_u64().and_then(|index| usize::try_from(index).ok())
+                    .ok_or("Índice inválido na recuperação de orientação")?;
+                let sample = samples.get_mut(i).ok_or("Recuperação fora da série anatômica")?;
+                if entry["schemaVersion"] != "wistar-orientation-recovery-1" || entry["frameIndex"] != sample["frameIndex"]
+                    || entry["timestampSec"] != sample["timestampSec"] || entry["metricEligible"] != false
+                    || !sample["wistarLab"]["recovery"].is_null()
+                    || !matches!(sample["wistarLab"]["orientation"]["state"].as_str(), Some("unoriented" | "unknown")) {
+                    return Err("Recuperação não corresponde à primeira passagem anatômica".into());
+                }
+                sample["wistarLab"]["recovery"] = entry;
+                count += 1;
+            }
+            if count != expected { return Err("Recuperação de orientação incompleta".into()); }
+        }
+    }
     Ok(samples)
 }
 #[tauri::command]

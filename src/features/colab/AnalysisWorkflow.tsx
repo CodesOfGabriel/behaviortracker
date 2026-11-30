@@ -36,13 +36,16 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
     : checkpoints(job, preparing, Boolean(!job && localError), protocol);
   const events = job?.events ?? [];
   const progress = job?.status === "succeeded" ? 100 : Math.min(100, Math.max(0, job?.progress ?? 0, ...events.map((event) => event.progress)));
-  const processed = localJob?.report.framesProcessed;
-  const total = localJob?.report.totalFrames;
+  const anatomyPass=localJob?.report.phase==="anatomy";
+  const recoveryPass = localJob?.report.phase === "orientation_recovery";
+  const processed = recoveryPass ? localJob?.report.orientationRecoveryFramesProcessed
+    : anatomyPass ? localJob?.report.anatomyFramesProcessed : localJob?.report.framesProcessed;
+  const total = recoveryPass ? localJob?.report.orientationRecoveryFramesTotal : localJob?.report.totalFrames;
   const renderingLocalVideo = localJob?.report.phase === "rendering";
   const framePercent = !renderingLocalVideo && processed != null && total != null && total > 0 ? Math.min(100, 100 * processed / total) : null;
   const shownProgress = succeeded ? 100 : job ? Math.round(progress) : localJob ? framePercent == null ? null : Math.round(framePercent)
     : localProgress?.percent ?? null;
-  const progressLabel = localJob && framePercent != null && !succeeded ? "Frames analisados"
+  const progressLabel = anatomyPass ? "Reconhecimento anatômico" : localJob && framePercent != null && !succeeded ? "Frames analisados"
     : !job && localProgress?.phase === "staging" ? "Cópia local do vídeo"
     : !job && localProgress ? "Preparação do vídeo" : "Progresso da análise";
   const compactEvents = diaryEvents(events, protocol);
@@ -60,8 +63,11 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
   const frameProgress = reportedFrameProgress(job, protocol);
   const gpu = gpuMessage(events);
   const localStep = steps.find(step => step.state === "active");
-  const localStatus = localJob && localStep && !renderingLocalVideo && processed != null
-    ? `${localStep.title} · ${processed.toLocaleString("pt-BR")}${total ? ` / ${total.toLocaleString("pt-BR")}` : ""} frames`
+  const anatomyFps = anatomyPass ? localJob?.report.anatomyProcessingFps : null;
+  const anatomyBackend = anatomyPass ? localJob?.report.anatomyBackend : null;
+  const localStatus = anatomyPass && localJob?.report.anatomyCalibrating ? "Medindo o desempenho da CPU e das GPUs disponíveis"
+    : localJob && localStep && !renderingLocalVideo && processed != null
+    ? `${localStep.title} · ${processed.toLocaleString("pt-BR")}${total ? ` / ${total.toLocaleString("pt-BR")}` : ""} frames${anatomyFps ? ` · ${anatomyFps.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} FPS` : ""}${anatomyBackend ? ` · ${anatomyBackend}` : ""}`
     : localStep?.title;
   const [technicalLog, setTechnicalLog] = useState<string | null>(null);
   const [loadingLog, setLoadingLog] = useState(false);
@@ -139,7 +145,7 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
         <span>{failed ? displayAnalysisMessage(job?.error || localJob?.error || localError || (cancelled ? "A análise foi cancelada." : "A execução foi interrompida."))
           : isLocal && localJob ? localStatus ?? (succeeded ? "Resultados locais prontos para revisão." : localJob.state === "queued" ? "Aguardando a execução local." : "Análise em andamento")
           : job ? (steps[stageIndex(job.stage, protocol)]?.title || "Análise em andamento")
-          : displayAnalysisMessage(message || "As etapas serão atualizadas durante a análise.")}</span>
+          : (isLocal ? message : displayAnalysisMessage(message)) || "As etapas serão atualizadas durante a análise."}</span>
       </div>
       {job ? (
         <details className="workflow-log">

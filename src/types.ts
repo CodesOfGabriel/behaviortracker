@@ -200,7 +200,38 @@ export type BodyAxisObservation={schemaVersion:"body-axis-2";frameIndex:number;t
   points:Point[];state:"reliable"|"ambiguous"|"outlier"|"missing";reason:string;
   rawAngleRad:number|null;angleRad:number|null;anisotropy:number|null;filtered:boolean;anatomicalPose:false};
 
+export type WistarLandmark = "nose" | "head_midpoint" | "neck" | "tail_base";
+export interface WistarLabObservation {
+  schemaVersion: "wistar-lab-anatomy-1";
+  frameIndex: number;
+  timestampSec: number;
+  modelVersion: string;
+  modelSha256: string;
+  region: string;
+  trackingBox: BoundingBox | null;
+  anatomicalSearchBox: (BoundingBox & { scale: number; tx: number; ty: number }) | null;
+  predictionBackend?: string | null;
+  landmarks: Record<WistarLandmark, { raw: Point | null; score: number | null; point: Point | null;
+    state: "observed" | "estimated" | "unknown"; reason: string | null }>;
+  orientation: { level: 1 | 2 | 3 | null; state: "observed" | "estimated" | "unoriented" | "unknown";
+    angleDeg: number | null; source: string | null; uncertainty: string };
+  skeleton: { points: Point[]; state: "anchored" | "estimated" | "geometry"; source: string; anatomicalLandmarks: false } | null;
+  recovery?: {
+    schemaVersion: "wistar-orientation-recovery-1";
+    metricEligible: false;
+    bodyAxisDeg?: number;
+    orientation?: WistarLabObservation["orientation"];
+    skeleton?: WistarLabObservation["skeleton"];
+    recoveredTrackingBox?: BoundingBox;
+    anatomicalSearchBox?: WistarLabObservation["anatomicalSearchBox"];
+    landmarks?: WistarLabObservation["landmarks"];
+    headDirection?: { angleDeg: number; maxLandmarkDeviationPx: number; source: string };
+  };
+  experimental: true;
+}
+
 export interface PoseSample {
+  wistarLab?: WistarLabObservation;
   oftLayers?: {
     version: "oft-layers-1";
     visualization?: {version:"image_flow_and_mask_v1";state:"estimated"|"unavailable"|"suspended"|"stopped";

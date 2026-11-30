@@ -48,6 +48,11 @@ export type GeometryPreview = {state:"proposed"|"insufficient_evidence";message:
   trackingTermination:{timestampSec:number}|null;
   candidates:{frameIndex:number;timestampSec:number;startSec:number;endSec:number;verification:"consistent"|"limited"|"insufficient";
     reasons:string[];evidence?:{axisLengthRatio:number|null;silhouetteAreaRatio:number;headOnWall:boolean}}[]};
+export type RearingPreview = {kind:"geometry";value:GeometryPreview}|{kind:"model";value:ApexPreview};
+export const loadLocalRearingPreview = (experimentId:string, trackingJobId:string, videoSha256:string) =>
+  invoke<RearingPreview|null>("get_local_rearing_preview", {experimentId, trackingJobId, videoSha256});
+export const loadColabRearingProposals = (experimentId:string, jobId:string) =>
+  invoke<{frameIndex:number;timestampSec:number}[]|null>("get_colab_rearing_proposals", {experimentId, jobId});
 export const previewLocalRearingGeometry = (experimentId:string, trackingJobId:string, videoSha256:string) =>
   invoke<GeometryPreview>("preview_local_rearing_geometry",{experimentId,trackingJobId,videoSha256});
 export const previewLocalRearingPeaks = (experimentId:string, trackingJobId:string, videoSha256:string, modelDirectory:string) =>

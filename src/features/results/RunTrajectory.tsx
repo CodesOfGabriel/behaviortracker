@@ -75,11 +75,12 @@ export function RunTrajectory({ experiment, engine, jobId, currentSamples }: {
   return <section className="panel trajectory-card" aria-label={title}>
     <div className="panel-header"><div>
       <h2>{title}</h2>
-      {data && <p>{showLocalBoxes ? "Centro da caixa em cada frame. Alertas não interrompem a visualização; perdas reais mantêm lacunas."
+      {data && <p>{showLocalBoxes ? "Centro da caixa por quadro. Perdas e caixas rejeitadas fora do piso deixam lacunas."
         : showDetector ? "Centro geométrico das caixas observadas pelo detector."
         : "Ponto de referência da pose, com correções desta execução quando disponíveis."}</p>}
     </div></div>
-    {showLocalBoxes && data?.localBoxes && <p>{data.localBoxes.boxFrames} frames com caixa · {data.localBoxes.uncertainFrames} incertos · {data.localBoxes.predictedFrames} previstos/recuperados. A trajetória visual não aprova métricas.</p>}
+    {showLocalBoxes && data?.localBoxes && <p>{data.localBoxes.boxFrames} frames com caixa · {data.localBoxes.uncertainFrames} incertos · {data.localBoxes.predictedFrames} previstos/recuperados
+      {data.localBoxes.excludedFrames > 0 && ` · ${data.localBoxes.excludedFrames} fora do traçado`}. A trajetória visual não aprova métricas.</p>}
     {Boolean(data?.detector?.observedFrames) && <div className="trajectory-source-toggle" role="group" aria-label="Referência da trajetória">
       <button type="button" className={showDetector || showLocalBoxes ? "active" : ""} aria-pressed={showDetector || showLocalBoxes} onClick={() => setView("detector")}>Centro da caixa</button>
       <button type="button" className={!showDetector && !showLocalBoxes ? "active" : ""} aria-pressed={!showDetector && !showLocalBoxes} onClick={() => setView("anatomical")}>Ponto anatômico</button>
@@ -104,7 +105,7 @@ export function RunTrajectory({ experiment, engine, jobId, currentSamples }: {
         {showLocalBoxes && <p>Verde: observado · âmbar: caixa incerta · tracejado: previsto ou recuperado.</p>}
       </> : <p className="results-video-message" role={loaded?.error ? "alert" : "status"}>{
         loaded?.error ? `Não foi possível carregar a trajetória. ${loaded.error}`
-          : input ? showLocalBoxes ? "Sem caixas disponíveis para exibir." : "Sem observações consecutivas válidas para exibir."
+          : input ? showLocalBoxes ? "Sem caixas disponíveis para traçar." : "Sem observações consecutivas válidas para exibir."
           : jobId ? "Carregando a trajetória desta execução…"
           : "Nenhuma execução concluída neste ambiente."
       }</p>}

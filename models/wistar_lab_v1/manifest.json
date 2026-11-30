@@ -1,0 +1,47 @@
+{
+  "modelId": "wistar_lab_v1",
+  "modelVersion": "c-2026.11.30",
+  "architecture": "DeepLabCut ResNet-50",
+  "experimental": true,
+  "scientificValidation": "pending",
+  "checkpointSha256": "c3999ecb521248e2a2b56d204e6ef2445d6e3c2bf2076136d3ba1698f579ff40",
+  "landmarks": [
+    "nose",
+    "head_midpoint",
+    "neck",
+    "tail_base"
+  ],
+  "protocols": [
+    "open_field",
+    "radial_arm_maze"
+  ],
+  "preprocessing": "rgb512-square-2x-imagenet-dlc3",
+  "format": "onnx",
+  "runtimeVersion": "1.24.3",
+  "license": "Apache-2.0",
+  "releaseTag": "models-wistar-lab-v1-c-2026.11.30",
+  "distribution": "GitHub Release asset downloaded on demand. Experimental pose weights only.",
+  "files": {
+    "pose.onnx": {
+      "sha256": "358471df240315f51b74766af1e9c7fab1ff3b5bbaead18021e052ac533c5b68",
+      "sizeBytes": 94844946,
+      "url": "https://github.com/CodesOfGabriel/behaviortracker/releases/download/models-wistar-lab-v1-c-2026.11.30/pose.onnx"
+    }
+  },
+  "parity": {
+    "frames": 34,
+    "catalogCrops": 30,
+    "syntheticPaddingCrops": 4,
+    "maxTensorCoordinateDeltaPx": 3.0517578125e-05,
+    "maxScoreDelta": 1.1324882507324219e-06,
+    "decisionChangesAt055": 0,
+    "nativeSec": 11.574404300001333,
+    "onnxSec": 6.494125400000485,
+    "threads": 4,
+    "outputs": [
+      "heatmap",
+      "locref",
+      "pose"
+    ]
+  }
+}

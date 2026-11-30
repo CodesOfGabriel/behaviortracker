@@ -3362,6 +3362,7 @@ pub fn start_colab_analysis(
         hybrid_bundle_files("wistar_df_v2")?;
     } else if request.engine_id == "wistar_superanimal_hybrid_v1" {
         if request.fst.is_some() || request.ram.is_some() { return Err("Configuração não corresponde ao motor selecionado.".into()); }
+        if request.arena.is_none() { return Err("Calibre a caixa do Campo Aberto antes de analisar.".into()); }
         let bundle_id = request.model_bundle_id.as_deref().ok_or("Modelo de análise não informado.")?;
         if bundle_id != "wistar_df_v2" { hybrid_bundle_paths(&app, bundle_id)?; }
     } else if request.engine_id != "superanimal_video_adapt_b_legacy" || request.fst.is_some() || request.ram.is_some() {
@@ -3546,6 +3547,21 @@ pub fn get_colab_job_result(app: AppHandle, job_id: String) -> CommandResult<Str
         result_path.ok_or_else(|| "O job não possui resultado.".to_string())?,
     )
     .map_err(|_| "Não foi possível ler o resultado.".to_string())
+}
+
+#[tauri::command]
+pub fn get_colab_rearing_proposals(app: AppHandle, experiment_id: String, job_id: String) -> CommandResult<Option<Value>> {
+    validate_local_id(&job_id, "Job")?;
+    let job = get_job(&app, &job_id)?;
+    if job.experiment_id != experiment_id || job.protocol.as_deref() != Some("open_field") || !job.results_ready {
+        return Err("Execução de Campo Aberto indisponível para este experimento.".into());
+    }
+    let path = app.path().app_data_dir().map_err(|_| "Dados indisponíveis")?
+        .join("results").join(format!("{job_id}-run_manifest.json"));
+    if !path.is_file() { return Ok(None); }
+    let document = fs::read_to_string(path).map_err(|_| "Manifesto da análise indisponível")?;
+    let manifest: Value = serde_json::from_str(&document).map_err(|_| "Manifesto da análise inválido")?;
+    Ok(manifest["rearing"]["candidates"].as_array().map(|candidates| json!(candidates)))
 }
 
 #[derive(Serialize)]

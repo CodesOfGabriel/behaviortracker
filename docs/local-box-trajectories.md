@@ -11,8 +11,14 @@ O gráfico anterior de Campo Aberto filtrava `status: valid`. Esse estado també
 
 - Verde indica observação sem alertas; âmbar indica caixa com alertas.
 - Previsões e recuperações têm tracejados próprios. A mudança de origem não apaga o trecho: o segmento compartilhado conserva a origem menos confiável.
-- Ausência de caixa, frame omitido ou intervalo temporal superior a 0,5 s mantém uma lacuna. Não há interpolação visual para preenchê-la.
+- Ausência de caixa, candidato recortado e rejeitado fora do piso, frame omitido ou intervalo temporal superior a 0,5 s deixa uma lacuna no traçado.
 - Correções de caixa têm prioridade sobre a caixa automática. No RAM, o círculo adicional de revisão humana continua indicando a posição marcada, que pode diferir do centro geométrico da caixa.
+
+## Área de busca no Campo Aberto
+
+A detecção local e o detector Wistar do Colab usam o contorno convexo formado pelo piso e pela borda superior calibrados. A máscara inclui a projeção das paredes dentro desse contorno e exclui as oclusões marcadas. Quando a calibração contém somente o piso, a busca se limita ao piso.
+
+A máscara é aplicada na entrada da detecção e na busca por caixas durante a recuperação de orientação do Wistar Lab V1. O centro da caixa automática precisa permanecer na área permitida. A restrição vale desde o primeiro quadro processado em uma nova análise.
 
 ## FST local
 

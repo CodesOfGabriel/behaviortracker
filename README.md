@@ -36,9 +36,9 @@ Desenvolvido por **Gabriel Santos** e **Thiago Vargas**, em parceria entre o **L
 
 | Protocolo | Processamento local | Processamento neural | Indicadores e limites atuais |
 |---|---|---|---|
-| **Open Field Test (OFT)** | OpenCV: silhueta, caixas, trajetória; Wistar + HRNet como alternativa | Detector Wistar + HRNet-W32, 27 pontos, local ou Colab | Distância, velocidade, centro/periferia, entradas, imobilidade operacional e cobertura, conforme elegibilidade. Rearing automático ainda não validado. |
+| **Open Field Test (OFT)** | OpenCV ou Wistar Lab V1 experimental | Wistar Lab V1 local com 4 pontos; detector Wistar + HRNet-W32 com 27 pontos no fluxo neural existente | Distância, velocidade, centro/periferia, entradas, imobilidade operacional e cobertura, conforme elegibilidade. Rearing automático ainda não validado. |
 | **Forced Swim Test (FST)** | Presença e características de movimento por cilindro | SuperAnimal Quadruped, HRNet-W32, 39 pontos, Colab | Presença, movimento relativo, alteração de silhueta e cobertura anatômica. Imobilidade, natação e escalada permanecem `NOT_CLASSIFIED` até anotação humana. |
-| **Radial Arm Maze (RAM)** | Tracking clássico ou RAM Color experimental | Wistar + HRNet experimental no Colab | Localização, trajetória, revisão e geometria dos potes. Escolhas, erros de memória e consumo não são inferências automáticas validadas. |
+| **Radial Arm Maze (RAM)** | OpenCV ou Wistar Lab V1 experimental com detector RAM Color v2 | Wistar Lab V1 local com 4 pontos; Wistar + HRNet experimental no Colab | Localização, trajetória, revisão e geometria dos potes. Escolhas, erros de memória e consumo não são inferências automáticas validadas. |
 
 ### Campo aberto
 
@@ -63,18 +63,20 @@ Consultar o [contrato RAM](docs/RAM_CONTRACT.md).
 | Distribuição | Versão | Acesso |
 | --- | --- | --- |
 | Código-fonte científico arquivado em 27/11/2026 | 0.1.7 | [Zenodo · DOI 10.5281/zenodo.24612625](https://doi.org/10.5281/zenodo.24612625) |
-| Instaladores desktop atualmente disponíveis | 0.1.6 | [Windows, macOS e Linux](https://github.com/CodesOfGabriel/behaviortracker/releases/tag/v0.1.6) |
+| Instaladores desktop | Release mais recente | [Windows, macOS e Linux](https://github.com/CodesOfGabriel/behaviortracker/releases/latest) |
 
 A publicação científica 0.1.7 preserva o código-fonte; ela não contém novos instaladores. A documentação na branch `main` recebe atualizações de citação posteriores ao depósito. A tag `v0.1.7` e o conteúdo arquivado permanecem inalterados.
 
-1. Baixe o instalador correspondente ao sistema na [release desktop v0.1.6](https://github.com/CodesOfGabriel/behaviortracker/releases/tag/v0.1.6). Os bundles de pesos não são instaladores. Windows x64, macOS Intel/Apple Silicon e Linux x64 possuem formatos de distribuição próprios.
+1. Baixe o instalador correspondente ao sistema na [release desktop](https://github.com/CodesOfGabriel/behaviortracker/releases/latest). Windows x64, macOS Intel/Apple Silicon e Linux x64 possuem formatos de distribuição próprios.
 2. Crie um experimento, identifique sujeito(s), protocolo e vídeo original.
 3. Defina a geometria correspondente: piso e borda no OFT, cilindro(s) no FST ou área transitável e potes no RAM.
 4. Escolha a análise local ou, quando aplicável, conecte a conta Google e selecione o Colab. A execução local não exige autenticação Google; a remota exige autorização e runtime compatível com CUDA.
 5. Confira os resultados, a cobertura, o vídeo de auditoria e os intervalos com evidência insuficiente. Selecione a execução que pretende interpretar.
 6. Exporte os dados brutos, revisões, métricas e manifestos. Preserve também o vídeo original.
 
-O modo **OpenCV rápido · CPU** não depende de download de pesos neurais. O modo Wistar local instala um ambiente Python isolado sob demanda. FFmpeg e FFprobe são distribuídos com os instaladores. O fluxo de preparação remota pode criar cópia H.264 sem áudio, limitada a 1080p para vídeos grandes, verificando o alinhamento de frames e tempos antes do envio. Se a otimização não for adequada, o original é utilizado. O aplicativo não sincroniza experimentos entre computadores.
+Na implementação descrita nesta revisão, em **Máquina local**, escolha **OpenCV** ou **Wistar Lab V1 — Experimental** e clique em **Analisar**. Em Campo Aberto, a opção **Wistar Lab V1 com recuperação de orientação — Experimental** acrescenta uma segunda passagem aos quadros sem sentido definido. O aplicativo prepara o ambiente Python local conforme necessário. O Wistar Lab V1 baixa o ONNX, verifica o SHA-256 e reaproveita o arquivo nas análises seguintes. Os pesos são distribuídos em uma release própria, separada do instalador. FFmpeg e FFprobe são distribuídos com os instaladores. [Guia de execução local](docs/research/WISTAR_LAB_V1_LOCAL.md) · [Histórico experimental e evidências](docs/research/WISTAR_LAB_V1_EVIDENCIAS.md).
+
+O fluxo de preparação remota pode criar cópia H.264 sem áudio, limitada a 1080p para vídeos grandes, verificando o alinhamento de frames e tempos antes do envio. Se a otimização não for adequada, o original é utilizado. O aplicativo não sincroniza experimentos entre computadores.
 
 ## Arquitetura computacional
 
@@ -825,7 +827,7 @@ Os arquivos disponíveis dependem do protocolo e modo de execução. Futuros art
 | Inferência neural | PyTorch, TorchVision, DeepLabCut, HRNet |
 | Execução remota | Google Colab via MCP |
 
-Documentação técnica: [processamento local](docs/local-classical-processing.md), [overlays](docs/local-video-overlays.md), [métricas no piso](docs/local-floor-box-metrics.md), [distribuição de modelos](docs/MODEL_DELIVERY_V2.md), [estado da implementação](docs/IMPLEMENTATION_STATUS.md) e [guia público de validação com dados próprios](docs/VALIDATION_GUIDE.md).
+A documentação técnica inclui [processamento local](docs/local-classical-processing.md), [overlays](docs/local-video-overlays.md), [métricas no piso](docs/local-floor-box-metrics.md), [distribuição de modelos](docs/MODEL_DELIVERY_V2.md), [estado da implementação](docs/IMPLEMENTATION_STATUS.md) e [validação com dados próprios](docs/VALIDATION_GUIDE.md).
 
 Para desenvolvedores, o site e o deploy são descritos em [deploy-web.yml](.github/workflows/deploy-web.yml) e [deploy-live.sh](scripts/deploy-live.sh); a distribuição desktop é independente do deploy web.
 
@@ -839,7 +841,7 @@ O desempenho varia conforme arena, câmera, linhagem, coloração, reflexos e oc
 
 ## Como citar
 
-Os metadados estão em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json), com o título científico e a versão `0.1.7`. Ambos os autores estão afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel), conforme confirmação do responsável. Os metadados incluem os ORCIDs de Gabriel Silva Santos e Thiago Alves Vargas, fornecidos pelo responsável. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](docs/releases/CHANGELOG.md).
+Os metadados da versão corrente estão em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json). Ambos os autores estão afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel), conforme confirmação do responsável. Os metadados incluem os ORCIDs de Gabriel Silva Santos e Thiago Alves Vargas, fornecidos pelo responsável. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](docs/releases/CHANGELOG.md).
 
 O código próprio do projeto adota a [Apache License 2.0](LICENSE), com autorização dos titulares confirmada pelo responsável. Dependências, pesos, datasets, mídias e marcas mantêm seus termos específicos. SuperAnimal e CoTracker têm restrições de uso não comercial; veja a [auditoria de licenças](docs/THIRD_PARTY_LICENSES.md) e os [avisos de terceiros](docs/licenses/THIRD_PARTY_NOTICES.md).
 
@@ -851,7 +853,7 @@ Referência científica definitiva da versão arquivada, publicada em **27 de no
 
 A data acima e `date-released` no CFF correspondem à release no GitHub (27/11/2026). O campo `publication_date` do registro Zenodo informa 28/11/2026; essa diferença está registrada na [documentação de publicação](docs/ZENODO_PUBLICATION.md), sem alteração do depósito.
 
-Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão efetivamente utilizada na análise; os instaladores atualmente disponíveis são da versão 0.1.6. O DOI do software não identifica um dataset, modelo treinado ou artigo e não estabelece validação científica independente.
+Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão efetivamente utilizada na análise. O DOI do software não identifica um dataset, modelo treinado ou artigo e não estabelece validação científica independente.
 
 ## Referências
 
@@ -864,6 +866,8 @@ Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão 
 7. De Almeida T. F. et al. PyRAT: An Open-Source Python Library for Animal Behavior Analysis. *Frontiers in Neuroscience* (2022). [DOI: 10.3389/fnins.2022.779106](https://doi.org/10.3389/fnins.2022.779106).
 8. Howard A. et al. Searching for MobileNetV3. *ICCV* (2019). [arXiv:1905.02244](https://arxiv.org/abs/1905.02244).
 9. Bai S., Kolter J. Z., Koltun V. An Empirical Evaluation of Generic Convolutional and Recurrent Networks for Sequence Modeling (2018). [arXiv:1803.01271](https://arxiv.org/abs/1803.01271).
+
+As referências sobre ResNet, especialização em ratos Wistar, pose temporal, recuperação de recortes e avaliação de orientação estão reunidas com as respectivas decisões do projeto. [Bibliografia do Wistar Lab V1](docs/research/WISTAR_LAB_V1_EVIDENCIAS.md#referências-científicas-e-técnicas).
 
 ---
 

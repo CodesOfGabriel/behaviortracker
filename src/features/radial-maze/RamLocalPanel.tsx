@@ -13,8 +13,9 @@ import { useAppStore } from "../../store/AppStore";
 import type { Point, PoseSample, RadialMazeExperiment } from "../../types";
 import { getStagedVideoSha256, stageVideo } from "../colab/analysis";
 import { isTauriRuntime } from "../colab/connection";
-import { cancelLocalJob, getLocalEnvironment, listLocalJobs, loadLocalResult, setupLocalEnvironment, startLocalJob,
+import { cancelLocalJob, getLocalEnvironment, listLocalJobs, loadLocalResult, setupLocalEnvironment, stageLocalOriginal, startLocalJob, prepareWistarLab,
   type LocalEnvironment, type LocalJob } from "../local/api";
+import { useWistarLabMode } from "../local/WistarLabMode";
 
 function errorText(reason: unknown) { return typeof reason === "string" ? reason : reason instanceof Error ? reason.message : String(reason); }
 
@@ -30,7 +31,6 @@ export function RamLocalPanel({ experiment, children }: {
   const [samples, setSamples] = useState<PoseSample[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [useOpenCL, setUseOpenCL] = useState(false);
-  const [settingUp, setSettingUp] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [processingWidth, setProcessingWidth] = useState(640);
@@ -43,7 +43,9 @@ export function RamLocalPanel({ experiment, children }: {
   const originalUrl = useOriginalVideo(experiment, selected);
   const resultJobId = experiment.trackingSelection?.engine === "opencv" ? experiment.trackingSelection.jobId : null;
   const resultJobState = jobs.find(job => job.jobId === resultJobId)?.state;
-  const busy = settingUp || running || Boolean(active) || Boolean(analysisActivity[experiment.id]?.starting);
+  const wistar = useWistarLabMode();
+  const busy = running || Boolean(active) || Boolean(analysisActivity[experiment.id]?.starting);
+  const bodyStrategy = wistar.enabled ? "ram_color_geometry_v2" : strategy;
 
   useEffect(() => {
     setSelectedId(experiment.trackingSelection?.engine === "opencv" ? experiment.trackingSelection.jobId : null);
@@ -67,54 +69,55 @@ export function RamLocalPanel({ experiment, children }: {
     return () => { live = false; };
   }, [resultJobId, resultJobState]);
 
-  async function setup() {
-    setSettingUp(true); setError(null);
-    try { setEnvironment(await setupLocalEnvironment()); } catch (reason) { setError(errorText(reason)); }
-    finally { setSettingUp(false); }
-  }
-
   async function run(file?: File) {
     if (busy) return;
     if (!isTauriRuntime()) { setError("A análise local requer o aplicativo desktop."); return; }
-    if (!environment?.ready) { setError("Prepare o ambiente OpenCV local."); return; }
-    const original = file ?? asset?.file;
-    if (!original) { fileRef.current?.click(); return; }
-    if (original.name !== experiment.video.filename || original.size !== experiment.video.sizeBytes) {
-      setError("Selecione o vídeo original deste experimento."); return;
-    }
     const polygon = experiment.geometry.walkablePolygonPx;
     if (!polygon?.length) { setError("Marque a área analisável antes de executar."); return; }
     const xs = polygon.map(point => point.x), ys = polygon.map(point => point.y);
     const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
     const arena = { cornersPx: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
     setRunning(true); setError(null);
-    setAnalysisActivity(experiment.id, { starting: true, engine: "opencv", startedAt: Date.now(), message: "Copiando vídeo", error: null, videoProgress: null });
+    setAnalysisActivity(experiment.id, { starting: true, engine: "opencv", startedAt: Date.now(), message: "Verificando a cópia local do vídeo", error: null, videoProgress: null });
     let started = false;
     try {
-      const uploadId = await stageVideo(experiment.id, original, (_percent, text) => setAnalysisActivity(experiment.id, { message: text }));
-      const sha256 = await getStagedVideoSha256(uploadId);
-      if (experiment.video.sha256 && experiment.video.sha256 !== sha256) throw new Error("O SHA-256 do vídeo não corresponde ao experimento.");
-      if (!experiment.video.sha256) updateRadialMazeExperiment(experiment.id, current => ({ video: { ...current.video, sha256 } }));
+      const media = await stageLocalOriginal(experiment.id, experiment.video, file ?? asset?.file,
+        (_percent, text) => setAnalysisActivity(experiment.id, { message: text }));
+      if (!media) { fileRef.current?.click(); return; }
+      const { uploadId, originalSha256 } = media;
+      let runtime = await getLocalEnvironment();
+      if (!runtime.ready) {
+        setAnalysisActivity(experiment.id, { message: "Preparando OpenCV local" });
+        runtime = await setupLocalEnvironment();
+        if (!runtime.ready) throw new Error("Não foi possível preparar OpenCV local.");
+      }
+      setEnvironment(runtime);
+      if (wistar.enabled) await prepareWistarLab(text => setAnalysisActivity(experiment.id, { message: text }));
       if (file) {
         if (asset?.objectUrl) URL.revokeObjectURL(asset.objectUrl);
-        setAsset(experiment.id, { ...asset, file: original, objectUrl: URL.createObjectURL(original) });
+        setAsset(experiment.id, { ...asset, file, objectUrl: URL.createObjectURL(file) });
       }
       const job = await startLocalJob(experiment.id, uploadId, {
         protocol: "radial_arm_maze", width: experiment.video.width, height: experiment.video.height,
         arena, walkablePolygonPx: polygon, geometryRevision: experiment.geometry.revision,
         walkableMaskVersion: experiment.geometry.walkableMaskVersion,
-        mode: "auto", threshold: strategy === "classical_roi_v1" ? 25 : 110, minAreaFraction: 0.0001, maxAreaFraction: 0.2,
+        mode: "auto", threshold: bodyStrategy === "classical_roi_v1" ? 25 : 110, minAreaFraction: 0.0001, maxAreaFraction: 0.2,
         maxWidth: processingWidth, maxPredictionSec: 0.25, referenceApproved: false,
-        useOpenCL: useOpenCL && Boolean(environment.openclAvailable), strategy, ramColor,
-      });
+        useOpenCL: !wistar.enabled && useOpenCL && Boolean(runtime.openclAvailable), strategy: bodyStrategy, ramColor,
+        ...(wistar.enabled ? { anatomyMode: "wistar_lab_v1", wistarLabGeometry: experiment.geometry, autorotate: true } : {}),
+      }, { optimizeVideo: false, expectedVideoSha256: originalSha256 });
       started = true;
       setJobs(current => [{ ...job, uploadId, error: null, report: {} }, ...current]);
-      updateRadialMazeExperiment(experiment.id, { status: "processing" });
+      updateRadialMazeExperiment(experiment.id, current => ({ status: "processing",
+        video: { ...current.video, sha256: originalSha256 } }));
       for (;;) {
         const current = (await listLocalJobs(experiment.id)).find(item => item.jobId === job.jobId);
         if (!current) throw new Error("Execução local não encontrada.");
         setJobs(previous => [current, ...previous.filter(item => item.jobId !== current.jobId)]);
-        setAnalysisActivity(experiment.id, { message: `${current.report.framesProcessed ?? 0} frames analisados` });
+        const message = current.report.phase === "anatomy"
+          ? `Anatomia · ${current.report.anatomyFramesProcessed ?? 0} quadros processados`
+          : `${current.report.framesProcessed ?? 0} frames analisados`;
+        setAnalysisActivity(experiment.id, { message });
         if (current.state === "succeeded") {
           setSelectedId(current.jobId);
           updateRadialMazeExperiment(experiment.id, { status: "review", trackingSelection: { engine: "opencv", jobId: current.jobId } });
@@ -125,6 +128,7 @@ export function RamLocalPanel({ experiment, children }: {
       }
     } catch (reason) {
       const failure = errorText(reason);
+      setError(failure);
       setAnalysisActivity(experiment.id, { error: failure, message: failure });
       if (started) updateRadialMazeExperiment(experiment.id, current => ({ status: current.trackingSelection ? "review" : "failed" }));
     } finally {
@@ -161,24 +165,23 @@ export function RamLocalPanel({ experiment, children }: {
     <h2><Cpu size={20} /> Tracking local</h2>
     <p>OpenCV observa o centro da caixa dentro da área marcada. A execução usa CPU por padrão.</p>
     <div className="validation-box"><Info size={16} /><span>O centro da caixa não é o ponto anatômico mouse_center. Visitas exigem referências dos oito braços confirmadas. A proximidade ao pote não confirma retirada de alimento.</span></div>
-    {!environment?.ready ? <div className="local-setup"><p>{environment?.message ?? "Verificando OpenCV…"}</p>
-      <Button variant="secondary" disabled={settingUp || !isTauriRuntime()} onClick={() => void setup()}>{settingUp ? "Preparando…" : "Preparar análise local"}</Button></div>
-      : <p className="local-environment">OpenCV {environment.version} · {environment.openclAvailable ? "GPU OpenCL disponível para teste experimental" : "CPU; GPU OpenCL indisponível"}</p>}
-    <div className="local-analysis-settings"><p className="local-auto-note">{strategy === "ram_color_geometry_v2" ? "Os limiares de cor abaixo pertencem a esta sessão. Confira o contraste do animal e revise as observações após o tracking."
+    <details className="local-options"><summary>Opções avançadas</summary>
+    <div className="local-analysis-settings"><p className="local-auto-note">{bodyStrategy === "ram_color_geometry_v2" ? "Os limiares de cor abaixo pertencem a esta sessão. Confira o contraste do animal e revise as observações após o tracking."
       : strategy === "classical_roi_v1" ? "O fundo mediano é estimado com amostras da sessão e permanece fixo. Revise as observações após o tracking."
       : "Contraste e limiar são estimados a partir do vídeo. Revise as observações após o tracking."}</p>
-      <SelectMenu label="Estratégia" value={strategy} disabled={busy} onChange={setStrategy} options={[{value:"classical_roi_v1",label:"Fundo da sessão + continuidade (experimental, CPU)"},{value:"ram_color_geometry_v2",label:"RAM Color v2 (experimental, CPU)"},{value:"classic",label:"Contraste OpenCV existente"}]}/>
+      <SelectMenu label="Estratégia" value={bodyStrategy} disabled={busy || wistar.enabled} onChange={setStrategy} options={[{value:"classical_roi_v1",label:"Fundo da sessão + continuidade (experimental, CPU)"},{value:"ram_color_geometry_v2",label:"RAM Color v2 (experimental, CPU)"},{value:"classic",label:"Contraste OpenCV existente"}]}/>
       <SelectMenu label="Largura de processamento" value={String(processingWidth)} disabled={busy} onChange={value=>setProcessingWidth(Number(value))} options={[480,640,960,1280,1920].map(value=>({value:String(value),label:`${value} px`}))}/>
-      {strategy === "ram_color_geometry_v2" && <details><summary>Cor e associação desta sessão</summary>
+      {bodyStrategy === "ram_color_geometry_v2" && <details><summary>Cor e associação desta sessão</summary>
         {([ ["valueMin", "Brilho HSV mínimo", 0, 254], ["saturationMin", "Saturação mínima", 0, 254], ["labBMin", "Canal Lab b mínimo", 0, 254], ["minAreaPx", "Área corporal mínima (px²)", 1, 10000000], ["maxAreaPx", "Área corporal máxima (px²)", 2, 10000000], ["minDensity", "Densidade mínima", .01, 1], ["maxSpeedFraction", "Velocidade máxima (diagonal/s)", .001, 10], ["reacquireSec", "Intervalo para readquirir (s)", .01, 2], ["ambiguityMargin", "Margem entre candidatos", 0, 10] ] as const).map(([key,label,min,max])=><label key={key}>{label}<input type="number" min={min} max={max} step="any" value={ramColor[key]} disabled={busy} onChange={e=>setRamColor(current=>({...current,[key]:Number(e.target.value)}))}/></label>)}
       </details>}
-      <details className="local-options"><summary>Opções avançadas</summary>
-        <label className="local-reference-approval"><input type="checkbox" checked={useOpenCL}
+      {!wistar.enabled && <label className="local-reference-approval"><input type="checkbox" checked={useOpenCL}
           disabled={busy || !environment?.openclAvailable} onChange={event => setUseOpenCL(event.target.checked)} />
-          <span>Solicitar OpenCL nesta execução (experimental; padrão CPU).</span></label>
-      </details></div>
+          <span>Solicitar OpenCL nesta execução (experimental; padrão CPU).</span></label>}
+    </div></details>
     {active && <Button variant="secondary" onClick={() => void cancelLocalJob(active.jobId).catch(reason => setError(errorText(reason)))}>Cancelar</Button>}
-    {active && <p role="status">{active.report.phase === "recognition" ? "Reconhecendo contraste do animal" : `${active.report.framesProcessed ?? 0}${active.report.totalFrames ? ` / ${active.report.totalFrames}` : ""} frames · ${active.report.computeBackend ?? "CPU"}`}</p>}
+    {active && <p role="status">{active.report.phase === "recognition" ? "Reconhecendo contraste do animal"
+      : active.report.phase === "anatomy" ? `Estimando anatomia · ${active.report.anatomyFramesProcessed ?? 0} / ${active.report.framesProcessed ?? 0} quadros`
+      : `${active.report.framesProcessed ?? 0}${active.report.totalFrames ? ` / ${active.report.totalFrames}` : ""} frames · ${active.report.computeBackend ?? "CPU"}`}</p>}
     {selected?.report.segmentationSelection && <p className="local-detection-result">{selected.report.backgroundReference ? "Contraste auxiliar estimado" : "Contraste estimado"}: {selected.report.segmentationSelection.mode === "dark" ? "animal escuro" : "animal claro"} · limiar {selected.report.segmentationSelection.threshold} · {selected.report.segmentationSelection.inspectedFrames ?? selected.report.segmentationSelection.sampledFrames} frames inspecionados.</p>}
     {error && <div role="alert" className="validation-box invalid"><Info size={16} />{error}</div>}
     {selected && (selected.report.cameraUncertainFrames ?? 0) > 0 && <div role="status" className="validation-box invalid"><Info size={16} />
@@ -193,7 +196,7 @@ export function RamLocalPanel({ experiment, children }: {
   </section>;
   const readyResult = selected?.state === "succeeded" && samplesJobId === selected.jobId;
   const empty = <section className="panel protocol-result-panel"><h2>Resultado local</h2><p>Selecione uma execução local concluída na aba Análise.</p></section>;
-  const detailsPanel = readyResult ? <><Button variant="secondary" onClick={()=>reviewFileRef.current?.click()}>Abrir vídeo para revisão</Button>
+  const detailsPanel = readyResult ? <>{!originalUrl && <Button variant="secondary" onClick={()=>reviewFileRef.current?.click()}>Abrir vídeo para revisão</Button>}
       <RamReviewPanel key={selected.jobId} experiment={experiment} job={selected} raw={samples} videoUrl={originalUrl} /></> : empty;
   const trajectoryPanel = <>
     {selected?.state === "succeeded" && samplesJobId === selected.jobId && <div className="ram-local-result"><p>{trajectory.boxFrames} de {samples.length} frames com caixa para visualização; {trajectory.uncertainFrames} incertos. O trajeto segue o centro da caixa sem aprovar métricas.</p>
@@ -208,10 +211,12 @@ export function RamLocalPanel({ experiment, children }: {
           strokeWidth={Math.max(2, experiment.video.width/500)} strokeLinecap="round" strokeLinejoin="round" />)}
       </svg><p>Verde: observado · âmbar: incerto · tracejado: previsto ou recuperado.</p></div>}
   </>;
-  return children({ run: () => void run(), busy, ready: Boolean(environment?.ready && experiment.geometry.walkablePolygonPx), job: (active ?? jobs[0] ?? null), panel,
+  return children({ run: () => void run(), busy, ready: Boolean(experiment.geometry.walkablePolygonPx?.length), job: (active ?? jobs[0] ?? null), panel,
+    methodPanel: wistar.controls(busy),
     resultPanels: {
       summary: readyResult ? <Card><CardHeader><CardTitle>Qualidade das observações</CardTitle></CardHeader><CardContent><p>{trajectory.boxFrames.toLocaleString("pt-BR")} de {samples.length.toLocaleString("pt-BR")} quadros com caixa · {trajectory.uncertainFrames.toLocaleString("pt-BR")} incertos.</p><p className="details-chart-note">Visitas e erros de memória dependem da geometria completa e da revisão dos frames.</p></CardContent></Card> : empty,
-      video: selected?.state === "succeeded" ? <LocalAuditVideo key={selected.jobId} jobId={selected.jobId} title="Vídeo · Máquina local"/> : empty,
+      video: selected?.state === "succeeded" ? <LocalAuditVideo key={selected.jobId} jobId={selected.jobId}
+        anatomy={selected.config.anatomyMode === "wistar_lab_v1"} title="Vídeo · Máquina local"/> : empty,
       trajectory: readyResult ? trajectoryPanel : empty,
       details: detailsPanel,
       exports: readyResult ? <section className="panel protocol-result-panel"><h2>Arquivos da execução local</h2><Button variant="secondary" onClick={()=>downloadText(`ram-${selected.jobId}.json`, JSON.stringify({job:selected,samples},null,2),"application/json")}>Exportar tracking RAM</Button></section> : empty,

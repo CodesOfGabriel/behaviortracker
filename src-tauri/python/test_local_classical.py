@@ -54,6 +54,18 @@ class ClassicalTests(unittest.TestCase):
         self.assertIsNone(detector.kalman.last_observed)
         self.assertIsNotNone(result["bbox"])
 
+    def test_static_fallback_cannot_replace_a_recent_uncertain_box_with_a_distant_one(self):
+        cfg=config(strategy="classical_roi_v1")
+        primary = engine.Segmenter(cfg)
+        static = engine.Segmenter(cfg)
+        detector = engine.ReferenceSegmenter(primary, static)
+        previous = dict(source="segmented", status="low_confidence", trackingAccepted=False,
+                        bbox=dict(x=88,y=102,width=24,height=16))
+        missing = dict(source="segmented", status="missing")
+        with patch.object(primary, "process", side_effect=[previous, missing]):
+            detector.process(self.image(), 0)
+            self.assertEqual(detector.process(self.image(220), .04), missing)
+
     def test_features_use_elapsed_pts_and_reset_after_missing_evidence(self):
         features = engine.SilhouetteFeatures()
         gray = np.zeros((60, 80), np.uint8)

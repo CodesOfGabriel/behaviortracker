@@ -42,6 +42,7 @@ test("the summary stays compact with unframed workspace actions", async ({ page 
   await openExperiment(page);
   await page.getByRole("tab", { name: "Resumo", exact: true }).click();
   const summary = page.locator(".summary-card");
+  const metrics = page.getByRole("region", { name:"Principais métricas" });
   const actions = page.locator(".topbar-actions");
   const createExperiment = actions.getByRole("button", { name: "Novo experimento" });
   const localData = actions.getByText("Dados locais", { exact: true });
@@ -70,7 +71,11 @@ test("the summary stays compact with unframed workspace actions", async ({ page 
     expect(panel.x - (rail.x + rail.width)).toBeGreaterThanOrEqual(20);
     expect(panel.width).toBeLessThanOrEqual(1024);
     expect(panel.height).toBeLessThan(320);
-    await expect(summary).toBeInViewport({ ratio: 1 });
+    const metricFirst = await metrics.evaluate(grid =>
+      grid.getBoundingClientRect().bottom < document.querySelector(".summary-card")!.getBoundingClientRect().top);
+    expect(metricFirst).toBe(true);
+    await expect(metrics).toBeInViewport({ ratio: 1 });
+    if(viewport.height>=900)await expect(summary).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: test.info().outputPath(`resumo-${viewport.width}.png`) });
   }
 

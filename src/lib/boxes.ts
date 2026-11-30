@@ -9,8 +9,8 @@ export const boxTrajectoryStyle = {
   predicted: { color: "#9766b4", dash: "3 5" },
 } as const;
 
-/** Visualização das caixas exibidas, independente da elegibilidade científica.
- * Não interpola perdas e conserva a origem e os alertas de cada observação.
+/** Visualização das caixas, independente da elegibilidade científica.
+ * Perdas e candidatos recortados fora do piso interrompem o traçado.
  */
 export function boxCenterTrajectory(samples: readonly PoseSample[], width: number, height: number, expectedFrames = 0) {
   const frames = new Map<number, PoseSample>();
@@ -40,7 +40,15 @@ export function boxCenterTrajectory(samples: readonly PoseSample[], width: numbe
   const severity: Record<BoxTrajectoryState, number> = { observed: 0, uncertain: 1, recovered: 2, predicted: 3 };
   const segments: BoxTrajectorySegment[] = [];
   let previous: PoseSample | undefined;
+  let excludedFrames = 0;
   for (const sample of centers) {
+    const reasons = sample.localQuality?.reasons;
+    if (sample.source === "segmented" && sample.trackingAccepted === false
+      && reasons?.includes("outside_floor_candidate") && reasons.includes("silhouette_clipped")) {
+      excludedFrames += 1;
+      previous = undefined;
+      continue;
+    }
     const point = { x: sample.xPx!, y: sample.yPx! };
     const dt = previous ? sample.timestampSec-previous.timestampSec : 0;
     const continuous = previous && sample.frameIndex === previous.frameIndex+1 && dt > 0 && dt <= .5;
@@ -56,7 +64,7 @@ export function boxCenterTrajectory(samples: readonly PoseSample[], width: numbe
     previous = sample;
   }
   const totalFrames = Math.max(lastFrame+1, expectedFrames > 0 && Number.isInteger(expectedFrames) ? expectedFrames : 0);
-  return { centers, segments, boxFrames: centers.length, totalFrames,
+  return { centers, segments, boxFrames: centers.length, totalFrames, excludedFrames,
     uncertainFrames: centers.filter(sample => state(sample) === "uncertain").length,
     predictedFrames: centers.filter(sample => ["predicted", "recovered"].includes(state(sample))).length };
 }

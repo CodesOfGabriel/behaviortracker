@@ -3,12 +3,11 @@ import { Button } from "../../components/ui/Button";
 import { Check, X, Settings2 } from "lucide-react";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import type { ProposalReviewInput, ProposalReviewState, RearingTag } from "../../lib/behavior/types";
-import { installLocalRearingApexModel, previewLocalRearingGeometry, previewLocalRearingPeaks, type ApexPreview, type GeometryPreview } from "./api";
+import { installLocalRearingApexModel, loadLocalRearingPreview, previewLocalRearingGeometry, previewLocalRearingPeaks, type RearingPreview } from "./api";
 
 type Candidate = {frameIndex:number;timestampSec:number;startSec?:number;endSec?:number;
   verification?:"consistent"|"limited"|"insufficient";reasons?:string[];score?:number;scoreKind?:string;observation?:string;
   evidence?:{axisLengthRatio:number|null}};
-type Preview = {kind:"geometry";value:GeometryPreview}|{kind:"model";value:ApexPreview};
 const evidenceLabels:Record<string,string>={shortened_axis:"Eixo corporal encurtado",shortened_silhouette:"Silhueta encurtada",
   compact_silhouette:"Corpo mais compacto",image_supported_head_on_wall:"Cabeça projetada na parede com apoio na imagem",
   posture_transition:"Mudança de postura",low_displacement:"Pouco deslocamento",axis_unresolved:"Skeleton sem direção confiável"};
@@ -18,7 +17,7 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
   onSeek:(time:number)=>boolean;reviews:Record<number,ProposalReviewState>;
   onReview:(review:Omit<ProposalReviewInput,"annotatorId">)=>Promise<boolean>;onComplete:()=>void;advancedContent?:ReactNode;
 }) {
-  const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
+  const [preview,setPreview]=useState<RearingPreview|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [modelPath,setModelPath]=useState(""),[installed,setInstalled]=useState(false);
   const [selected,setSelected]=useState<number|null>(null);
   const [pendingSeek,setPendingSeek]=useState<number|null>(null);
@@ -27,6 +26,13 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
   const settings=useRef<HTMLDialogElement>(null);
   const proposalCard=useRef<HTMLElement>(null);
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
+  useEffect(()=>{
+    let current=true;
+    void loadLocalRearingPreview(experimentId,trackingJobId,videoSha256)
+      .then(value=>{if(current)setPreview(previous=>previous??value);})
+      .catch(()=>{if(current)setError("Não foi possível recuperar a última busca de rearing.");});
+    return()=>{current=false;};
+  },[experimentId,trackingJobId,videoSha256]);
   const candidates:Candidate[]=preview?.value.candidates??savedCandidates;
   const reviewedCount=candidates.filter(candidate=>reviews[candidate.frameIndex]).length;
   const complete=candidates.length>0&&reviewedCount===candidates.length;
@@ -58,7 +64,7 @@ export function RearingDetectionPanel({experimentId,trackingJobId,videoSha256,sa
   }
   async function detect(kind:"geometry"|"model") {
     await operation(async()=>{
-      const value:Preview=kind==="geometry"
+      const value:RearingPreview=kind==="geometry"
         ? {kind,value:await previewLocalRearingGeometry(experimentId,trackingJobId,videoSha256)}
         : {kind,value:await previewLocalRearingPeaks(experimentId,trackingJobId,videoSha256,modelPath)};
       if(live.current){setPreview(value);setSelected(null);setPendingSeek(null);}

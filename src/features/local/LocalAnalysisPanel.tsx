@@ -7,7 +7,8 @@ import { useAppStore } from "../../store/AppStore";
 import type { OpenFieldExperiment, TrackingSelection } from "../../types";
 import { loadStagedVideo, type VideoPreparationProgress } from "../colab/analysis";
 import { isTauriRuntime } from "../colab/connection";
-import { cancelLocalJob, getLocalEnvironment, setupLocalEnvironment, listLocalJobs, stageLocalOriginal, startLocalJob, type LocalJob } from "./api";
+import { cancelLocalJob, getLocalEnvironment, setupLocalEnvironment, listLocalJobs, stageLocalOriginal, startLocalJob, prepareWistarLab, type LocalJob } from "./api";
+import { useWistarLabMode } from "./WistarLabMode";
 
 const stateLabel: Record<LocalJob["state"], string> = {
   queued: "Na fila", running: "Em andamento", succeeded: "Concluída",
@@ -31,6 +32,7 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const active = jobs.find(job => job.state === "queued" || job.state === "running");
+  const wistar = useWistarLabMode(true);
   const busy = running || Boolean(active) || colabBusy;
   const selected = jobs.find(job => experiment.trackingSelection?.engine === "opencv" && job.jobId === experiment.trackingSelection.jobId);
   const preparation = (active ?? selected)?.config.videoPreparation;
@@ -65,11 +67,16 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
         setAnalysisActivity(experiment.id, { message: "Preparando OpenCV local", videoProgress: null });
         if (!(await setupLocalEnvironment()).ready) throw new Error("Não foi possível preparar OpenCV local.");
       }
+      if (wistar.enabled) {
+        await prepareWistarLab(text => setAnalysisActivity(experiment.id, { message: text, videoProgress: null }));
+      }
       const job = await startLocalJob(experiment.id, media.uploadId, {
         protocol: "open_field", strategy: "classical_roi_v1", width: experiment.video.width, height: experiment.video.height,
         arena: experiment.arena, mode: "auto", threshold: 25, minAreaFraction: .001,
         maxAreaFraction: .12, maxWidth: 640, maxPredictionSec: .25,
         referenceApproved: false, useOpenCL: false, autorotate: true,
+        ...(wistar.enabled ? { anatomyMode: "wistar_lab_v1" } : {}),
+        ...(wistar.recovery ? { orientationRecovery: "conservative_v2" } : {}),
       }, { optimizeVideo: false, expectedVideoSha256: originalSha256 });
       started = true;
       updateExperiment(experiment.id, current => ({
@@ -139,7 +146,9 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
         {jobs.map(job => <button type="button" key={job.jobId} disabled={busy || job.state !== "succeeded"}
           aria-pressed={selected?.jobId === job.jobId} onClick={() => void selectSource({ engine: "opencv", jobId: job.jobId })}>
           <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong>
-          <span>{stateLabel[job.state]} · {job.config.strategy === "wistar_hrnet" ? job.config.modelBundleId==="wistar_df_v2"?"Wistar em camadas":"Wistar + HRNet" : "OpenCV"}
+          <span>{stateLabel[job.state]} · {job.config.orientationRecovery === "conservative_v2" ? "Wistar Lab V1 com recuperação de orientação"
+            : job.config.anatomyMode === "wistar_lab_v1" ? "Wistar Lab V1 — Experimental"
+              : job.config.strategy === "wistar_hrnet" ? job.config.modelBundleId==="wistar_df_v2"?"Wistar em camadas":"Wistar + HRNet" : "OpenCV"}
             {job.report.observationCoveragePct == null ? "" : ` · ${job.report.observationCoveragePct.toFixed(1)}% de cobertura`}</span>
         </button>)}</div>}
       {selected && (selected.report.cameraUncertainFrames ?? 0) > 0 && <div className="validation-box invalid" role="status"><Info size={16} />
@@ -151,5 +160,6 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
       {selected?.config.referenceApproved === false && <p className="local-environment">Centro da caixa e silhueta disponíveis para revisão. Observações incertas e previsões ficam fora das métricas; o centro da caixa não é um ponto anatômico.</p>}
     </section>}
   </>;
-  return children({ run: () => void run(), busy, ready: experiment.video.timingSource !== "synthetic", job: active ?? jobs[0] ?? null, panel });
+  return children({ run: () => void run(), busy, ready: experiment.video.timingSource !== "synthetic",
+    job: active ?? jobs[0] ?? null, panel, methodPanel: wistar.controls(busy) });
 }

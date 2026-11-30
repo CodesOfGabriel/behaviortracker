@@ -114,8 +114,8 @@ export function Results({ experimentId }: { experimentId: string }) {
   const boxEstimates=useMemo(()=>experiment&&reviewedSamples.length?calculateObservedFloorBoxMetrics(reviewedSamples,experiment.arena,experiment.video.width,experiment.video.height):null,
     [reviewedSamples,experiment?.arena,experiment?.video.width,experiment?.video.height]);
   const metricSource=trackingSourceKey(experiment?.trackingSelection);
-  const fastLocal=experiment?.trackingSelection?.engine==="opencv"&&rawSamples.some(sample=>sample.source==="segmented");
-  const metricMode:MetricReferenceMode=metricChoice?.source===metricSource?metricChoice.mode:fastLocal&&Boolean(boxEstimates?.boxFrames)&&!(reviewedMetrics?.validDurationSec)?"floor_box_estimate":"reviewed";
+  const metricMode:MetricReferenceMode=metricChoice?.source===metricSource?metricChoice.mode
+    : !reviewedMetrics||boxEstimates?.boxFrames?"floor_box_estimate":"reviewed";
   const shownMetrics=metricMode==="floor_box_estimate"?boxEstimates?.metrics??reviewedMetrics:reviewedMetrics;
   const metrics = reviewedMetrics;
   const samples = reviewedReference;
@@ -124,6 +124,20 @@ export function Results({ experimentId }: { experimentId: string }) {
   if (!experiment) {
     return <div className="page not-found"><h1>Experimento não encontrado</h1><Button onClick={() => navigate({ name: "dashboard" })}>Voltar</Button></div>;
   }
+  const exportBoxEstimates=()=>{
+    if(!boxEstimates)return;
+    const {revision: _revision,...values}=boxEstimates.metrics;
+    downloadText("box_metrics_estimated.json",JSON.stringify({schemaVersion:"oft-box-estimates-1",experimentId:experiment.id,
+      trackingSelection:experiment.trackingSelection,videoSha256:experiment.video.sha256,arenaRevision:experiment.arena.revision,
+      policy:boxEstimates.policy,metrics:values,frameCount:boxEstimates.frameCount,boxFrames:boxEstimates.boxFrames,
+      eligibleFloorFrames:boxEstimates.eligibleFloorFrames,exclusions:boxEstimates.exclusions,
+      corrections:events,calibration:experiment.arena,scope:"observed_consecutive_floor_intervals_only"},null,2),"application/json");
+  };
+  const summary = resultView === "summary" && <OpenFieldMetricSummary metrics={shownMetrics??metrics} mode={metricMode}
+    onModeChange={mode=>setMetricChoice({source:metricSource,mode})} hasBoxes={Boolean(boxEstimates?.boxFrames)}
+    hasPendingReference={Boolean(boxEstimates?.pendingReferenceFrames)} onExport={exportBoxEstimates}
+    behavior={<BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} onOpen={()=>setResultView("behavior")}/>}
+    analysisInfo={<ExperimentRunSummary experiment={experiment} onSelect={analysis.selectSource}/>}/>;
   const workspace = <div key="analysis" hidden={resultView !== "runs"}
     role="tabpanel" id="oft-result-runs-panel" aria-labelledby="oft-result-runs-tab">
     <LocalAnalysisPanel experiment={experiment} selectSource={analysis.selectSource}
@@ -163,7 +177,7 @@ export function Results({ experimentId }: { experimentId: string }) {
         {resultView === "trajectory" && <div role="tabpanel" id="oft-result-trajectory-panel" aria-labelledby="oft-result-trajectory-tab">
           <RunZoneOccupancy experiment={experiment} samples={inputSamples} colabJobs={analysis.history} loading={analysis.loadingResult} onSelect={analysis.selectSource}/>
         </div>}
-        {resultView === "summary" && <><ExperimentRunSummary experiment={experiment} onSelect={analysis.selectSource}/><BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} onOpen={()=>setResultView("behavior")}/></>}
+        {resultView === "summary" && <div role="tabpanel" id="oft-result-summary-panel" aria-labelledby="oft-result-summary-tab">{summary}</div>}
         {resultView === "video" && <ExperimentVideos experiment={experiment}/>}
         {resultView !== "behavior" && resultView !== "runs" && resultView !== "trajectory" && resultView !== "summary" && resultView !== "video" && <section className="panel results-empty-state"><p>Selecione uma execução concluída na aba Análise ou em Ocupação por zona, na aba Trajetória.</p><Button onClick={()=>setResultView("runs")}>Abrir análise</Button></section>}
         {analysis.loadingResult && <p role="status">Carregando resultado salvo…</p>}
@@ -210,16 +224,6 @@ export function Results({ experimentId }: { experimentId: string }) {
     downloadText("experiment.json", JSON.stringify(scientificExperiment, null, 2), "application/json");
   };
 
-  const exportBoxEstimates=()=>{
-    if(!boxEstimates)return;
-    const {revision: _revision,...values}=boxEstimates.metrics;
-    downloadText("box_metrics_estimated.json",JSON.stringify({schemaVersion:"oft-box-estimates-1",experimentId:experiment.id,
-      trackingSelection:experiment.trackingSelection,videoSha256:experiment.video.sha256,arenaRevision:experiment.arena.revision,
-      policy:boxEstimates.policy,metrics:values,frameCount:boxEstimates.frameCount,boxFrames:boxEstimates.boxFrames,
-      eligibleFloorFrames:boxEstimates.eligibleFloorFrames,exclusions:boxEstimates.exclusions,
-      corrections:events,calibration:experiment.arena,scope:"observed_consecutive_floor_intervals_only"},null,2),"application/json");
-  };
-
   const exportCorrections = () => {
     downloadText("corrections.jsonl", experiment.corrections.map((event) => JSON.stringify(event)).join("\n"), "application/x-ndjson");
   };
@@ -252,6 +256,9 @@ export function Results({ experimentId }: { experimentId: string }) {
             <Button size="sm" variant="secondary" onClick={() => downloadText("poses_raw.csv", poseToCsv(rawSamples), "text/csv")}>poses_raw.csv</Button>
             <Button size="sm" variant="secondary" onClick={() => downloadText("poses_reviewed.csv", poseToCsv(reviewedSamples), "text/csv")}>poses_reviewed.csv</Button>
             <Button size="sm" variant="secondary" onClick={exportCorrections}>corrections.jsonl</Button>
+            {rawSamples.some(sample=>sample.wistarLab) && <Button size="sm" variant="secondary" onClick={()=>downloadText("wistar_lab_anatomia.jsonl",
+              rawSamples.flatMap(sample=>sample.wistarLab ? [JSON.stringify({...sample.wistarLab,
+                runId:experiment.trackingSelection?.jobId,videoSha256:experiment.video.sha256})] : []).join("\n")+"\n", "application/x-ndjson")}>Anatomia Wistar Lab</Button>}
             <Button size="sm" variant="secondary" onClick={() => navigate({ name: "validation", experimentId: experiment.id })}>Referência humana</Button>
             {rawSamples.some(sample => sample.features) && <Button size="sm" variant="secondary" onClick={() => downloadText("motion_features.jsonl",
               rawSamples.map(sample => JSON.stringify({ frameIndex: sample.frameIndex, timestampSec: sample.timestampSec,
@@ -266,7 +273,8 @@ export function Results({ experimentId }: { experimentId: string }) {
       </div>
 
       <div role="tabpanel" id="oft-result-summary-panel" aria-labelledby="oft-result-summary-tab" hidden={resultView !== "summary"}>
-      {resultView === "summary" && <ExperimentRunSummary experiment={experiment} onSelect={analysis.selectSource}/>}
+      {summary}
+      {resultView === "summary" && <>
       <section className="results-context panel">
         <Badge tone="info">Resultados da análise</Badge>
         {hasDetectorTrack ? <>
@@ -280,10 +288,8 @@ export function Results({ experimentId }: { experimentId: string }) {
         <span>Centro: {Math.round(experiment.arena.centerAreaFraction * 100)}% da área</span>
       </section>
 
-      {hasDetectorTrack && <p className="results-detector-note">A cobertura da caixa mede frames com detecção observada ({detectorTrack.observedFrames.toLocaleString("pt-BR")}/{detectorTrack.totalFrames.toLocaleString("pt-BR")}); não mede acurácia anatômica. Os indicadores abaixo usam a referência selecionada e somente pares consecutivos no piso.</p>}
-      <OpenFieldMetricSummary metrics={shownMetrics??metrics} mode={metricMode} onModeChange={mode=>setMetricChoice({source:metricSource,mode})}
-        hasBoxes={Boolean(boxEstimates?.boxFrames)} hasPendingReference={Boolean(boxEstimates?.pendingReferenceFrames)} onExport={exportBoxEstimates}
-        behavior={resultView==="summary"?<BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} onOpen={()=>setResultView("behavior")}/>:undefined}/>
+      {hasDetectorTrack && <p className="results-detector-note">A cobertura da caixa indica a proporção de quadros com detecção observada ({detectorTrack.observedFrames.toLocaleString("pt-BR")}/{detectorTrack.totalFrames.toLocaleString("pt-BR")}). Os indicadores usam a referência selecionada e pares consecutivos no piso.</p>}
+      </>}
 
       </div>
 

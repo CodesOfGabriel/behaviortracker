@@ -16,6 +16,7 @@ export type LocalAnalysisControls = {
   ready: boolean;
   job: LocalJob | null;
   panel: ReactNode;
+  methodPanel?: ReactNode;
   resultPanels?: ResultPanels;
 };
 
@@ -70,6 +71,7 @@ export function AnalysisWorkspace({ experimentId, protocol, defaultEngine, local
       <span className="analysis-engine-track" aria-hidden="true" />
       <span className="analysis-engine-option" data-selected={isLocal}>Máquina local</span>
     </label>
+    {isLocal && local.methodPanel}
     <Button type="button" disabled={disabled || !desktop || busy || (isLocal ? !local.ready : !colab.connected)}
       onClick={event => {
         // WebKit on macOS does not focus buttons on pointer clicks. Give the

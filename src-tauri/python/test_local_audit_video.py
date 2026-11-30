@@ -4,8 +4,9 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from local_audit_video import AXIS, DisplacementChart, accepted_body, finalize, head_tail_markers, render, silhouette_axis, write_annotations
+from local_audit_video import AXIS, OBSERVED, DisplacementChart, accepted_body, filled_rectangle, finalize, head_tail_markers, render, silhouette_axis, write_annotations
 from opencv_engine import write_json
 
 
@@ -18,6 +19,40 @@ def probe(filename):
                                       "-show_entries", "frame=best_effort_timestamp_time", "-of", "json",
                                       str(filename)])
     return [float(frame["best_effort_timestamp_time"]) for frame in json.loads(output)["frames"]]
+
+
+class WistarAuditOverlayTests(unittest.TestCase):
+    def test_estimated_wistar_pose_has_landmarks_and_skeleton_without_direction_marker(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            box = {"x": 90, "y": 90, "width": 120, "height": 60}
+            sample = {"frameIndex": 0, "timestampSec": 0, "status": "valid", "source": "segmented", "bbox": box}
+            points = [{"x": x, "y": 120} for x in (105, 145, 175, 190)]
+            pose = {"frameIndex": 0, "timestampSec": 0, "trackingBox": box, "skeleton": None,
+                    "orientation": {"state": "unknown", "angleDeg": None}, "landmarks": {}}
+            recovery = {"frameIndex": 0, "timestampSec": 0,
+                        "orientation": {"state": "estimated", "angleDeg": 0.0},
+                        "skeleton": {"state": "estimated", "points": points},
+                        "landmarks": {name: {"point": point, "state": "observed", "score": .9}
+                                      for name, point in zip(("tail_base", "neck", "head_midpoint", "nose"), points)}}
+            for name, row in (("samples.jsonl", sample), ("wistar-lab.jsonl", pose),
+                              ("wistar-orientation-recovery.jsonl", recovery)):
+                (root / name).write_text(json.dumps(row) + "\n", encoding="utf-8")
+            config = {"width": 320, "height": 240, "anatomyMode": "wistar_lab_v1",
+                      "orientationRecovery": "conservative_v2"}
+            target = root / "annotations.ass"
+            with patch("local_audit_video.head_triangle", side_effect=AssertionError("Unexpected direction marker")):
+                metadata = write_annotations(target, root, config, 320, 240, lambda: False)
+            overlay = target.read_text(encoding="utf-8")
+            self.assertEqual(metadata["version"], "local-audit-15")
+            self.assertEqual(metadata["headMarker"], "none")
+            self.assertEqual(metadata["headTailMarkerFrames"], 0)
+            self.assertEqual(metadata["skeletonFrames"], 1)
+            self.assertIn("Orientação estimada (0.0°)", overlay)
+            self.assertIn("m 105 120 l 131 120", overlay)
+            for part in ("focinho", "cabeça", "nuca", "cauda"):
+                self.assertIn(f"{part} estimado", overlay)
+            self.assertNotIn(filled_rectangle(149, 119, 2, 2, OBSERVED), overlay)
 
 
 @unittest.skipUnless(FFMPEG and FFPROBE, "FFmpeg e ffprobe necessários")

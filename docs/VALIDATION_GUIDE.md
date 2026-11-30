@@ -45,6 +45,10 @@ não evidência de precisão anatômica. O filtro One Euro permanece experimenta
 
 ## Comparação anatômica em Campo Aberto
 
+A [especificação pré-implementação do rastreamento anatômico V2](research/OFT_ANATOMICAL_TRACKING_V2.md)
+documenta a auditoria do código, a variante híbrida proposta, as referências
+primárias e os critérios de avaliação. O procedimento abaixo descreve a CLI atual.
+
 Use `scripts/behavior/compare_oft_anatomy.py` para comparar os marcadores
 existentes com o HRNet Wistar bruto e com o HRNet suavizado. Cada execução usa
 o motor indicado em `--provider` para escolher recortes já observados. O HRNet e
@@ -52,6 +56,13 @@ o HRNet suavizado compartilham as mesmas predições. Para localizar erros de
 recorte, o relatório indica onde faltou a caixa e onde um ponto humano ficou
 fora dela. Trechos sem evidência suficiente ficam sem coordenadas. Pontes
 curtas entre previsões compatíveis têm o estado `estimated`.
+
+O comparador exporta focinho, centro da cabeça, nuca, dorso e base da cauda do
+HRNet. A geometria atual fornece os dois marcadores de extremidade.
+`--crop-margin` permite variar a margem externa por lado, como fração da caixa.
+`--short-gap-crops` é uma intervenção diagnóstica opcional que usa a união de
+caixas observadas vizinhas em lacunas curtas de detecção. A origem é registrada
+como `neighbor_union`, separada de caixas observadas.
 
 1. Selecione as gravações com `scripts/select-validation-pilot.py`. Prefira
    animais e sessões distintos e registre, antes da comparação, quais vídeos
@@ -97,6 +108,9 @@ escolhido no conjunto de desenvolvimento ao rodar o teste. O limiar inicial
 é 0,60 e pode ser definido com `--confidence`. O score é a saída da rede.
 
 O comparador escreve `predictions.csv` e `report.json` em um diretório novo.
+`hrnet_candidates.csv` preserva os candidatos brutos, seus scores e a decisão
+do filtro. `crops.csv` registra a caixa passada ao DLC e os offsets e escalas do
+recorte efetivamente aplicado.
 Ele registra tempos de carga, leitura, inferência e filtro separadamente. O
 baseline vem dos artefatos existentes. Para medir o tempo do motor completo
 ou a latência do Colab, registre também as execuções originais e os tempos de
@@ -111,6 +125,15 @@ previsão fique mais próxima do outro ponto com uma margem de 10% da distância
 humana cabeça–cauda. A duração de cada episódio é um limite inferior entre
 quadros consecutivos anotados. Estimativas em lacunas são contabilizadas à
 parte. Sem referência aprovada, o campo de precisão fica indisponível.
+
+## Validação do Wistar Lab V1 e da recuperação de orientação
+
+1. Congele o vídeo original e seus PTS, as caixas, a transformação dos recortes e o SHA-256 do modelo. Compare OpenCV, Wistar Lab V1 e a segunda passagem com a mesma configuração corporal. Confira a igualdade das métricas clássicas e dos PTS ao ativar a anatomia. Na ablação de recorte, registre cada mudança de caixa e a ocupação efetiva do animal na entrada da rede.
+2. Anote visibilidade e localização por landmark de forma cega. Para orientação, registre uma seta humana do posterior para o anterior com a predição oculta. Depois, em uma etapa assistida, revise a qualidade do eixo e a identidade da extremidade anterior. Mantenha identificação do observador, procedência da anotação, frame e PTS. Divida o acervo por sessão ou animal e reserve uma partição separada para ajuste de limiares. Quadros de uma gravação usada no desenvolvimento servem para regressão.
+3. Calcule o erro espacial em pixels originais. Registre separadamente PCK a 10 px e PCK a 10% da distância humana entre o centro da cabeça e a base da cauda, incluindo o denominador elegível. Compare candidatos brutos e acertos emitidos, cobertura de pontos visíveis, falsa emissão em oclusão e qualidade dos novos sentidos. Relate erro polar, casos acima de 90° e 150° e inversões por troca das duas extremidades. Use erro axial módulo 180° quando houver apenas um eixo geométrico.
+4. Meça recorte, inferência, tracking e exportação separadamente. Teste paridade FP32 no tensor, na coordenada remapeada e nas decisões do limiar. Inclua padding, oclusões e casos limítrofes. Registre tolerâncias, backend e tempo de processamento de vídeo completo à parte. Compare as condições de referência com o mesmo suporte de quadros.
+
+O [registro de evidências do Wistar Lab V1](research/WISTAR_LAB_V1_EVIDENCIAS.md) documenta as amostras e os resultados das duas gravações de desenvolvimento. A [documentação da execução local](research/WISTAR_LAB_V1_LOCAL.md) descreve as saídas e a opção de recuperação.
 
 ## Benchmark do motor OpenCV
 

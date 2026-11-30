@@ -11,6 +11,9 @@ import { LocalBodyOverlay } from "../local/LocalBodyOverlay";
 import { correctedRamSamples, deriveRamResult } from "../../lib/radial-maze/review";
 import type { BoundingBox, CorrectionEvent, PoseSample, RadialMazeExperiment } from "../../types";
 import { appendRamReviewEvent, listRamReviewEvents, type LocalJob } from "../local/api";
+import { useWistarLabLayers, WistarLabCoverage, WistarLabFrameNote, WistarLabLayerControls, WistarLabOverlay } from "../local/WistarLabOverlay";
+import { useVideoFrameTime } from "../../lib/useVideoFrameTime";
+import { trackingFrameAt } from "../../lib/video-frame";
 
 export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
   experiment: RadialMazeExperiment; job: LocalJob; raw: PoseSample[]; videoUrl?: string;
@@ -18,9 +21,11 @@ export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
   const [events, setEvents] = useState<CorrectionEvent[]>([]);
   const [index, setIndex] = useState(0);
   const [editPosition, setEditPosition] = useState(false);
+  const [anatomyLayers, setAnatomyLayers] = useWistarLabLayers();
   const [box, setBox] = useState<BoundingBox>({ x: 0, y: 0, width: 1, height: 1 });
   const [error, setError] = useState(""); const [saving, setSaving] = useState(false); const [loaded, setLoaded] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const { time: presentedTime } = useVideoFrameTime(videoRef, videoUrl);
   useEffect(() => {
     let live = true; setLoaded(false); setEvents([]); setIndex(0);
     void listRamReviewEvents(job.jobId).then(value => { if (live) { setEvents(value); setLoaded(true); } }).catch(reason => { if (live) setError(String(reason)); });
@@ -28,18 +33,13 @@ export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
   }, [job.jobId]);
   const samples = useMemo(() => correctedRamSamples(raw, events), [raw, events]);
   const sample = samples[index];
+  const fps = experiment.video.fps ?? 25;
+  const indices = useMemo(() => new Map(samples.map((row, i) => [row.frameIndex, i])), [samples]);
+  const presentedFrame = trackingFrameAt(samples, presentedTime, fps);
   useEffect(() => {
-    const element = videoRef.current;
-    if (!element?.requestVideoFrameCallback) return;
-    let callback = 0, live = true;
-    const update: VideoFrameRequestCallback = (_now, metadata) => {
-      if (!live) return;
-      sync(metadata.mediaTime);
-      callback = element.requestVideoFrameCallback(update);
-    };
-    callback = element.requestVideoFrameCallback(update);
-    return () => { live = false; element.cancelVideoFrameCallback(callback); };
-  }, [videoUrl, samples]);
+    if (presentedFrame) setIndex(indices.get(presentedFrame.frameIndex) ?? 0);
+  }, [presentedFrame, indices]);
+  const synchronized = !videoUrl || presentedFrame?.frameIndex === sample?.frameIndex;
   useEffect(() => { if (sample?.bbox) setBox(sample.bbox); }, [sample]);
   const result = useMemo(() => deriveRamResult(samples, experiment), [samples, experiment]);
   const issues = useMemo(() => samples.map((s, i) => ({ s, i })).filter(({s}) => s.status !== "valid" || s.source === "predicted"), [samples]);
@@ -48,11 +48,6 @@ export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
   function seek(next: number) {
     const bounded = Math.max(0, Math.min(samples.length-1, next)); setIndex(bounded);
     if (videoRef.current && samples[bounded]) { videoRef.current.pause(); videoRef.current.currentTime = samples[bounded].timestampSec; }
-  }
-  function sync(time: number) {
-    let lo = 0, hi = samples.length-1;
-    while (lo < hi) { const mid = Math.ceil((lo+hi)/2); if (samples[mid].timestampSec <= time) lo = mid; else hi = mid-1; }
-    setIndex(lo);
   }
   async function save(type: CorrectionEvent["type"], extra: Partial<CorrectionEvent> = {}) {
     if (!sample || !loaded || saving) return;
@@ -90,19 +85,27 @@ export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
     {!videoUrl&&<p className="details-chart-note">Abra o vídeo original para sincronizar a revisão visual.</p>}
     {sample && <>
       <div className="ram-review-video">
-        {videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" controls onTimeUpdate={e => sync(e.currentTarget.currentTime)} />
+        {videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" controls playsInline />
           : <div style={{ aspectRatio: `${width}/${height}` }} />}
-        <svg viewBox={`0 0 ${width} ${height}`} onClick={move} style={{ pointerEvents: editPosition ? "auto" : "none" }} aria-label="Caixa corporal e trajetória no frame atual">
+        {synchronized && <svg viewBox={`0 0 ${width} ${height}`} onClick={move} style={{ pointerEvents: editPosition ? "auto" : "none" }} aria-label="Caixa corporal e trajetória no frame atual">
           {trajectory.segments.map((segment, i) => <polyline key={i} points={segment.points.map(p => `${p.x},${p.y}`).join(" ")}
             fill="none" stroke={boxTrajectoryStyle[segment.state].color} strokeDasharray={boxTrajectoryStyle[segment.state].dash}
             strokeWidth={3} strokeLinejoin="round" strokeLinecap="round" />)}
-          {sample.bbox && <rect {...sample.bbox} fill="none" stroke={sample.status === "valid" ? "#51ddce" : "#ffb84c"} strokeWidth={4} />}
-          {trajectory.centers.filter(s => s.frameIndex === sample.frameIndex).map(s => <circle key="box-center" cx={s.xPx!} cy={s.yPx!} r={6} fill="#51ddce" />)}
+          {(!sample.wistarLab || anatomyLayers.box) && <>
+            {sample.bbox && <rect {...sample.bbox} fill="none" stroke={sample.status === "valid" ? "#51ddce" : "#ffb84c"} strokeWidth={4} />}
+            {trajectory.centers.filter(s => s.frameIndex === sample.frameIndex).map(s => <circle key="box-center" cx={s.xPx!} cy={s.yPx!} r={6} fill="#51ddce" />)}
+          </>}
           {sample.source === "manual" && sample.xPx != null && sample.yPx != null && <circle cx={sample.xPx} cy={sample.yPx} r={9} fill="none" stroke="#ffb84c" strokeWidth={2} />}
-          <LocalBodyOverlay sample={sample} samples={samples} width={width} height={height} />
+          {sample.wistarLab ? videoUrl && sample.source!=="manual" && <WistarLabOverlay pose={sample.wistarLab}
+            layers={anatomyLayers} contour={sample.bodyAxisContour ?? sample.contour} width={width}/>
+            : <LocalBodyOverlay sample={sample} samples={samples} width={width} height={height} />}
           <LocalMotionOverlay samples={samples} width={width} height={height} time={sample.timestampSec} />
-        </svg>
+        </svg>}
       </div>
+      {job.report.wistarLab && <WistarLabCoverage summary={job.report.wistarLab} />}
+      {videoUrl && job.report.wistarLab && <WistarLabLayerControls layers={anatomyLayers} onChange={setAnatomyLayers}/>}
+      {videoUrl && synchronized && sample.wistarLab && sample.source!=="manual" &&
+        <WistarLabFrameNote pose={sample.wistarLab} layers={anatomyLayers}/>}
       <label>Frame {sample.frameIndex} · {sample.timestampSec.toFixed(3)} s<input aria-label="Navegar por frame" type="range" min={0} max={samples.length-1} value={index} onChange={e=>seek(Number(e.target.value))}/></label>
       <p role="status">{sample.status} · {sample.reason ?? "Sem justificativa legada"} · incerteza: {sample.uncertaintyPx == null ? "indisponível" : `${sample.uncertaintyPx.toFixed(1)} px`}</p>
       <div className="results-actions"><Button variant="secondary" onClick={()=>seek(index-1)}>Frame anterior</Button><Button variant="secondary" onClick={()=>seek(index+1)}>Próximo frame</Button>
@@ -119,7 +122,10 @@ export function RamReviewPanel({ experiment, job, raw, videoUrl }: {
       </fieldset></details>
     </>}
     </DetailsVideoCard>}>
-    <ResultMotionChart samples={samples} width={width} height={height} time={sample?.timestampSec??0} onSeek={time=>{sync(time);if(videoRef.current)videoRef.current.currentTime=time;}}/>
+    <ResultMotionChart samples={samples} width={width} height={height} time={sample?.timestampSec??0} onSeek={time=>{
+      const frame=trackingFrameAt(samples,time,fps);
+      if(frame)seek(indices.get(frame.frameIndex) ?? 0);
+    }}/>
     <Card><CardHeader><CardTitle>Deslocamento por quadro</CardTitle></CardHeader><CardContent>
     <svg viewBox="0 0 1000 140" className="ram-displacement-chart" role="img" aria-label="Deslocamento observado com lacunas">
       {result.displacement.filter((_,i)=>i%graphStride===0).map(d=> d.distancePx == null

@@ -42,13 +42,23 @@ Detalhes e limites: [FST_CONTRACT.md](FST_CONTRACT.md).
 - [ ] Validar uma execução completa nesta versão com conta Colab A100/H100 e vídeo real.
 - [ ] Comparar os pontos e a posição corporal com frames anotados manualmente antes de usar as métricas para conclusão científica.
 
+## Wistar Lab V1 local
+
+- [x] Variante C experimental em Campo Aberto e Labirinto Radial, com quatro landmarks, recortes RGB de origem e download verificado do ONNX. Os estados de pose e as métricas corporais têm saídas próprias.
+- [x] Recuperação conservadora opcional em Campo Aberto, com segunda passagem e série de evidências separada. A aplicação identifica orientação estimada, eixo sem sentido e casos desconhecidos.
+- [x] Paridade PyTorch–ONNX em CPU, testes com vídeos curtos e reprodução das 373 recuperações de orientação e dos 95 recortes no replay CA01. A revisão angular é regressão na própria gravação.
+- [ ] Avaliar detector neural de recuperação e orientação circular direta em novas sessões. Os ensaios privados encontraram novas caixas e melhor cobertura angular, com custo alto do detector e erros relevantes durante giros.
+- [ ] Medir concordância entre observadores, validar ambos os protocolos em novos animais e medir o desempenho em vídeo completo em CPU, GPU e Colab.
+
+[Guia local](research/WISTAR_LAB_V1_LOCAL.md) · [Histórico experimental, medições e referências](research/WISTAR_LAB_V1_EVIDENCIAS.md).
+
 ## Análise local após criar o experimento
 
 - [x] A entrada no aplicativo permite acesso local sem conta Google; a conexão permanece necessária para iniciar Colab.
-- [x] Campo Aberto local usa o detector Wistar e a HRNet de 27 pontos do Colab, com o mesmo bundle e a mesma cópia preparada do vídeo. As métricas usam o ponto anatômico selecionado e a execução gera um MP4 anotado para revisão. O histórico mantém resultados do OpenCV.
+- [x] O fluxo compartilhado Wistar D+F de Campo Aberto usa o detector Wistar e a HRNet de 27 pontos com o bundle e a cópia preparada do vídeo. O histórico mantém resultados do OpenCV. A opção Wistar Lab V1 descrita acima tem pesos, recortes e série anatômica próprios.
 - [x] Nado Forçado oferece presença visual por cilindro, com `IN_TANK`, `NOT_IN_TANK` e `UNCERTAIN` independentes de pose. O resultado local mantém `NOT_CLASSIFIED`, sem inferir imobilidade, natação ou escalada.
 - [x] Labirinto Radial oferece centros de caixas observadas dentro do contorno salvo, com revisão visual e histórico. Não produz visitas, erros de memória ou recompensa.
-- [x] Os jobs locais usam o banco e os diretórios do aplicativo e conferem a identidade do vídeo por SHA-256. O Campo Aberto Wistar usa o mesmo relógio da inferência no Colab e instala seu ambiente Python sob demanda, com CPU ou NVIDIA compatível. Os motores OpenCV usam os timestamps do FFprobe.
+- [x] Os jobs locais usam o banco e os diretórios do aplicativo e conferem a identidade do vídeo por SHA-256. O fluxo Wistar D+F usa o relógio da entrada preparada e instala seu ambiente Python sob demanda, com CPU ou NVIDIA compatível. Wistar Lab V1 usa os PTS do vídeo original no fluxo local. Os motores OpenCV usam os timestamps do FFprobe.
 - [x] O motor OpenCV usado historicamente em Campo Aberto e ainda disponível em RAM reduz conversões de cor ao recorte dos contornos candidatos e verifica a estabilidade da câmera com pontos visuais distribuídos na área analisável, excluindo a caixa inicial do animal. Quando detecta deslocamento confiável, marca o intervalo entre verificações como incerto, preserva as coordenadas observadas e exclui esses frames das métricas. Sem pontos estáticos suficientes, informa que a verificação ficou indisponível.
 - [x] Benchmark técnico em um vídeo real de Campo Aberto (7.356 frames): tempo completo 55,80 → 47,96 s, coordenadas pareáveis idênticas, estados idênticos após corrigir um falso alerta no final. Deslocamento e obstrução controlados sobre frames reais também foram medidos. O pico de RAM do Python aumentou. Os resultados detalhados permanecem em relatório local; os [procedimentos de validação](VALIDATION_GUIDE.md) são públicos.
 - [x] Filtro 1€ experimental e comparação isolada com F+C sobre 27 séries de pose já existentes, preservando observações brutas e reiniciando após lacunas. O comparador conta lacunas e passos grandes; um benchmark sintético mede erro e atraso contra coordenadas geradas. O template de auditoria encontrado em Downloads tem 302 linhas sem caixas humanas preenchidas. O 1€ permanece fora das métricas científicas, pois não há anotação humana aprovada e, no movimento periódico sintético, ele aumentou o erro.

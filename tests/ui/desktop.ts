@@ -39,6 +39,8 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "list_colab_jobs": case "list_local_behavior_jobs": return [];
         case "get_local_tracking_result": return scenario === "tracking-slow" ? new Promise(()=>{}) : samples;
         case "get_local_wistar_result": case "get_colab_job_preparation": return null;
+        case "get_colab_rearing_proposals": return null;
+        case "get_local_rearing_preview": return JSON.parse(sessionStorage.getItem("test-rearing-preview")??"null");
         case "get_local_audit_video":
           return { videoPath: scenario === "video-gallery" ? `/results/${args.jobId}-local-audit.mp4` : video, videoError: null };
         case "get_result_video_thumbnail": return `/results/${args.fileName}.jpg`;
@@ -70,14 +72,21 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "export_behavior_annotations": return {path:`/results/${args.kind}.${args.kind==="history"?"jsonl":"csv"}`};
         case "reveal_behavior_export": return null;
         case "export_behavior_training_package": return {path:"/results/training.zip"};
-        case "preview_local_rearing_peaks": return {candidates:[{frameIndex:20,timestampSec:.8,score:.7,label:"REARING_UNSPECIFIED",observation:"UNCERTAIN"}],
-          trackingTermination:{timestampSec:1.8},sameTrainingVideo:true,message:"Propostas de teste para revisão.",resultDirectory:"/results/apex-test"};
-        case "preview_local_rearing_geometry":
+        case "preview_local_rearing_peaks": {
+          const value={candidates:[{frameIndex:20,timestampSec:.8,score:.7,label:"REARING_UNSPECIFIED",observation:"UNCERTAIN"}],
+            trackingTermination:{timestampSec:1.8},sameTrainingVideo:true,message:"Propostas de teste para revisão.",resultDirectory:"/results/apex-test"};
+          sessionStorage.setItem("test-rearing-preview",JSON.stringify({kind:"model",value}));
+          return value;
+        }
+        case "preview_local_rearing_geometry": {
           if(scenario === "detection-error"&&state.calls.filter(call=>call.command===command).length===1)throw new Error("Falha de teste ao procurar rearing.");
-          return {state:"proposed",scientificallyValidated:false,metricEligible:false,durationMeasured:false,
+          const value={state:"proposed",scientificallyValidated:false,metricEligible:false,durationMeasured:false,
           candidates:[{frameIndex:20,timestampSec:.8,startSec:.6,endSec:1,verification:"limited",
             reasons:["shortened_axis","compact_silhouette","posture_transition"],evidence:{axisLengthRatio:.65,silhouetteAreaRatio:.7,headOnWall:false}}],
           trackingTermination:{timestampSec:1.8},message:"Confirme no vídeo. Limites são estimados.",resultDirectory:"/results/geometry-test"};
+          sessionStorage.setItem("test-rearing-preview",JSON.stringify({kind:"geometry",value}));
+          return value;
+        }
         case "append_behavior_annotation":
           if(scenario === "annotation-error" && state.calls.filter(call=>call.command === command).length === 1) throw new Error("Falha de teste ao salvar a marcação.");
           state.annotations.push(structuredClone(args.annotation as Record<string, unknown>)); return null;

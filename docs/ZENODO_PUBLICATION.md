@@ -7,7 +7,7 @@ Published edition: **0.1.7 software source release**, **2026-11-27**.
 | Version DOI: archived source 0.1.7 | [10.5281/zenodo.24612625](https://doi.org/10.5281/zenodo.24612625) |
 | Zenodo record | [24612625](https://zenodo.org/records/24612625) |
 | Source tag and commit | `v0.1.7` / `8b1ffb02b1d51c57291a669a35f0c5170d8c305c` |
-| Desktop installers currently available | [0.1.6](https://github.com/CodesOfGabriel/behaviortracker/releases/tag/v0.1.6) |
+| Desktop installers | [Latest desktop release](https://github.com/CodesOfGabriel/behaviortracker/releases/latest) |
 
 Final scientific reference:
 
@@ -39,9 +39,9 @@ Approval and subsequent corrections must therefore cover both files.
 | Software resource | `type: software` | `upload_type: software` |
 | Ordered authors | `authors` | `creators` in the same order |
 | Scientific description | `abstract` | Identical text in `description` |
-| Scientific source version | `version: "0.1.7"` | `version: "0.1.7"` |
-| Published version DOI | `doi: "10.5281/zenodo.24612625"` | Deliberately not pinned; Zenodo assigns each release's DOI |
-| Publication date of 0.1.7 | `date-released: "2026-11-27"` | Deposit date assigned by Zenodo, not fixed for future releases |
+| Current source version | `version` | `version`, matches CFF |
+| Published version DOI | Recorded in the citation for the corresponding archive | Zenodo assigns each release's DOI |
+| Publication date | Recorded for the corresponding archive | Deposit date assigned by Zenodo |
 | Repository | `repository-code` and `url` | `related_identifiers` |
 | English | English text and a language comment | `language: eng` |
 | Nine supplied keywords | `keywords` | Identical ordered `keywords` |
@@ -58,8 +58,8 @@ The version matches `package.json`, `package-lock.json`,
 `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and
 `src-tauri/tauri.conf.json`. These source-version fields do not identify the
 currently distributed installers or replace the actual installed application
-version. The public download fallback and GitHub Latest reference remain at the
-verified 0.1.6 installers. The institutional page displays the installer version
+version. The public download fallback is the verified 0.1.6 installer set. The
+institutional page checks the latest published release and displays the installer version
 separately from the archived source citation. The About page also shows the
 running application's own version. See [CHANGELOG.md](releases/CHANGELOG.md).
 

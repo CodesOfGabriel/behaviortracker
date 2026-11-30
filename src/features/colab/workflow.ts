@@ -38,6 +38,8 @@ const colabSteps = { open_field: workflowSteps, forced_swim: fstWorkflowSteps, r
 
 export function localCheckpoints(job: LocalJob | null, preparing: boolean, failed: boolean, protocol: WorkflowProtocol) {
   const wistar = job?.config.strategy === "wistar_hrnet";
+  const wistarLab = job?.config.anatomyMode === "wistar_lab_v1";
+  const recovery = wistarLab && job?.config.orientationRecovery === "conservative_v2";
   const layered = wistar && job?.config.modelBundleId === "wistar_df_v2";
   const steps = wistar ? [
     { title: "Preparando vídeo", description: "Reutilização da cópia de análise do projeto" },
@@ -51,13 +53,15 @@ export function localCheckpoints(job: LocalJob | null, preparing: boolean, faile
     { title: "Preparando detecção", description: protocol === "forced_swim" ? "Montagem da referência visual dos cilindros"
       : job?.config.strategy === "classical_roi_v1" ? "Fundo mediano da sessão por amostras do vídeo" : "Reconhecimento do animal na área analisável" },
     { title: protocol === "forced_swim" ? "Detectando presença" : "Detectando animal", description: "Processamento dos frames no computador" },
+    ...(wistarLab ? [{ title: "Estimando anatomia", description: "Quatro landmarks em recortes RGB do original" }] : []),
+    ...(recovery ? [{ title: "Recuperando orientação", description: "Segunda passagem nos quadros sem sentido definido" }] : []),
     { title: "Renderizando vídeo", description: "MP4 com as observações da execução para auditoria" },
   ];
   const phase = job?.report.phase;
   const wistarStages: Record<string, number> = { tracking: 2, pose: 3, quality: 4, rendering: 4, complete: 4 };
   const isFinal = phase === "rendering" || phase === "complete";
   const current = !job ? 0 : wistar ? wistarStages[phase ?? ""] ?? 1
-    : isFinal ? 4 : phase === "reference" || phase === "recognition" ? 2
+    : isFinal ? steps.length - 1 : phase === "orientation_recovery" && recovery ? 5 : phase === "anatomy" && wistarLab ? 4 : phase === "reference" || phase === "recognition" ? 2
       : phase || job.report.framesProcessed != null ? 3 : 1;
   return steps.map((step, index) => {
     let state: CheckpointState = "pending";

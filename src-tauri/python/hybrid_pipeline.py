@@ -1,10 +1,15 @@
 """Pipeline D+F portado do notebook M, com artefatos compatíveis com o app."""
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 import csv
 import hashlib
 from importlib.metadata import version
 import json
+from itertools import islice
 import math
+import os
 import time
 from pathlib import Path
 
@@ -118,7 +123,7 @@ def selection_polygons(width, height, arena):
         return None, None, None
     if OPEN_FIELD_TRACKING:
         from arena import open_field_tracking_polygon
-        roi = np.asarray(open_field_tracking_polygon(arena, width, height), np.int32)
+        roi = np.asarray(open_field_tracking_polygon(arena, width, height), np.float32)
     else:
         roi = polygon(rim, width, height, "borda")
     floor_poly = polygon(floor, width, height, "piso")
@@ -138,6 +143,65 @@ def detector():
     return model.to(DEVICE).eval()
 
 
+def detector_rgb_tensor(rgb):
+    # Match ToTensor for uint8 RGB with a single float32 output buffer.
+    pixels = np.empty((3, *rgb.shape[:2]), dtype=np.float32)
+    np.divide(rgb.transpose(2, 0, 1), np.float32(255), out=pixels)
+    return torch.from_numpy(pixels)
+
+
+def detector_frames(capture, mask, prefetch):
+    convert = detector_rgb_tensor if prefetch else to_tensor
+
+    def prepare(frame):
+        masked = cv2.bitwise_and(frame, frame, mask=mask)
+        return convert(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB))
+
+    def read(count, ordered_map):
+        batch = []
+        for _ in range(count):
+            ok, frame = capture.read()
+            if not ok:
+                break
+            batch.append(frame)
+        return list(ordered_map(prepare, batch))
+
+    try:
+        if not prefetch:
+            while batch := read(1, map):
+                yield from batch
+            return
+        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+        workers = min(4, max(1, (cores or 1) // 2))
+        chunk_size = max(2, workers)
+        phase(f"Detector Wistar · preparação de quadros na CPU · threads: {workers}")
+        # A single reader owns the decoder. Map preserves frame order and
+        # there is only one group queued ahead of the consumer.
+        pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()
+        with pool as prep, ThreadPoolExecutor(max_workers=1) as reader:
+            ordered_map = prep.map if prep is not None else map
+            pending = reader.submit(read, chunk_size, ordered_map)
+            while batch := pending.result():
+                if len(batch) < chunk_size:
+                    yield from batch
+                    break
+                pending = reader.submit(read, chunk_size, ordered_map)
+                yield from batch
+    finally:
+        capture.release()
+
+
+def detector_predictions(model, batch):
+    predictions = model([tensor.to(DEVICE, non_blocking=DEVICE.type == "cuda") for tensor in batch])
+    if len(predictions) != len(batch):
+        raise RuntimeError("Detector retornou contagem diferente dos quadros enviados")
+    sizes = [len(result["scores"]) for result in predictions]
+    # One transfer per batch. Class IDs (0 and 1) are exact in float32.
+    packed = torch.cat([torch.column_stack((p["scores"], p["labels"], p["boxes"]))
+                        for p in predictions]).cpu().numpy()
+    return np.split(packed, np.cumsum(sizes[:-1], dtype=np.intp))
+
+
 def run_detector(video, mask):
     if MODEL_BUNDLE_ID == "wistar_df_v2" and LAYERED_OFT:
         from layer_video import capture as open_video
@@ -149,6 +213,7 @@ def run_detector(video, mask):
     fps = float(capture.get(cv2.CAP_PROP_FPS))
     total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     if width <= 0 or height <= 0 or not fps > 0:
+        capture.release()
         raise RuntimeError("Vídeo sem resolução ou FPS válidos")
     phase(f"Detector Wistar · GPU {gpu_name()} · carregando modelo")
     model = detector()
@@ -158,23 +223,28 @@ def run_detector(video, mask):
     previous_frame = -1
     started = time.monotonic()
     batch_size = detector_batch_size()
-    max_batch_size = batch_size if OFT_PRECISION else 16
+    adaptive = OFT_PRECISION and DEVICE.type == "cuda"
+    max_batch_size = 16
+    if adaptive:
+        free_gib = torch.cuda.mem_get_info(DEVICE)[0] / (1024 ** 3)
+        max_batch_size = max(batch_size, 16 if free_gib >= 16 else 8 if free_gib >= 8 else 4)
+    tuning = adaptive and max_batch_size > batch_size
+    best_size, best_rate, measured_seconds = batch_size, 0., 0.
     global LAST_DETECTOR_BATCH_SIZE
     LAST_DETECTOR_BATCH_SIZE = 0
     successful_batches = 0
     phase(f"Detector Wistar · lote inicial {batch_size} · GPU {gpu_name()}")
     print(f"BEHAVETRACKER_DETECTOR_PROGRESS=0/{total or '?'}", flush=True)
 
+    def inside_enclosure(center):
+        x, y = center
+        return mask[int(y), int(x)] != 0 and cv2.pointPolygonTest(roi_poly, center, False) >= 0
+
     def choose(prediction):
-        candidates = [
-            (float(score), box.detach().cpu().numpy(), int(label))
-            for score, label, box in zip(prediction["scores"], prediction["labels"], prediction["boxes"])
-            if int(label) == 1
-        ]
         frame_index = len(rows)
         return select_detection(
-            [{"score": score, "x1": box[0], "y1": box[1], "x2": box[2], "y2": box[3]}
-             for score, box, _ in candidates],
+            [{"score": score, "x1": x1, "y1": y1, "x2": x2, "y2": y2}
+             for score, label, x1, y1, x2, y2 in prediction if label == 1],
             width, height, threshold=DETECTOR_THRESHOLD, margin=BBOX_MARGIN,
             roi_polygon=roi_poly if MODEL_BUNDLE_ID == "wistar_df_v2" else None,
             floor_polygon=floor_poly if MODEL_BUNDLE_ID == "wistar_df_v2" else None,
@@ -182,40 +252,36 @@ def run_detector(video, mask):
             frame_gap=max(1, frame_index - previous_frame) if previous_box is not None else 1,
             roi_area=roi_area, roi_overlap_min=M4_MIN_ROI_OVERLAP,
             precision=OFT_PRECISION,
+            roi_accepts_center=inside_enclosure if OPEN_FIELD_TRACKING and roi_poly is not None else None,
         )
 
-    def append_prediction(prediction, original_frame):
+    def append_prediction(prediction, input_tensor):
         nonlocal previous_box, previous_frame
         frame_index = len(rows)
         selected = choose(prediction)
         attempts = [{"mask": "visible_arena", "minSize": 640, "audit": selected["audit"]}]
         selected_scale, selected_mask = 640, "visible_arena"
         if OFT_PRECISION and not selected["observed"]:
-            # Re-read neither timestamps nor frames: each retry uses the exact
-            # input frame from the primary batch and the same temporal context.
-            for retry_mask, retry_size, retry_max, label in (
-                    (mask, 960, 1600, "visible_arena"), (mask, 1280, 2048, "visible_arena")):
-                masked = cv2.bitwise_and(original_frame, original_frame, mask=retry_mask)
-                tensor = to_tensor(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB)).to(DEVICE)
+            # Both scales use the same masked input and chronological context.
+            for retry_size, retry_max in ((960, 1600), (1280, 2048)):
+                label = "visible_arena"
                 original_min, original_max = model.transform.min_size, model.transform.max_size
                 try:
                     model.transform.min_size, model.transform.max_size = (retry_size,), retry_max
-                    retry_predictions = model([tensor])
-                    if len(retry_predictions) != 1:
-                        raise RuntimeError("Detector não retornou o quadro de recuperação")
-                    candidate = choose(retry_predictions[0])
+                    candidate = choose(detector_predictions(model, [input_tensor])[0])
                 except RuntimeError as error:
                     if DEVICE.type != "cuda" or "out of memory" not in str(error).lower():
                         raise
-                    torch.cuda.empty_cache()
                     attempts.append({"mask": label, "minSize": retry_size, "error": "cuda_out_of_memory"})
+                else:
+                    attempts.append({"mask": label, "minSize": retry_size, "audit": candidate["audit"]})
+                    if candidate["observed"]:
+                        selected, selected_scale, selected_mask = candidate, retry_size, label
+                        break
                     continue
                 finally:
                     model.transform.min_size, model.transform.max_size = original_min, original_max
-                attempts.append({"mask": label, "minSize": retry_size, "audit": candidate["audit"]})
-                if candidate["observed"]:
-                    selected, selected_scale, selected_mask = candidate, retry_size, label
-                    break
+                torch.cuda.empty_cache()
             selected["audit"] = {**selected["audit"], "retries": attempts}
         audit = selected["audit"]
         if not selected["observed"]:
@@ -247,65 +313,66 @@ def run_detector(video, mask):
                      "detector_scale": selected_scale, "detector_mask": selected_mask})
         contexts.append({"bboxes": np.asarray([[px, py, w, h]], dtype=np.float32)})
 
-    with torch.inference_mode():
+    queued = deque()
+    last_progress = started
+    with closing(detector_frames(capture, mask, adaptive)) as frames, torch.inference_mode():
         while True:
             local_progress("tracking", len(rows), total or None, len(rows) / max(time.monotonic() - started, 1e-6))
-            batch, original_frames = [], []
-            for _ in range(batch_size):
-                ok, frame = capture.read()
-                if not ok:
-                    break
-                original_frames.append(frame)
-                masked = cv2.bitwise_and(frame, frame, mask=mask)
-                batch.append(to_tensor(cv2.cvtColor(masked, cv2.COLOR_BGR2RGB)).to(DEVICE))
+            queued.extend(islice(frames, max(0, batch_size - len(queued))))
+            batch = list(islice(queued, batch_size))
             if not batch:
                 break
-            print(
-                f"BEHAVETRACKER_DETECTOR_PROGRESS={len(rows)}/{total or '?'} "
-                f"processando lote de {len(batch)}",
-                flush=True,
-            )
             batch_start = time.monotonic()
             try:
-                predictions = model(batch)
+                predictions = detector_predictions(model, batch)
             except RuntimeError as error:
-                if DEVICE.type != "cuda" or "out of memory" not in str(error).lower() or batch_size <= 1:
+                if DEVICE.type != "cuda" or "out of memory" not in str(error).lower() or len(batch) <= 1:
                     raise
-                if not capture.set(cv2.CAP_PROP_POS_FRAMES, len(rows)):
-                    raise RuntimeError("Não foi possível reposicionar o vídeo após falta de memória; alinhamento não confirmado") from error
-                batch_size = max(1, batch_size // 2)
+                predictions = None
+            if predictions is None:
+                # Split the decoded frames in place. Seeking by frame can
+                # misalign variable-frame-rate videos and FFmpeg fallbacks.
+                batch_size = len(batch) // 2
                 max_batch_size = batch_size
-                successful_batches = 0
-                del batch
+                tuning = False
                 torch.cuda.empty_cache()
                 phase(f"Detector Wistar · memória insuficiente; reduzindo lote para {batch_size}")
                 continue
             successful_batches += 1
-            if len(predictions) != len(batch):
-                raise RuntimeError("Detector retornou contagem diferente dos quadros enviados")
             LAST_DETECTOR_BATCH_SIZE = max(LAST_DETECTOR_BATCH_SIZE, len(predictions))
-            if DEVICE.type == "cuda":
-                torch.cuda.synchronize()
             elapsed_batch = max(time.monotonic() - batch_start, 1e-6)
-            batch_fps = len(predictions) / elapsed_batch
-            if DEVICE.type == "cuda" and successful_batches >= 3 and batch_size < max_batch_size and batch_fps > 0:
+            if tuning and len(batch) == batch_size:
+                # Skip the first batch of each size (allocator and kernel warmup).
+                if successful_batches > 1:
+                    measured_seconds += elapsed_batch
+                if successful_batches == 3:
+                    rate = 2 * batch_size / measured_seconds
+                    phase(f"Detector Wistar · lote {batch_size} · {rate:.2f} quadros/s na inferência")
+                    if rate > best_rate * 1.05:
+                        best_size, best_rate = batch_size, rate
+                        tuning = batch_size < max_batch_size
+                        batch_size = min(max_batch_size, batch_size * 2)
+                        successful_batches, measured_seconds = 0, 0.
+                    else:
+                        batch_size, tuning = best_size, False
+                        phase(f"Detector Wistar · usando lote {batch_size} pela vazão medida")
+            elif not OFT_PRECISION and DEVICE.type == "cuda" and successful_batches >= 3 and batch_size < max_batch_size:
                 batch_size = min(max_batch_size, batch_size * 2)
-                phase(f"Detector Wistar · lote ajustado para {batch_size} · {batch_fps:.2f} frames/s")
-            for prediction, original_frame in zip(predictions, original_frames):
-                append_prediction(prediction, original_frame)
-                processed = len(rows)
-                if processed == 1 or processed % max(batch_size * 2, 1) == 0:
-                    elapsed = max(time.monotonic() - started, 1e-6)
-                    print(
-                        f"BEHAVETRACKER_DETECTOR_PROGRESS={processed}/{total or '?'} "
-                        f"({processed / elapsed:.2f} frames/s)",
-                        flush=True,
-                    )
-    capture.release()
+                phase(f"Detector Wistar · lote ajustado para {batch_size}")
+            for prediction in predictions:
+                append_prediction(prediction, queued.popleft())
+            now = time.monotonic()
+            if last_progress == started or now - last_progress >= 2:
+                rate = len(rows) / max(now - started, 1e-6)
+                print(f"BEHAVETRACKER_DETECTOR_PROGRESS={len(rows)}/{total or '?'} "
+                      f"({rate:.2f} frames/s) · lote {len(batch)}", flush=True)
+                last_progress = now
     if not rows:
         raise RuntimeError("Vídeo sem frames")
     pd.DataFrame(rows).to_csv(OUTPUT / "detections.csv", index=False)
-    print(f"BEHAVETRACKER_DETECTOR_PROGRESS={len(rows)}/{total or len(rows)} concluído", flush=True)
+    rate = len(rows) / max(time.monotonic() - started, 1e-6)
+    print(f"BEHAVETRACKER_DETECTOR_PROGRESS={len(rows)}/{total or len(rows)} concluído "
+          f"({rate:.2f} frames/s) · lote máximo {LAST_DETECTOR_BATCH_SIZE}", flush=True)
     return rows, contexts, len(rows), fps, width, height
 
 
@@ -590,7 +657,6 @@ def main():
     if DEVICE.type != "cuda" and LOCAL_PROGRESS is None:
         raise RuntimeError("O rastreamento requer CUDA")
     if DEVICE.type == "cpu":
-        import os
         torch.set_num_threads(min(8, os.cpu_count() or 1))
     OUTPUT.mkdir(parents=True, exist_ok=True)
     if layered_active:

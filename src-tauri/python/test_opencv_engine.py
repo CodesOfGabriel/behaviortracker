@@ -11,7 +11,7 @@ try:
     import numpy as np
 except ImportError:
     cv2 = np = None
-from opencv_engine import HybridSegmenter, ManualVisualTracker, Segmenter, TemporalTracker, run, select_segmentation, write_json
+from opencv_engine import HybridSegmenter, ManualVisualTracker, RobustSegmenter, Segmenter, TemporalTracker, run, select_segmentation, write_json
 
 
 def config(**overrides):
@@ -120,6 +120,24 @@ class OpenCVTests(unittest.TestCase):
         cfg=config();cfg["mode"]="background";cfg["threshold"]=25
         segmenter=Segmenter(cfg,self.frame(None))
         for index in range(20):self.assertEqual(segmenter.process(self.frame(),index/24)["status"],"valid")
+
+    def test_local_detectors_ignore_the_former_margin_and_keep_calibrated_walls(self):
+        def quad(x1, y1, x2, y2):
+            return [dict(x=x,y=y) for x,y in [(x1,y1),(x2,y1),(x2,y2),(x1,y2)]]
+
+        cfg=config()
+        cfg["arena"]={"cornersPx":quad(50,80,270,200),"rimCornersPx":quad(50,20,270,220)}
+        background=self.frame(None)
+        outside=background.copy()
+        cv2.rectangle(outside,(40,110),(49,180),(255,255,255),-1)
+        wall=self.frame(110,45)
+        classical=dict(cfg, mode="background", strategy="classical_roi_v1")
+        for detector in (Segmenter(cfg), RobustSegmenter(classical,background)):
+            with self.subTest(detector=type(detector).__name__):
+                self.assertEqual(detector.process(outside,0)["status"],"missing")
+                result=detector.process(wall,.04)
+                self.assertTrue(result.get("bbox"))
+                self.assertEqual(result["spatialRegion"],"wall_projection")
 
     def test_ambiguous_animals_do_not_select_the_largest_as_certainty(self):
         image=self.frame();cv2.ellipse(image,(200,100),(12,8),0,0,360,(255,255,255),-1)

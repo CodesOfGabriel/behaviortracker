@@ -44,6 +44,13 @@ try {
   }
   const resources = Object.entries(config.bundle.resources);
   if (resources.some(([source, target]) => /\.(pth|pt|onnx)$/i.test(source) || /\.(pth|pt|onnx)$/i.test(target))) throw new Error("Checkpoint incluído no instalador");
+  const lab = JSON.parse(readFileSync(path.join(root, "models", "wistar_lab_v1", "manifest.json"), "utf8"));
+  const pose = lab.files["pose.onnx"];
+  if (lab.modelId !== "wistar_lab_v1" || !/^models-wistar-lab-v1-c-\d{4}\.\d{2}\.\d{2}$/.test(lab.releaseTag)
+    || !pose || !/^[a-f0-9]{64}$/.test(pose.sha256) || !Number.isSafeInteger(pose.sizeBytes) || pose.sizeBytes <= 0
+    || pose.url !== `https://github.com/CodesOfGabriel/behaviortracker/releases/download/${lab.releaseTag}/pose.onnx`) {
+    throw new Error("Registro Wistar Lab V1 incompatível com a release de pesos.");
+  }
   for (const filename of ["pytorch_config.yaml", "manifest.json"]) {
     if (!resources.some(([source]) => source.endsWith(`/wistar_df_v2/${filename}`))) throw new Error(`Recurso pequeno ausente: ${filename}`);
   }

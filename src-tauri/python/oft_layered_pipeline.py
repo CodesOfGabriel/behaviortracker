@@ -26,7 +26,8 @@ from layer_video import capture as open_video
 
 
 def detector_identity(video, arena, model_digest, pipeline_file):
-    names = {"run_detector", "detector", "detector_batch_size", "selection_polygons", "arena_mask", "polygon"}
+    names = {"run_detector", "detector", "detector_batch_size", "detector_frames", "detector_rgb_tensor", "detector_predictions",
+             "selection_polygons", "arena_mask", "polygon"}
     tree = ast.parse(Path(pipeline_file).read_text())
     code = ast.dump(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[]), include_attributes=False)
     selector = Path(pipeline_file).parent/"hybrid/detector_wistar.py"

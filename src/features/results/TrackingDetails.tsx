@@ -10,6 +10,7 @@ import { AnalysisDetailsLayout, DetailsVideoCard } from "./AnalysisDetailsLayout
 import { ResultMotionChart } from "./ResultMotionChart";
 import { useVideoFrameTime } from "../../lib/useVideoFrameTime";
 import { trackingFrameAt } from "../../lib/video-frame";
+import { useWistarLabLayers, WistarLabCoverage, WistarLabFrameNote, WistarLabLayerControls, WistarLabOverlay } from "../local/WistarLabOverlay";
 
 export function useOriginalVideo(experiment:Experiment,job?:LocalJob) {
   const {assets}=useAppStore();
@@ -27,6 +28,7 @@ export function useOriginalVideo(experiment:Experiment,job?:LocalJob) {
 }
 export function TrackingDetails({experiment,samples,reference="box",children}:{experiment:Experiment;samples:PoseSample[];reference?:"box"|"point";children?:ReactNode}) {
   const [job,setJob]=useState<LocalJob>();
+  const [anatomyLayers,setAnatomyLayers]=useWistarLabLayers();
   const [artifact,setArtifact]=useState<{key:string;url:string|null;error?:string|null}|null>(null);
   const selection=experiment.trackingSelection;
   const key=`${selection?.engine}:${selection?.jobId}`;
@@ -46,19 +48,28 @@ export function TrackingDetails({experiment,samples,reference="box",children}:{e
   const timeline=useMemo(()=>[...new Map(samples.map(row=>[row.frameIndex,{frameIndex:row.frameIndex,timestampSec:row.timestampSec}])).values()]
     .sort((a,b)=>a.timestampSec-b.timestampSec),[samples]);
   const boxByFrame=useMemo(()=>new Map(boxes.map(row=>[row.frameIndex,row])),[boxes]);
-  const layeredByFrame=useMemo(()=>new Map(samples.filter(row=>row.oftLayers).map(row=>[row.frameIndex,row])),[samples]);
+  const layeredByFrame=useMemo(()=>new Map(samples.filter(row=>row.oftLayers || row.wistarLab).map(row=>[row.frameIndex,row])),[samples]);
   const current=trackingFrameAt(timeline,time,experiment.video.fps??25);
   const sample=current?layeredByFrame.get(current.frameIndex)??boxByFrame.get(current.frameIndex):undefined;
-  const displayBox=sample?.oftLayers?.visualization?sample.oftLayers.visualization.box:sample?.bbox;
+  const displayBox=sample?.wistarLab ? sample.bbox : sample?.oftLayers?.visualization?sample.oftLayers.visualization.box:sample?.bbox;
   function seek(value:number){if(player.current)player.current.currentTime=value;}
   return <AnalysisDetailsLayout video={<DetailsVideoCard description="Acompanhe o vídeo e consulte os gráficos ao lado.">
     <div className="tracking-details-player">
       {source?<><video ref={player} src={source} controls playsInline preload="metadata"/>
-        {originalUrl&&sample&&displayBox&&<svg viewBox={`0 0 ${experiment.video.width} ${experiment.video.height}`} aria-label="Caixa e linha corporal sincronizadas">
-          <rect {...displayBox} data-frame-index={sample.frameIndex} data-timestamp-sec={sample.timestampSec} fill="none" stroke={sample.status==="valid"&&sample.trackingAccepted!==false?"#67d9b8":"#e8b86d"} strokeDasharray={sample.source==="predicted"||sample.source==="recovered"||sample.oftLayers?.visualization?.source==="held_estimate"?"8 5":undefined} strokeWidth={3}/>{sample.xPx!=null&&sample.yPx!=null&&<circle cx={sample.xPx} cy={sample.yPx} r={5} fill="#67d9b8"/>}
-          <LocalBodyOverlay sample={sample} samples={boxes} width={experiment.video.width} height={experiment.video.height}/>
+        {originalUrl&&sample&&(displayBox||sample.wistarLab)&&<svg viewBox={`0 0 ${experiment.video.width} ${experiment.video.height}`} aria-label="Caixa e linha corporal sincronizadas">
+          {displayBox && (!sample.wistarLab || anatomyLayers.box) && <>
+            <rect {...displayBox} data-frame-index={sample.frameIndex} data-timestamp-sec={sample.timestampSec} fill="none" stroke={sample.status==="valid"&&sample.trackingAccepted!==false?"#67d9b8":"#e8b86d"} strokeDasharray={sample.source==="predicted"||sample.source==="recovered"||sample.oftLayers?.visualization?.source==="held_estimate"?"8 5":undefined} strokeWidth={3}/>
+            {sample.xPx!=null&&sample.yPx!=null&&<circle cx={sample.xPx} cy={sample.yPx} r={5} fill="#67d9b8"/>}
+          </>}
+          {sample.wistarLab ? <WistarLabOverlay pose={sample.wistarLab} layers={anatomyLayers}
+            contour={sample.bodyAxisContour ?? sample.contour} width={experiment.video.width} />
+            : <LocalBodyOverlay sample={sample} samples={boxes} width={experiment.video.width} height={experiment.video.height}/>}
         </svg>}</>:<div className="details-video-empty"><span>Vídeo indisponível neste dispositivo</span><p>{artifact?.key===key?artifact.error:"Carregando vídeo salvo…"}</p></div>}
     </div>
+    {originalUrl && (sample?.wistarLab || job?.report.wistarLab) &&
+      <WistarLabLayerControls layers={anatomyLayers} onChange={setAnatomyLayers}/>}
+    {originalUrl && sample?.wistarLab && <WistarLabFrameNote pose={sample.wistarLab} layers={anatomyLayers}/>}
+    {job?.report.wistarLab && <WistarLabCoverage summary={job.report.wistarLab} />}
     <p className="details-chart-note">{originalUrl?"Vídeo original · observações sincronizadas":"MP4 salvo desta execução"}</p>
   </DetailsVideoCard>}>
     <ResultMotionChart samples={samples} width={experiment.video.width} height={experiment.video.height} time={time??0} onSeek={seek} reference={reference}/>

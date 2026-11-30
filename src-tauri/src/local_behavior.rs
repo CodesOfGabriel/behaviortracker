@@ -1327,6 +1327,28 @@ pub async fn render_behavior_audit_video(app: AppHandle, job_id: String) -> Comm
         Ok(json!({"videoPath":destination}))
     }).await.map_err(|_| "Renderização interrompida".to_string())?
 }
+fn save_rearing_preview(tracking_dir: &Path, kind: &str, result: &Value) -> CommandResult<()> {
+    let temporary = tracking_dir.join(format!("rearing-preview-{}.tmp", new_uuid_v4()));
+    fs::write(&temporary, json!({"kind":kind, "value":result}).to_string())
+        .map_err(|_| "Não foi possível salvar as propostas de rearing")?;
+    if fs::rename(&temporary, tracking_dir.join("rearing-preview.json")).is_err() {
+        let _ = fs::remove_file(temporary);
+        return Err("Não foi possível atualizar as propostas de rearing".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_local_rearing_preview(
+    app: AppHandle, experiment_id: String, tracking_job_id: String, video_sha256: String,
+) -> CommandResult<Option<Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (directory, _, _) = tracking(&app, &experiment_id, &tracking_job_id, &video_sha256)?;
+        let path = directory.join("rearing-preview.json");
+        if path.is_file() { read(&path).map(Some) } else { Ok(None) }
+    }).await.map_err(|_| "Consulta de propostas interrompida".to_string())?
+}
+
 #[tauri::command]
 pub async fn preview_local_rearing_geometry(
     app: AppHandle, experiment_id: String, tracking_job_id: String, video_sha256: String,
@@ -1350,6 +1372,7 @@ pub async fn preview_local_rearing_geometry(
         if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect()); }
         let mut result = read(&directory.join("candidates.json"))?;
         result["resultDirectory"] = json!(directory);
+        save_rearing_preview(&tracking_dir, "geometry", &result)?;
         Ok(result)
     }).await.map_err(|_| "Análise geométrica interrompida".to_string())?
 }
@@ -1381,6 +1404,7 @@ pub async fn preview_local_rearing_peaks(
         if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect()); }
         let mut result = read(&directory.join("candidates.json"))?;
         result["resultDirectory"] = json!(directory);
+        save_rearing_preview(&tracking_dir, "model", &result)?;
         Ok(result)
     }).await.map_err(|_| "Análise de ápices interrompida".to_string())?
 }
