@@ -1803,6 +1803,11 @@ input[type="checkbox"], input[type="radio"],
 .results-page .checkpoint > small { grid-area: state; }
 .results-page .analysis-workflow .workflow-current { margin-top: 8px; padding: 7px 10px; }
 .results-page .analysis-workflow .workflow-log { margin-top: 8px; padding-top: 8px; }
+@media (max-height: 680px) {
+  .results-page:has(> [id$="-runs-panel"]:not([hidden])) { padding-block: 4px; }
+  .results-page .analysis-workflow { padding-block: 8px; }
+  .results-page .analysis-workflow .workflow-heading { margin-bottom: 6px; }
+}
 
 /* shadcn/ui primitives use isolated tokens to preserve the editor palette. */
 @theme inline {

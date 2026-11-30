@@ -113,11 +113,23 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
           throw new Error(`Unexpected desktop command in test: ${command}`);
       }
     };
+    const galleryVideos = new Map<string, string>();
+    const convertFileSrc = (path: string) => {
+      if (scenario !== "video-gallery" || !path.startsWith("/results/")) return path;
+      if (!path.endsWith(".mp4")) return "/gallery-test-poster.jpg";
+
+      let url = galleryVideos.get(path);
+      if (!url) {
+        const bytes = Uint8Array.from(atob(video.slice(video.indexOf(",") + 1)), char => char.charCodeAt(0));
+        url = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+        galleryVideos.set(path, url);
+      }
+      return url;
+    };
     Object.assign(window, {
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-        convertFileSrc: (path: string) => scenario === "video-gallery" && path.startsWith("/results/")
-          ? path.endsWith(".mp4") ? `${video}#${path}` : "/gallery-test-poster.jpg" : path,
+        convertFileSrc,
         transformCallback: () => 1, unregisterCallback: () => {}, invoke },
     });
   }, { experiment: experimentFixture(), job: jobFixture(scenario === "running" || scenario === "cancel-error" ? "running" : "succeeded"),
