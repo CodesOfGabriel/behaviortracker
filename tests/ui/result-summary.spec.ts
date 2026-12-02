@@ -226,6 +226,10 @@ test("o vídeo do Labirinto Radial mantém a camada de rastreamento montada ao r
   const player = page.locator(".ram-review-video");
   const video = player.locator("video");
   const box = player.locator('svg rect[stroke-width="4"]');
+  await video.scrollIntoViewIfNeeded();
+  await expect.poll(() => video.evaluate(node => (node as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1);
+  // A metadata-only preload may not decode the first paused frame in WebKit.
+  await video.evaluate(node => { (node as HTMLVideoElement).currentTime = .24; });
   await expect(box).toHaveCount(1);
 
   const observed = await video.evaluate(async node => {
