@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArmId, RadialMazeGeometry, RamVisitPolicy } from "../../types";
-import { crossesGate, newGeometryRevision, pointInAnalyzableCup, validateRadialArea, validateRadialCup, validateRadialCups, validateRadialGates, validateRadialGeometry, validateRadialRewards, spatialRegion, walkableMaskVersion } from "./geometry";
+import { crossesGate, inferRamEventGeometry, newGeometryRevision, pointInAnalyzableCup, validateRadialArea, validateRadialCup, validateRadialCups, validateRadialGates, validateRadialGeometry, validateRadialRewards, validateRamEventGeometry, spatialRegion, walkableMaskVersion } from "./geometry";
 import { detectRamChoices, type RamFrame } from "./events";
 import { calculateRamMetrics } from "./metrics";
 import { migrateExperiment } from "../../store/AppStore";
@@ -54,6 +54,7 @@ describe("RAM isolado por protocolo", () => {
       arms: geometry.arms.map(arm => ({ ...arm, polygonPx: [], entryGatePx: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
         distalGatePx: [{ x: 0, y: 0 }, { x: 0, y: 0 }] })) };
     expect(validateRadialGeometry(singleArea, 1000, 1000)).toBeNull();
+    expect(inferRamEventGeometry(singleArea, 1000, 1000)).toBeNull();
     expect(spatialRegion({ x: 75, y: 135 }, singleArea)).toBe("UNKNOWN");
     expect(() => detectRamChoices([frame(0, 0, 450), frame(1, 0.2, 75, 135)], singleArea, policy)).toThrow(/exigem limites/);
     expect(await walkableMaskVersion(singleArea)).toMatch(/^ram-walkable-polygon-1:[0-9a-f]{64}$/);
@@ -72,6 +73,37 @@ describe("RAM isolado por protocolo", () => {
     const touchesBorderOnly = { ...singleArea, arms: singleArea.arms.map(arm => arm.id === 8
       ? { ...arm, cupPolygonPx: square(920, 900, 20) } : arm) };
     expect(validateRadialCup(touchesBorderOnly, 8, 1000, 1000)).toMatch(/P8/);
+  });
+
+  it.each([false, true])("infere os oito braços pelos potes em ordem de contorno invertida=%s", async reverse => {
+    // Distorted radial maze. The IDs are deliberately unrelated to angular order.
+    const pixel = (x: number, y: number) => ({ x: Math.round(450 + x + 0.23 * y), y: Math.round(380 + 0.67 * y) });
+    const angles = Array.from({ length: 8 }, (_, i) => i * Math.PI / 4);
+    const contour = angles.flatMap(angle => [
+      pixel(90 * Math.cos(angle - Math.PI / 8), 90 * Math.sin(angle - Math.PI / 8)),
+      pixel(310 * Math.cos(angle) + 30 * Math.sin(angle), 310 * Math.sin(angle) - 30 * Math.cos(angle)),
+      pixel(310 * Math.cos(angle) - 30 * Math.sin(angle), 310 * Math.sin(angle) + 30 * Math.cos(angle)),
+    ]);
+    const pots = angles.map(angle => pixel(280 * Math.cos(angle), 280 * Math.sin(angle)));
+    const input = { ...geometry, centerPolygonPx: [], walkablePolygonPx: reverse ? contour.reverse() : contour,
+      arms: geometry.arms.map((arm, i) => {
+        const pot = pots[(i * 3) % 8];
+        return { ...arm, polygonPx: [], cupPolygonPx: square(pot.x - 6, pot.y - 6, 12) };
+      }),
+    };
+    const inferred = inferRamEventGeometry(input, 1000, 800);
+    expect(inferred).not.toBeNull();
+    if (!inferred) return;
+    expect(inferred.eventGeometrySource).toBe("contour_cups_v1");
+    expect(inferred.eventGeometryConfirmed).toBe(false);
+    expect(validateRamEventGeometry(inferred, 1000, 800)).toBeNull();
+    expect(await walkableMaskVersion(inferred)).toBe(await walkableMaskVersion(input));
+    expect(spatialRegion(pixel(0, 0), inferred)).toBe("CENTER");
+    expect(inferred.arms.map((arm, i) => spatialRegion(pots[(i * 3) % 8], inferred))).toEqual(geometry.arms.map(arm => `DISTAL_${arm.id}`));
+    const center = pixel(0, 0), armStart = pixel(110, 0), pot = pots[0];
+    expect(detectRamChoices([frame(0, 0, center.x, center.y), frame(1, 0.2, center.x, center.y),
+      frame(2, 0.3, armStart.x, armStart.y), frame(3, 0.5, pot.x, pot.y)], inferred, policy))
+      .toEqual([expect.objectContaining({ armId: 1, status: "confirmed" })]);
   });
 
   it("classifica escolhas conforme recompensa sem somar RWME duas vezes", () => {
@@ -118,6 +150,7 @@ describe("RAM isolado por protocolo", () => {
     const result=detectRamChoices(frames,nearby,policy);
     expect(result).toHaveLength(1);
     expect(result[0].status).toBe("pending");
+    expect(result[0].entryObserved).toBe(true);
     expect(calculateRamMetrics(result,[1,3,5,7]).correct).toBe(0);
   });
 

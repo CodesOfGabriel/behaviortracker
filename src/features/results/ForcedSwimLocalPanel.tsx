@@ -32,7 +32,7 @@ export function nearestFrame(times: number[], second: number) {
 
 export function ForcedSwimLocalPanel({ experiment, children }: {
   experiment: ForcedSwimExperiment;
-  children: (controls: LocalAnalysisControls) => ReactNode;
+  children: (controls: LocalAnalysisControls & { result: LocalFstResult | null }) => ReactNode;
 }) {
   const { assets, setAsset, updateForcedSwimExperiment, analysisActivity, setAnalysisActivity } = useAppStore();
   const asset = assets[experiment.id];
@@ -220,13 +220,13 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
       <ResultMotionChart tracks={boxSamples} width={result.video.width} height={result.video.height} time={time} onSeek={value=>{if(videoRef.current)videoRef.current.currentTime=value;setTime(value);}}/>
       <PresenceResultChart subjects={result.subjects} frames={result.frames}/>
     </AnalysisDetailsLayout>;
-  const summaryPanel = result ? <PresenceResultChart subjects={result.subjects} frames={result.frames}/> : <Card><CardHeader><CardTitle>Resumo da execução local</CardTitle></CardHeader><CardContent>Selecione uma execução local concluída no Resumo.</CardContent></Card>;
-  return children({ run: () => void run(), busy, ready: Boolean(environment?.ready), job: (active ?? jobs[0] ?? null), panel,
+  const emptyResult = <Card><CardHeader><CardTitle>Resultado local</CardTitle></CardHeader><CardContent>Selecione uma execução local concluída no Resumo.</CardContent></Card>;
+  const selectedResult = result?.runId === experiment.trackingSelection?.jobId ? result : null;
+  return children({ run: () => void run(), busy, ready: Boolean(environment?.ready), job: (active ?? jobs[0] ?? null), panel, result: selectedResult,
     resultPanels: {
-      summary: summaryPanel,
-      video: result ? <LocalAuditVideo key={result.runId} jobId={result.runId} protocol="presence" title="Vídeo · Máquina local" /> : summaryPanel,
-      trajectory: result ? <BoxTrajectoryView tracks={boxSamples} width={result.video.width} height={result.video.height}/> : summaryPanel,
-      details: result ? detailsPanel : summaryPanel,
+      video: result ? <LocalAuditVideo key={result.runId} jobId={result.runId} protocol="presence" title="Vídeo · Máquina local" /> : emptyResult,
+      trajectory: result ? <BoxTrajectoryView tracks={boxSamples} width={result.video.width} height={result.video.height}/> : emptyResult,
+      details: result ? detailsPanel : emptyResult,
       exports: <section className="panel protocol-result-panel"><h2>Arquivos da execução local</h2>{result ? <Button variant="secondary" icon={<Download size={15}/>}
         onClick={() => downloadText(`fst-local-${result.runId}.json`, JSON.stringify(result, null, 2), "application/json")}>Exportar dados FST</Button> : <p>Selecione uma execução local concluída.</p>}</section>,
     } });

@@ -30,6 +30,17 @@ function sample(frame: number, time: number, x: number | null, y: number | null,
 }
 
 describe("métricas OFT", () => {
+  it("inicia na presença observada e conserva lacunas posteriores", () => {
+    const frames = [sample(0, 0, null, null, "missing"), { ...sample(1, .1, 5, 5), source: "predicted" as const },
+      sample(2, .2, 5, 5), sample(3, .3, 30, 30), sample(4, .4, 30, 30), sample(5, .5, 30, 30),
+      sample(6, .6, null, null, "missing")];
+    const metrics = calculateOftMetrics(frames, arena, { minCenterDwellSec: .15 });
+    expect(metrics.analysisStartSec).toBe(.2);
+    expect(metrics.analysisDurationSec).toBeCloseTo(.4);
+    expect(metrics.unknownTimeSec).toBeCloseTo(.1);
+    expect(metrics.centerLatencySec).toBeCloseTo(.1);
+    expect(calculateOftMetrics(frames.slice(0, 2), arena)).toMatchObject({ analysisStartSec: null, analysisDurationSec: 0, distanceCm: null });
+  });
   it("SCI-001: calcula distância 3-4-5 e velocidade pelo tempo observado", () => {
     const result = calculateOftMetrics([sample(0, 0, 0, 0), sample(1, 1, 3, 4)], arena, { maxPairGapSec: 2 });
     expect(result.distanceCm).toBeCloseTo(5, 8);

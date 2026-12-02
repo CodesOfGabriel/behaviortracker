@@ -245,6 +245,25 @@ class OpenCVTests(unittest.TestCase):
             self.assertAlmostEqual(records[6]["xPx"],128,delta=2)
             self.assertEqual(records[12]["status"],"valid")
 
+    @unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "FFmpeg necessário")
+    def test_open_field_without_any_localization_reports_failure(self):
+        ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / "empty.mp4"
+            audit = root / "audit.mp4"
+            subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x240:r=24",
+                            "-frames:v", "12", "-c:v", "libx264", str(video)], check=True)
+            request = root / "request.json"
+            request.write_text(json.dumps(dict(video=str(video), ffmpeg=ffmpeg, ffprobe=ffprobe,
+                                                config=config(protocol="open_field"), auditVideo=str(audit))))
+            run(request)
+            report = json.loads((root / "status.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["state"], "failed")
+            self.assertEqual(report["counts"]["missing"], 12)
+            self.assertIn("Nenhuma localização", report["error"])
+            self.assertFalse(audit.exists())
+
     def test_hybrid_background_kalman_expires_and_reacquires(self):
         cfg=config();cfg.update(mode="background",threshold=25,maxPredictionSec=.2,
                    initialBox={"x":84,"y":88,"width":32,"height":24},strategy="hybrid_kalman_v1")

@@ -132,6 +132,8 @@ export function startRamJob(experiment: RadialMazeExperiment, preparation: Video
     engineId: "wistar_ram_hybrid_v1", modelBundleId: LATEST_HYBRID_BUNDLE_ID,
     ram: { revision: experiment.geometry.revision, walkableMaskVersion: experiment.geometry.walkableMaskVersion,
       walkablePolygonPx: polygon.map(point => ({ x: point.x * geometry.scaleX, y: point.y * geometry.scaleY })),
+      rewardCups: experiment.geometry.arms.filter(arm => arm.baited).map(arm => ({ id: arm.id,
+        polygonPx: arm.cupPolygonPx.map(point => ({ x: point.x * geometry.scaleX, y: point.y * geometry.scaleY })) })),
       sourceWidth: experiment.video.width, sourceHeight: experiment.video.height,
       preparationPolicyVersion: preparation.policyVersion },
   } });

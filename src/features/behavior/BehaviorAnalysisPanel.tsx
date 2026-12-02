@@ -131,7 +131,8 @@ function BehaviorRun({experiment,jobId,savedCandidates,onComplete}: {experiment:
       {!result&&<p>{shown?"Resultado disponível após a conclusão da classificação.":"Nenhuma classificação concluída para este tracking."}</p>}
       {result&&<><BehaviorMetricSummary metrics={result.metrics} events={events}/>
         {context&&<><video ref={video} src={context.videoUrl} controls preload="metadata" onTimeUpdate={e=>setTime(e.currentTarget.currentTime)}/><BehaviorEthogram intervals={events.filter(e=>e.reviewStatus!=="rejected")} duration={context.durationSec} time={time} onSeek={seek}/></>}
-        <BehaviorEventReview events={events} duration={result.metrics.analysisDurationSec} onReview={review} onSeek={seek}/>
+        <BehaviorEventReview events={events} analysisStart={result.metrics.analysisStartSec ?? 0}
+          duration={(result.metrics.analysisStartSec ?? 0) + result.metrics.analysisDurationSec} onReview={review} onSeek={seek}/>
         <Button variant="secondary" loading={busy} onClick={()=>void operation(async()=>setAuditVideo(await renderBehaviorVideo(shown)))}>Gerar vídeo com rearing automático</Button>
         {auditVideo&&<><p>Overlay da classificação automática desta execução, antes da revisão humana.</p><video src={auditVideo} controls preload="metadata"/></>}
         <div className="behavior-export-buttons">{[["behavior_metrics.json",result.metrics],["behavior_events_reviewed.json",events],["behavior_reviews.json",reviews],["run_manifest.json",result.manifest],["quality_report.json",result.quality]].map(([name,value])=><Button key={name as string} variant="secondary" size="sm" onClick={()=>downloadText(name as string,JSON.stringify(value,null,2),"application/json")}>{name as string}</Button>)}

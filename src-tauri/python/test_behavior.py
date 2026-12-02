@@ -178,6 +178,16 @@ class MetricTests(unittest.TestCase):
     def test_denominator_is_classifiable_duration(self):
         values=predictions([None]*5+[.9]*5);events=decode(values);metrics=calculate(values,events,10/15)
         self.assertAlmostEqual(metrics['coveragePct'],50);self.assertAlmostEqual(metrics['rearing']['percentClassifiableTime'],100)
+
+    def test_behavior_metrics_start_at_presence_and_keep_absolute_event_time(self):
+        values = predictions([None, None, 0, 0]+[.9]*5)
+        events = decode(values)
+        metrics = calculate(values, events, 9/15, 2/15)
+        self.assertAlmostEqual(metrics['analysisDurationSec'], 7/15)
+        self.assertAlmostEqual(metrics['coveragePct'], 100)
+        self.assertAlmostEqual(metrics['rearing']['latencySec'], 2/15)
+        self.assertAlmostEqual(metrics['rearing']['firstObservedRearingSec'], 4/15)
+        self.assertEqual(calculate(values[:2], [], 2/15, None)['analysisDurationSec'], 0.)
     def test_unknown_gap_is_not_reported_as_an_exact_inter_episode_interval(self):
         values=predictions([.9]*5+[None]*5+[.9]*5);events=decode(values);metrics=calculate(values,events,1.)
         self.assertEqual(metrics['rearing']['interEpisodeIntervalsSec'],[None])

@@ -6,6 +6,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom},
@@ -565,6 +566,10 @@ pub async fn start_local_tracking(
         crate::local_behavior::materialize_tracking_quality(&directory)?;
         fs::write(directory.join("ram_color.py"), include_str!("../python/ram_color.py"))
             .map_err(|_| "Motor RAM Color indisponível")?;
+        if config["protocol"] == "radial_arm_maze" {
+            fs::write(directory.join("ram_rewards.py"), include_str!("../python/ram_rewards.py"))
+                .map_err(|_| "Observação de recompensas RAM indisponível")?;
+        }
         connection.execute("INSERT INTO local_tracking_jobs(job_id,experiment_id,upload_id,video_sha256,config_json,state) VALUES (?1,?2,?3,?4,?5,'queued')",params![id,experiment_id,upload_id,digest,config.to_string()]).map_err(|_|"Não foi possível registrar a execução")?;
         let created_at:String=connection.query_row("SELECT created_at FROM local_tracking_jobs WHERE job_id=?1",[&id],|row|row.get(0)).map_err(|_|"Data da execução indisponível")?;
         let task_app=app.clone();let task_id=id.clone();
@@ -893,7 +898,8 @@ pub async fn get_local_audit_video(app: AppHandle, job_id: String, render: bool)
                 let artifact=read_json(&directory.join("video_artifact.json")).unwrap_or(Value::Null);
                 artifact["visualization"]["version"] != "oft-layered-video-11"
             } else {
-                let (version, skeleton) = if config["anatomyMode"] == WISTAR_LAB {
+                let (version, skeleton) = if config["anatomyMode"] == WISTAR_LAB
+                    && (config["protocol"] != "radial_arm_maze" || directory.join("wistar-lab.jsonl").is_file()) {
                     ("local-audit-15", "wistar-lab-anatomy-1")
                 } else {
                     ("local-audit-14", "body-axis-2")
@@ -1174,6 +1180,62 @@ pub fn list_ram_review_events(app: AppHandle, job_id: String) -> CommandResult<V
         .map_err(|_| "Histórico RAM indisponível")?;
     let rows = query.query_map([job_id], |r| r.get::<_, String>(0)).map_err(|_| "Histórico RAM indisponível")?;
     rows.map(|r| serde_json::from_str(&r.map_err(|_| "Evento RAM ilegível")?).map_err(|_| "Evento RAM inválido".into())).collect()
+}
+
+#[tauri::command]
+pub async fn assess_saved_ram_rewards(app: AppHandle, job_id: String, mask_version: String,
+    geometry_revision: u32, cups: Vec<Value>) -> CommandResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let directory = folder(&app, &job_id)?;
+        let database = open_database(&app)?;
+        let (config, state, path, digest): (String, String, String, String) = database.query_row(
+            "SELECT j.config_json,j.state,v.local_path,v.sha256 FROM local_tracking_jobs j
+             JOIN video_staging v ON v.upload_id=j.upload_id AND v.experiment_id=j.experiment_id
+             WHERE j.job_id=?1 AND v.ready=1 AND j.video_sha256=v.sha256", [&job_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).map_err(|_| "O vídeo de origem da execução está indisponível.")?;
+        let config: Value = serde_json::from_str(&config).map_err(|_| "Configuração RAM inválida.")?;
+        if state != "succeeded" || config["protocol"] != "radial_arm_maze"
+            || config["walkableMaskVersion"].as_str() != Some(mask_version.as_str()) || geometry_revision == 0 {
+            return Err("A configuração dos potes não corresponde à execução salva.".into());
+        }
+        let width = config["width"].as_f64().filter(|value| *value > 0.0).ok_or("Dimensões da execução inválidas.")?;
+        let height = config["height"].as_f64().filter(|value| *value > 0.0).ok_or("Dimensões da execução inválidas.")?;
+        let mut ids = std::collections::HashSet::new();
+        if cups.is_empty() || cups.len() > 8 || cups.iter().any(|cup| {
+            let valid_id = cup["id"].as_u64().is_some_and(|id| (1..=8).contains(&id) && ids.insert(id));
+            let valid_polygon = cup["polygonPx"].as_array().is_some_and(|points| {
+                (3..=128).contains(&points.len()) && points.iter().all(|point|
+                    point["x"].as_f64().is_some_and(|x| (0.0..=width).contains(&x))
+                    && point["y"].as_f64().is_some_and(|y| (0.0..=height).contains(&y)))
+            });
+            !valid_id || !valid_polygon
+        }) {
+            return Err("Marcação de pote inválida.".into());
+        }
+        let request = json!({"width":width,"height":height,"maze":config["walkablePolygonPx"],"revision":geometry_revision,"cups":cups}).to_string();
+        const SCANNER: &str = include_str!("../python/ram_rewards.py");
+        let mut hash = Sha256::new();
+        hash.update(SCANNER);
+        hash.update(request.as_bytes());
+        let cache = directory.join(format!("ram-rewards-{:x}.json", hash.finalize()));
+        if let Some(result) = read_json(&cache) { return Ok(result); }
+        if video::sha256(std::path::Path::new(&path))? != digest {
+            return Err("O vídeo salvo foi alterado desde a execução.".into());
+        }
+        let output = Command::new(python(&app)?).args(["-B", "-c", SCANNER]).arg(path)
+            .arg(directory.join("samples.jsonl")).arg(request).output().map_err(|_| "Não foi possível abrir o detector de recompensas.")?;
+        if !output.status.success() { return Err("Não foi possível observar os potes no vídeo salvo.".into()); }
+        let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| "Resultado dos potes ilegível.")?;
+        if result["status"] == "completed" {
+            // The historical tracker output remains intact. Save visual suggestions separately.
+            let temp = directory.join(format!("ram-rewards-{}.tmp", new_uuid_v4()));
+            if fs::write(&temp, &output.stdout).is_ok() && fs::rename(&temp, &cache).is_err() {
+                let _ = fs::remove_file(temp);
+            }
+        }
+        Ok(result)
+    }).await.map_err(|_| "Observação dos potes interrompida.".to_string())?
 }
 
 fn store_ram_review(db: &rusqlite::Connection, job_id: &str, event: &Value, sample: &Value, config: &Value, digest: &str) -> CommandResult<()> {

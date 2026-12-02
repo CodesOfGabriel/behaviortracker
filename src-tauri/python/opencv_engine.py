@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "opencv-box-20"
+VERSION = "opencv-box-22"
 
 
 def write_json(path, value):
@@ -529,7 +529,7 @@ class Segmenter:
     def assess_camera(self, frame, frame_index, force=False, exclude_box=None):
         if self.motion_guard.reference is not None and self.motion_guard.points is None:
             return self.motion_guard.state
-        if force or frame_index == 0 or frame_index % 6 == 0:
+        if force or self.motion_guard.reference is None or frame_index % 6 == 0:
             return self.motion_guard.assess(self.gray(frame, detection=False), frame_index, exclude_box)
         return self.motion_guard.state
 
@@ -1254,6 +1254,11 @@ def run(request_path):
         from oft_layers import LayeredTracker, POLICY
         layered = LayeredTracker(config["width"], config["height"], config.get("arena"), background)
     clock = timestamps(video, request["ffprobe"])
+    reward_scan = None
+    if config.get("protocol") == "radial_arm_maze" and config.get("rewardCups"):
+        from ram_rewards import RewardScan
+        reward_scan = RewardScan(config["rewardCups"], config["walkablePolygonPx"],
+                                 config["width"], config["height"], config["geometryRevision"])
     intervention = None
     if is_classical and config.get("protocol") == "open_field":
         from behavior.intervention import InterventionGuard
@@ -1279,7 +1284,7 @@ def run(request_path):
 
             def publish_pending(current_drift=False):
                 write_started = time.perf_counter() if profile else 0.
-                for sample, flagged, measured_px, source_frame in pending:
+                for sample, flagged, measured_px, source_frame, reward_snapshot in pending:
                     flagged = flagged or current_drift
                     if flagged and sample["status"] != "missing":
                         sample.update(status="low_confidence", spatialRegion="unknown",
@@ -1293,6 +1298,10 @@ def run(request_path):
                         sample["observationState"] = "missing" if sample["status"] == "missing" else "observed" if sample["status"] == "valid" and sample["source"] != "predicted" else "uncertain"
                     if sample.get("features"):
                         sample["features"]["observationUsable"] = sample["status"] == "valid" and sample["source"] == "segmented"
+                    if reward_scan:
+                        reliable = sample["status"] == "valid" and sample["source"] == "segmented" and not flagged
+                        reward_scan.observe(reward_snapshot, sample["frameIndex"], sample["timestampSec"],
+                                            sample.get("bbox") if reliable else None)
                     if config.get("protocol") == "open_field":
                         from behavior.observation_quality import behavior_observation_quality
                         sample["behaviorObservation"] = behavior_observation_quality(sample)
@@ -1313,6 +1322,11 @@ def run(request_path):
                         report["qualityReasonCounts"][reason] = report["qualityReasonCounts"].get(reason, 0)+1
                     tracked = sample.get("trackingAccepted", False) and sample["source"] == "segmented"
                     report["trackingObservedFrames"] += bool(tracked)
+                    present = tracked or sample["status"] == "valid" and (sample["source"] == "manual" or is_ram_color)
+                    if present:
+                        report.setdefault("analysisStartFrame", sample["frameIndex"])
+                        report.setdefault("analysisStartSec", sample["timestampSec"])
+                        report["sessionObservedFrames"] = report.get("sessionObservedFrames", 0)+1
                     report["geometryRejectedFrames"] += bool(tracked and quality.get("geometry") != "floor")
                     report["kalmanUpdateCount"] += bool(sample.get("kalmanUpdated", False))
                     report["cameraUncertainFrames"] += flagged
@@ -1334,7 +1348,11 @@ def run(request_path):
                 if timestamp is None:
                     raise ValueError("Frames e timestamps divergiram; resultado não publicado")
                 tracking_started = time.perf_counter() if profile else 0.
-                if intervention and intervention.stopped is not None:
+                if intervention:
+                    termination = intervention.update(frame, timestamp)
+                    if termination:
+                        report["trackingTermination"] = termination
+                if intervention and (intervention.stopped is not None or (intervention.blocked and not anchors)):
                     result = intervention.suppress({})
                 elif index in by_frame:
                     anchor = by_frame[index]
@@ -1386,17 +1404,19 @@ def run(request_path):
                     result = {"xPx": None, "yPx": None, "source": result["source"], "status": "missing",
                               "reason": "outside_tracking_area", "trackingAccepted": False}
                 if intervention:
-                    termination = intervention.update(frame, timestamp, result)
-                    if termination:
-                        report["trackingTermination"] = termination
                     result = intervention.suppress(result)
                 if profile: stage_seconds["tracking"] += time.perf_counter()-tracking_started
                 guard_started = time.perf_counter() if profile else 0.
-                camera_state = segmenter.assess_camera(frame, index, exclude_box=result.get("bbox"))
+                camera_state = segmenter.motion_guard.state
+                if not intervention or not intervention.blocked:
+                    camera_state = segmenter.assess_camera(frame, index, exclude_box=result.get("bbox"))
+                if intervention and camera_state != "drift":
+                    intervention.record_observation(result)
                 if profile: stage_seconds["camera_guard"] += time.perf_counter()-guard_started
                 sample = {"frameIndex": index, "timestampSec": timestamp, "keypoint": "box_center", "likelihood": 0,
                           "metricReference": "box_center", "referenceApproved": config.get("referenceApproved", False), **result}
-                pending.append((sample, camera_state == "drift", segmenter.motion_guard.motion_px, frame if layered else None))
+                reward_snapshot = reward_scan.capture(frame, timestamp) if reward_scan else None
+                pending.append((sample, camera_state == "drift", segmenter.motion_guard.motion_px, frame if layered else None, reward_snapshot))
                 if index % 6 == 0:
                     publish_pending(camera_state == "drift")
                 report["cameraMotionState"] = camera_state
@@ -1420,10 +1440,18 @@ def run(request_path):
             if report["state"] == "succeeded" and next(clock, None) is not None:
                 raise ValueError("O decoder encerrou antes do fim dos timestamps")
             elapsed = time.perf_counter()-started
+            analysis_frames = index-report.get("analysisStartFrame", index)
             report.update(framesProcessed=index, elapsedSec=elapsed, processingFps=index/max(.001, elapsed), observationCoveragePct=100*counts["observed"]/max(1,index),
                           validObservationCoveragePct=100*counts["validObserved"]/max(1,index),
                           trackingObservedCoveragePct=100*report["trackingObservedFrames"]/max(1,index),
                           reviewRequiredFrames=counts["suspect"]+counts["missing"])
+            report.update(analysisFrames=analysis_frames,
+                          sessionObservationCoveragePct=100*report.get("sessionObservedFrames", 0)/max(1,analysis_frames))
+            if config.get("protocol") == "open_field" and report["state"] == "succeeded" and counts["missing"] == index:
+                report.update(state="failed",
+                    error="Nenhuma localização do animal foi obtida. Confira o vídeo e a calibração da arena.")
+            if reward_scan and report["state"] == "succeeded":
+                report["rewardAssessment"] = reward_scan.report()
             if profile and frame_latencies_ms:
                 ordered = sorted(frame_latencies_ms)
                 report["benchmarkProfile"] = {"stageSeconds": stage_seconds,
@@ -1440,7 +1468,6 @@ def run(request_path):
             atomic_json(root/"layer_manifest.json", dict(policy=POLICY, frameCount=index,
                 samplesSha256=digest(samples_path), sourceVideoPreserved=True))
         if request.get("wistarLabDirectory") and report["state"] == "succeeded":
-            from wistar_lab import run as run_wistar_lab
             anatomy_started = time.perf_counter()
             report.update(state="running",phase="anatomy",anatomyFramesProcessed=0,anatomyProcessingFps=None)
             write_json(status_path,report)
@@ -1460,11 +1487,20 @@ def run(request_path):
                               orientationRecoveryFramesTotal=total, elapsedSec=time.perf_counter()-started)
                 write_json(status_path, report)
 
-            report["wistarLab"] = run_wistar_lab(request,root,frame_size,autorotate,read_frames,
-                lambda: (root/"cancel").exists() or os.getppid()!=parent, update_anatomy,update_hardware,index,
-                update_orientation_recovery)
-            report.update(state="succeeded",anatomyFramesProcessed=index,elapsedSec=time.perf_counter()-started)
-        if request.get("auditVideo"):
+            try:
+                from wistar_lab import run as run_wistar_lab
+                report["wistarLab"] = run_wistar_lab(request,root,frame_size,autorotate,read_frames,
+                    lambda: (root/"cancel").exists() or os.getppid()!=parent, update_anatomy,update_hardware,index,
+                    update_orientation_recovery)
+                report["anatomyFramesProcessed"] = index
+            except InterruptedError:
+                raise
+            except Exception as error:
+                if config.get("protocol") != "radial_arm_maze":
+                    raise
+                report["anatomyError"] = str(error)[:1500]
+            report.update(state="succeeded",elapsedSec=time.perf_counter()-started)
+        if request.get("auditVideo") and report["state"] != "failed":
             from local_audit_video import finalize
             finalize(request, root, report, parent, write_json)
         write_json(status_path, report)

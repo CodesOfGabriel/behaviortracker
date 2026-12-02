@@ -157,14 +157,15 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
                     row = dict(frameIndex=i, timestampSec=timestamps[i], keypoint="box_center", likelihood=0.,
                         source="segmented", status="missing", xPx=None, yPx=None, trackingAccepted=False,
                         metricReference="box_center", referenceApproved=False, reason="no_detection", spatialRegion="unknown")
-                    neural=str(detection["observed"]).lower()=="true" and guard.stopped is None
+                    guard.update(frame, timestamps[i])
+                    neural=str(detection["observed"]).lower()=="true" and not guard.blocked
                     box=dict(zip(["x","y","width","height"],[float(detection[k]) for k in ["x","y","w","h"]])) if neural else None
                     if neural:
                         row.update(bbox=box,detectorBox=box,boxSource="detected",source="detected",likelihood=float(detection["score"] or 0.),
                             status="low_confidence",reason="silhouette_unresolved",trackingAccepted=True,
                             xPx=box["x"]+box["width"]/2,yPx=box["y"]+box["height"]/2,
                             localQuality=dict(tracking="observed",geometry="unknown",identity="consistent",reasons=["silhouette_unresolved"]))
-                    if guard.stopped is None:
+                    if not guard.blocked:
                         # Reuse precisely the same silhouette/appearance engine as
                         # local OpenCV. The neural rectangle guides association;
                         # its size or aspect never substitutes for a skeleton.
@@ -197,10 +198,8 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
                         if camera=="drift":
                             row.update(trackingAccepted=False,status="low_confidence",reason="camera_shift")
                             row["localQuality"]={"tracking":"uncertain","geometry":"unknown","identity":"unverified","reasons":["camera_shift"]}
-                    termination = guard.update(frame, timestamps[i], row)
-                    if guard.pending is not None or termination:
-                        row = {**row, **guard.suppress(row)}
-                        row.pop("bbox",None); row.pop("contour",None)
+                    guard.record_observation(row)
+                    row = {**row, **guard.suppress(row)}
                     row["trackingBox"] = tracking_box(row)
                     row["trackingBoxMethod"] = TRACKING_BOX_POLICY
                     row["bodyAxis"] = axis_filter.update(row)

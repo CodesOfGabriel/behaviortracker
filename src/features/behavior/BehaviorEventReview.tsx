@@ -4,11 +4,12 @@ import { Button } from "../../components/ui/Button";
 import { postureLabels, type BehaviorEvent, type BehaviorReview, type OftPosture } from "../../lib/behavior/types";
 import { intervalError } from "../../lib/behavior/validation";
 
-function EventRow({event,duration,reviewer,onReview,onSeek}: {event:BehaviorEvent;duration:number;reviewer:string;onReview:(event:BehaviorReview)=>Promise<void>;onSeek:(time:number)=>void}) {
+function EventRow({event,analysisStart,duration,reviewer,onReview,onSeek}: {event:BehaviorEvent;analysisStart:number;duration:number;reviewer:string;onReview:(event:BehaviorReview)=>Promise<void>;onSeek:(time:number)=>void}) {
   const [editing,setEditing]=useState(false), [start,setStart]=useState(event.startSec), [end,setEnd]=useState(event.endSec), [label,setLabel]=useState(event.behavior);
   const [busy,setBusy]=useState(false), [error,setError]=useState<string|null>(null);
   async function review(type:BehaviorReview["type"]) {
-    const problem=type==="CORRECT"?intervalError(start,end,duration):null;
+    const problem=type==="CORRECT"?intervalError(start,end,duration)
+      ?? (start < analysisStart ? "O episódio começa antes da primeira presença confirmada." : null):null;
     if(problem||!reviewer.trim()){setError(problem||"Informe o identificador do revisor.");return;}
     setBusy(true);setError(null);
     try{await onReview({id:crypto.randomUUID(),type,eventId:event.eventId,reviewerId:reviewer.trim(),createdAt:new Date().toISOString(),
@@ -23,9 +24,9 @@ function EventRow({event,duration,reviewer,onReview,onSeek}: {event:BehaviorEven
     {error&&<p role="alert">{error}</p>}
   </div>;
 }
-export function BehaviorEventReview({events,duration,onReview,onSeek}: {events:BehaviorEvent[];duration:number;onReview:(event:BehaviorReview)=>Promise<void>;onSeek:(time:number)=>void}) {
+export function BehaviorEventReview({events,analysisStart=0,duration,onReview,onSeek}: {events:BehaviorEvent[];analysisStart?:number;duration:number;onReview:(event:BehaviorReview)=>Promise<void>;onSeek:(time:number)=>void}) {
   const [reviewer,setReviewer]=useState("");
   return <section className="behavior-event-review"><h3>Revisar episódios</h3><label>Revisor<input value={reviewer} onChange={e=>setReviewer(e.target.value)} placeholder="Seu identificador" maxLength={200}/></label>
-    {events.length?events.map(event=><EventRow key={`${event.eventId}:${event.reviewStatus}`} event={event} duration={duration} reviewer={reviewer} onReview={onReview} onSeek={onSeek}/>):<p>Nenhum episódio automático nesta execução. Confira a cobertura antes de interpretar a contagem.</p>}
+    {events.length?events.map(event=><EventRow key={`${event.eventId}:${event.reviewStatus}`} event={event} analysisStart={analysisStart} duration={duration} reviewer={reviewer} onReview={onReview} onSeek={onSeek}/>):<p>Nenhum episódio automático nesta execução. Confira a cobertura antes de interpretar a contagem.</p>}
   </section>;
 }

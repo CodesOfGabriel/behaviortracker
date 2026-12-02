@@ -1,6 +1,6 @@
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { useOriginalVideo } from "../results/TrackingDetails";
-import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
+import type { RamSummaryRun } from "./RadialMazeSummary";
 import type { LocalAnalysisControls } from "../results/AnalysisWorkspace";
 import { LocalAuditVideo } from "../local/LocalAuditVideo";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
@@ -10,18 +10,22 @@ import { Button } from "../../components/ui/Button";
 import { boxCenterTrajectory, boxTrajectoryStyle } from "../../lib/boxes";
 import { downloadText } from "../../lib/csv";
 import { useAppStore } from "../../store/AppStore";
-import type { Point, PoseSample, RadialMazeExperiment } from "../../types";
+import type { CorrectionEvent, Point, PoseSample, RadialMazeExperiment } from "../../types";
+import { correctedRamSamples, deriveRamResult, ramFrames } from "../../lib/radial-maze/review";
+import type { RamRewardAssessment } from "../../lib/radial-maze/rewards";
 import { getStagedVideoSha256, stageVideo } from "../colab/analysis";
 import { isTauriRuntime } from "../colab/connection";
-import { cancelLocalJob, getLocalEnvironment, listLocalJobs, loadLocalResult, setupLocalEnvironment, stageLocalOriginal, startLocalJob, prepareWistarLab,
+import { assessSavedRamRewards, cancelLocalJob, getLocalEnvironment, listLocalJobs, listRamReviewEvents, loadLocalResult, setupLocalEnvironment, stageLocalOriginal, startLocalJob, prepareWistarLab,
   type LocalEnvironment, type LocalJob } from "../local/api";
 import { useWistarLabMode } from "../local/WistarLabMode";
+import { localTrackingWarning } from "../local/tracking-status";
 
 function errorText(reason: unknown) { return typeof reason === "string" ? reason : reason instanceof Error ? reason.message : String(reason); }
+const noReviewEvents: CorrectionEvent[] = [];
 
 export function RamLocalPanel({ experiment, children }: {
   experiment: RadialMazeExperiment;
-  children: (controls: LocalAnalysisControls) => ReactNode;
+  children: (controls: LocalAnalysisControls & { summaryRun: RamSummaryRun | null }) => ReactNode;
 }) {
   const { assets, setAsset, updateRadialMazeExperiment, analysisActivity, setAnalysisActivity } = useAppStore();
   const asset = assets[experiment.id];
@@ -29,10 +33,13 @@ export function RamLocalPanel({ experiment, children }: {
   const [jobs, setJobs] = useState<LocalJob[]>([]);
   const [samplesJobId, setSamplesJobId] = useState<string | null>(null);
   const [samples, setSamples] = useState<PoseSample[]>([]);
+  const [review, setReview] = useState<{ jobId: string; events: CorrectionEvent[]; error?: string } | null>(null);
+  const [savedRewards, setSavedRewards] = useState<{ key: string; assessment?: RamRewardAssessment; error?: string } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [useOpenCL, setUseOpenCL] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [anatomyNotice, setAnatomyNotice] = useState<string | null>(null);
   const [processingWidth, setProcessingWidth] = useState(640);
   const [strategy, setStrategy] = useState("classical_roi_v1");
   const [ramColor, setRamColor] = useState({ valueMin: 80, saturationMin: 25, labBMin: 135, minAreaPx: 280, maxAreaPx: 72000, minDensity: .12, maxSpeedFraction: .21, reacquireSec: .5, ambiguityMargin: .4 });
@@ -43,7 +50,18 @@ export function RamLocalPanel({ experiment, children }: {
   const originalUrl = useOriginalVideo(experiment, selected);
   const resultJobId = experiment.trackingSelection?.engine === "opencv" ? experiment.trackingSelection.jobId : null;
   const resultJobState = jobs.find(job => job.jobId === resultJobId)?.state;
-  const wistar = useWistarLabMode();
+  const readyResult = selected?.state === "succeeded" && samplesJobId === selected.jobId;
+  const reviewJobId = readyResult ? selected.jobId : null;
+  const { geometry } = experiment;
+  const staleMask = selected?.config.walkableMaskVersion !== geometry.walkableMaskVersion;
+  const rewardJobId = !staleMask && !selected?.report.rewardAssessment && geometry.arms.some(arm => arm.baited) ? reviewJobId : null;
+  const rewardKey = rewardJobId ? `${rewardJobId}:${geometry.walkableMaskVersion}:${geometry.revision}` : null;
+  const currentRewards = savedRewards?.key === rewardKey ? savedRewards : null;
+  const selectedReview = reviewJobId && review?.jobId === reviewJobId ? review : null;
+  const reviewEvents = selectedReview?.events ?? noReviewEvents;
+  const corrected = useMemo(() => readyResult ? correctedRamSamples(samples, reviewEvents) : samples, [readyResult, samples, reviewEvents]);
+  const derived = useMemo(() => readyResult ? deriveRamResult(corrected, experiment) : null, [readyResult, corrected, experiment]);
+  const wistar = useWistarLabMode(false, "wistar");
   const busy = running || Boolean(active) || Boolean(analysisActivity[experiment.id]?.starting);
   const bodyStrategy = wistar.enabled ? "ram_color_geometry_v2" : strategy;
 
@@ -69,6 +87,28 @@ export function RamLocalPanel({ experiment, children }: {
     return () => { live = false; };
   }, [resultJobId, resultJobState]);
 
+  useEffect(() => {
+    if (!reviewJobId) return;
+    let live = true;
+    void listRamReviewEvents(reviewJobId).then(events => {
+      if (live) setReview({ jobId: reviewJobId, events });
+    }).catch(reason => {
+      if (live) setReview({ jobId: reviewJobId, events: [], error: errorText(reason) });
+    });
+    return () => { live = false; };
+  }, [reviewJobId]);
+
+  useEffect(() => {
+    if (!rewardJobId || !rewardKey) return;
+    let live = true;
+    void assessSavedRamRewards(rewardJobId, geometry).then(assessment => {
+      if (live) setSavedRewards({ key: rewardKey, assessment });
+    }).catch(reason => {
+      if (live) setSavedRewards({ key: rewardKey, error: errorText(reason) });
+    });
+    return () => { live = false; };
+  }, [rewardJobId, rewardKey, geometry]);
+
   async function run(file?: File) {
     if (busy) return;
     if (!isTauriRuntime()) { setError("A análise local requer o aplicativo desktop."); return; }
@@ -77,7 +117,7 @@ export function RamLocalPanel({ experiment, children }: {
     const xs = polygon.map(point => point.x), ys = polygon.map(point => point.y);
     const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
     const arena = { cornersPx: [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }] };
-    setRunning(true); setError(null);
+    setRunning(true); setError(null); setAnatomyNotice(null);
     setAnalysisActivity(experiment.id, { starting: true, engine: "opencv", startedAt: Date.now(), message: "Verificando a cópia local do vídeo", error: null, videoProgress: null });
     let started = false;
     try {
@@ -92,19 +132,29 @@ export function RamLocalPanel({ experiment, children }: {
         if (!runtime.ready) throw new Error("Não foi possível preparar OpenCV local.");
       }
       setEnvironment(runtime);
-      if (wistar.enabled) await prepareWistarLab(text => setAnalysisActivity(experiment.id, { message: text }));
+      let anatomy = wistar.enabled;
+      if (anatomy) {
+        try {
+          await prepareWistarLab(text => setAnalysisActivity(experiment.id, { message: text }));
+        } catch (reason) {
+          anatomy = false;
+          setAnatomyNotice(`Análise realizada com OpenCV. A escala corporal ficou indisponível. ${errorText(reason)}`);
+        }
+      }
       if (file) {
         if (asset?.objectUrl) URL.revokeObjectURL(asset.objectUrl);
         setAsset(experiment.id, { ...asset, file, objectUrl: URL.createObjectURL(file) });
       }
+      const localStrategy = anatomy ? bodyStrategy : strategy;
       const job = await startLocalJob(experiment.id, uploadId, {
         protocol: "radial_arm_maze", width: experiment.video.width, height: experiment.video.height,
         arena, walkablePolygonPx: polygon, geometryRevision: experiment.geometry.revision,
         walkableMaskVersion: experiment.geometry.walkableMaskVersion,
-        mode: "auto", threshold: bodyStrategy === "classical_roi_v1" ? 25 : 110, minAreaFraction: 0.0001, maxAreaFraction: 0.2,
+        rewardCups: experiment.geometry.arms.filter(arm => arm.baited).map(arm => ({ id: arm.id, polygonPx: arm.cupPolygonPx })),
+        mode: "auto", threshold: localStrategy === "classical_roi_v1" ? 25 : 110, minAreaFraction: 0.0001, maxAreaFraction: 0.2,
         maxWidth: processingWidth, maxPredictionSec: 0.25, referenceApproved: false,
-        useOpenCL: !wistar.enabled && useOpenCL && Boolean(runtime.openclAvailable), strategy: bodyStrategy, ramColor,
-        ...(wistar.enabled ? { anatomyMode: "wistar_lab_v1", wistarLabGeometry: experiment.geometry, autorotate: true } : {}),
+        useOpenCL: !anatomy && useOpenCL && Boolean(runtime.openclAvailable), strategy: localStrategy, ramColor,
+        ...(anatomy ? { anatomyMode: "wistar_lab_v1", wistarLabGeometry: experiment.geometry, autorotate: true } : {}),
       }, { optimizeVideo: false, expectedVideoSha256: originalSha256 });
       started = true;
       setJobs(current => [{ ...job, uploadId, error: null, report: {} }, ...current]);
@@ -141,7 +191,11 @@ export function RamLocalPanel({ experiment, children }: {
     if (file) void run(file);
   }
 
-  const observed = samples.filter(sample => sample.status === "valid" && sample.source === "segmented" && sample.xPx != null && sample.yPx != null);
+  const selectedCoverage = useMemo(() => {
+    const frames = ramFrames(samples, experiment.geometry);
+    const start = frames.findIndex(frame => frame.center !== null);
+    return start < 0 ? null : 100 * frames.filter(frame => frame.center !== null).length / (frames.length - start);
+  }, [samples, experiment.geometry]);
   const trajectory = useMemo(() => boxCenterTrajectory(samples, experiment.video.width, experiment.video.height),
     [samples, experiment.video.width, experiment.video.height]);
   const selectedPolygon = Array.isArray(selected?.config.walkablePolygonPx)
@@ -164,7 +218,7 @@ export function RamLocalPanel({ experiment, children }: {
     }} />
     <h2><Cpu size={20} /> Tracking local</h2>
     <p>OpenCV observa o centro da caixa dentro da área marcada. A execução usa CPU por padrão.</p>
-    <div className="validation-box"><Info size={16} /><span>O centro da caixa não é o ponto anatômico mouse_center. Visitas exigem referências dos oito braços confirmadas. A proximidade ao pote não confirma retirada de alimento.</span></div>
+    <div className="validation-box"><Info size={16} /><span>A distância usa o centro da caixa. O Wistar Lab estima a escala com os pontos corporais. As sugestões de retirada usam mudanças visuais nos potes.</span></div>
     <details className="local-options"><summary>Opções avançadas</summary>
     <div className="local-analysis-settings"><p className="local-auto-note">{bodyStrategy === "ram_color_geometry_v2" ? "Os limiares de cor abaixo pertencem a esta sessão. Confira o contraste do animal e revise as observações após o tracking."
       : strategy === "classical_roi_v1" ? "O fundo mediano é estimado com amostras da sessão e permanece fixo. Revise as observações após o tracking."
@@ -184,6 +238,8 @@ export function RamLocalPanel({ experiment, children }: {
       : `${active.report.framesProcessed ?? 0}${active.report.totalFrames ? ` / ${active.report.totalFrames}` : ""} frames · ${active.report.computeBackend ?? "CPU"}`}</p>}
     {selected?.report.segmentationSelection && <p className="local-detection-result">{selected.report.backgroundReference ? "Contraste auxiliar estimado" : "Contraste estimado"}: {selected.report.segmentationSelection.mode === "dark" ? "animal escuro" : "animal claro"} · limiar {selected.report.segmentationSelection.threshold} · {selected.report.segmentationSelection.inspectedFrames ?? selected.report.segmentationSelection.sampledFrames} frames inspecionados.</p>}
     {error && <div role="alert" className="validation-box invalid"><Info size={16} />{error}</div>}
+    {anatomyNotice && <p role="status">{anatomyNotice}</p>}
+    {selected?.report.anatomyError && <p role="status">Escala corporal indisponível nesta execução. {selected.report.anatomyError}</p>}
     {selected && (selected.report.cameraUncertainFrames ?? 0) > 0 && <div role="status" className="validation-box invalid"><Info size={16} />
       Foi detectado deslocamento visual em relação à geometria; {selected.report.cameraUncertainFrames} frames ficaram incertos. Os centros continuam no vídeo para revisão.
     </div>}
@@ -192,12 +248,15 @@ export function RamLocalPanel({ experiment, children }: {
     </div>}
     {jobs.length > 0 && <div className="local-job-history"><h3>Execuções locais</h3>{jobs.map(job => <button key={job.jobId} type="button" disabled={busy || job.state !== "succeeded"} aria-pressed={selected?.jobId === job.jobId}
       onClick={() => { setSelectedId(job.jobId); updateRadialMazeExperiment(experiment.id, { status: "review", trackingSelection: { engine: "opencv", jobId: job.jobId } }); }}>
-      <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong><span>{job.state} · {job.report.observationCoveragePct == null ? "cobertura indisponível" : `${(samplesJobId === job.jobId && samples.length ? 100*observed.length/samples.length : job.report.observationCoveragePct).toFixed(1)}% de cobertura`}</span></button>)}</div>}
+      <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong><span>{localTrackingWarning(job)?.label ?? job.state}{(samplesJobId === job.jobId ? selectedCoverage : job.report.sessionObservationCoveragePct) == null
+        ? " · cobertura indisponível"
+        : ` · ${(samplesJobId === job.jobId ? selectedCoverage : job.report.sessionObservationCoveragePct)?.toFixed(1)}% de cobertura desde a primeira detecção`}</span></button>)}</div>}
   </section>;
-  const readyResult = selected?.state === "succeeded" && samplesJobId === selected.jobId;
   const empty = <section className="panel protocol-result-panel"><h2>Resultado local</h2><p>Selecione uma execução local concluída na aba Análise.</p></section>;
-  const detailsPanel = readyResult ? <>{!originalUrl && <Button variant="secondary" onClick={()=>reviewFileRef.current?.click()}>Abrir vídeo para revisão</Button>}
-      <RamReviewPanel key={selected.jobId} experiment={experiment} job={selected} raw={samples} videoUrl={originalUrl} /></> : empty;
+  const detailsPanel = readyResult && derived ? <>{!originalUrl && <Button variant="secondary" onClick={()=>reviewFileRef.current?.click()}>Abrir vídeo para revisão</Button>}
+      <RamReviewPanel key={selected.jobId} experiment={experiment} job={selected} raw={samples} samples={corrected} result={derived} videoUrl={originalUrl}
+        events={reviewEvents} reviewError={selectedReview?.error} loaded={!!selectedReview && !selectedReview.error}
+        onAppend={event => setReview(current => current && current.jobId === event.runId ? { ...current, events: [...current.events, event] } : current)}/></> : empty;
   const trajectoryPanel = <>
     {selected?.state === "succeeded" && samplesJobId === selected.jobId && <div className="ram-local-result"><p>{trajectory.boxFrames} de {samples.length} frames com caixa para visualização; {trajectory.uncertainFrames} incertos. O trajeto segue o centro da caixa sem aprovar métricas.</p>
       {selectedRevision !== experiment.geometry.revision && <p>Esta execução usa a revisão {String(selectedRevision)} da geometria; a revisão atual é {experiment.geometry.revision}.</p>}
@@ -211,12 +270,18 @@ export function RamLocalPanel({ experiment, children }: {
           strokeWidth={Math.max(2, experiment.video.width/500)} strokeLinecap="round" strokeLinejoin="round" />)}
       </svg><p>Verde: observado · âmbar: incerto · tracejado: previsto ou recuperado.</p></div>}
   </>;
-  return children({ run: () => void run(), busy, ready: Boolean(experiment.geometry.walkablePolygonPx?.length), job: (active ?? jobs[0] ?? null), panel,
+  const summaryRun = readyResult && selected.jobId === resultJobId ? {
+    jobId: selected.jobId, videoSha256: selected.videoSha256, result: selectedReview ? derived : null,
+    rewardAssessment: selected.report.rewardAssessment ?? currentRewards?.assessment,
+    rewardPending: Boolean(rewardKey && !currentRewards), rewardError: currentRewards?.error,
+    staleMask,
+    notice: selectedReview?.error ? "Não foi possível carregar as correções. Os valores vêm do rastreamento original." : undefined,
+  } : null;
+  return children({ run: () => void run(), busy, ready: Boolean(experiment.geometry.walkablePolygonPx?.length), job: (active ?? jobs[0] ?? null), panel, summaryRun,
     methodPanel: wistar.controls(busy),
     resultPanels: {
-      summary: readyResult ? <Card><CardHeader><CardTitle>Qualidade das observações</CardTitle></CardHeader><CardContent><p>{trajectory.boxFrames.toLocaleString("pt-BR")} de {samples.length.toLocaleString("pt-BR")} quadros com caixa · {trajectory.uncertainFrames.toLocaleString("pt-BR")} incertos.</p><p className="details-chart-note">Visitas e erros de memória dependem da geometria completa e da revisão dos frames.</p></CardContent></Card> : empty,
       video: selected?.state === "succeeded" ? <LocalAuditVideo key={selected.jobId} jobId={selected.jobId}
-        anatomy={selected.config.anatomyMode === "wistar_lab_v1"} title="Vídeo · Máquina local"/> : empty,
+        anatomy={selected.config.anatomyMode === "wistar_lab_v1" && !selected.report.anatomyError} title="Vídeo · Máquina local"/> : empty,
       trajectory: readyResult ? trajectoryPanel : empty,
       details: detailsPanel,
       exports: readyResult ? <section className="panel protocol-result-panel"><h2>Arquivos da execução local</h2><Button variant="secondary" onClick={()=>downloadText(`ram-${selected.jobId}.json`, JSON.stringify({job:selected,samples},null,2),"application/json")}>Exportar tracking RAM</Button></section> : empty,

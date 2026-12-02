@@ -1,9 +1,22 @@
 import { readFileSync } from "node:fs";
 import { test as base, expect, type Page } from "@playwright/test";
 import { experimentFixture, jobFixture, sampleFixture } from "../fixtures/experiment";
+import type { ColabJob } from "../../src/features/colab/analysis";
+import type { LocalFstResult, LocalJob } from "../../src/features/local/api";
+import type { Experiment, PoseSample } from "../../src/types";
+import type { RamRewardAssessment } from "../../src/lib/radial-maze/rewards";
 
 type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow" | "video-gallery";
 type Call = { command: string; args: Record<string, unknown> };
+type ResultFixtures = {
+  experiments: Experiment[];
+  localJobs: LocalJob[];
+  colabJobs: ColabJob[];
+  tracking: Record<string, PoseSample[]>;
+  forcedSwim: Record<string, LocalFstResult>;
+  colabResults: Record<string, string>;
+  savedRamRewards?: Record<string, RamRewardAssessment>;
+};
 declare global {
   interface Window {
     __desktopTest: { calls: Call[]; unexpected: string[]; annotations: Record<string, unknown>[]; releaseContext?: () => void; contextLoaded?: boolean; connected?: boolean };
@@ -12,11 +25,11 @@ declare global {
 
 // Only the IPC boundary is simulated. Components, store, routing, CSS, native
 // dialog behavior, focus, keyboard, media decoding and click hit testing are real.
-export async function prepareDesktop(page: Page, scenario: Scenario = "idle", samples = sampleFixture(), annotations: Record<string,unknown>[] = []) {
+export async function prepareDesktop(page: Page, scenario: Scenario = "idle", samples = sampleFixture(), annotations: Record<string,unknown>[] = [], results?: ResultFixtures) {
   const video = "data:video/mp4;base64," + readFileSync(new URL("../fixtures/arena.mp4", import.meta.url)).toString("base64");
-  await page.addInitScript(({ experiment, job, samples, video, scenario, annotations }) => {
+  await page.addInitScript(({ experiment, job, samples, video, scenario, annotations, results }) => {
     if (scenario === "empty") { experiment.trackingSelection = undefined; }
-    localStorage.setItem("behavetracker.experiments.v1", JSON.stringify([experiment]));
+    localStorage.setItem("behavetracker.experiments.v1", JSON.stringify(results?.experiments ?? [experiment]));
     localStorage.setItem("behavetracker.researcher.v1", JSON.stringify({ name: "Pesquisador de teste", laboratory: "Laboratório", university: "Universidade" }));
     const state: Window["__desktopTest"] = { calls: [], unexpected: [], annotations };
     window.__desktopTest = state;
@@ -32,12 +45,22 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
       switch (command) {
         case "get_google_oauth_config": return { connected: scenario!=="fresh-login"||Boolean(state.connected), accountEmail: "researcher@example.test", eligibleGpuCount: 0, runtimes: [], profiles: [] };
         case "list_local_tracking_jobs":
+          if (results) return results.localJobs.filter(run => run.experimentId === args.experimentId);
           if(scenario === "jobs-slow")return new Promise(()=>{});
           if(scenario === "video-gallery") return [currentJob,
             { ...currentJob, jobId: "tracking-00", createdAt: "2025-12-01T12:00:00Z" }];
           return scenario === "empty" ? [] : [currentJob];
-        case "list_colab_jobs": case "list_local_behavior_jobs": return [];
-        case "get_local_tracking_result": return scenario === "tracking-slow" ? new Promise(()=>{}) : samples;
+        case "list_colab_jobs": return results?.colabJobs.filter(run => run.experimentId === args.experimentId) ?? [];
+        case "list_local_behavior_jobs": case "list_ram_review_events": return [];
+        case "assess_saved_ram_rewards": return results?.savedRamRewards?.[String(args.jobId)] ?? {
+          method: "ram-cup-appearance-1", geometryRevision: args.geometryRevision, status: "completed", assessedPotIds: [], suggestions: [],
+        };
+        case "get_local_tracking_result": return scenario === "tracking-slow" ? new Promise(()=>{}) : results?.tracking[String(args.jobId)] ?? samples;
+        case "get_local_fst_result": return results?.forcedSwim[String(args.jobId)];
+        case "get_colab_job_result": return results?.colabResults[String(args.jobId)];
+        case "get_colab_job_video": return { jobId: args.jobId, videoPath: null, videoError: null };
+        case "get_ram_job_artifacts": case "get_fst_job_artifacts": return [];
+        case "get_fst_job_manifest": return {};
         case "get_local_wistar_result": case "get_colab_job_preparation": return null;
         case "get_colab_rearing_proposals": return null;
         case "get_local_rearing_preview": return JSON.parse(sessionStorage.getItem("test-rearing-preview")??"null");
@@ -47,6 +70,7 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "reveal_result_video": return null;
         case "get_staged_video_path": return video;
         case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false };
+        case "prepare_wistar_lab": return null;
         case "get_behavior_model_status":
           if (scenario === "model-slow") return new Promise(() => {});
           if (scenario === "model-error") throw new Error("Modelo indisponível");
@@ -133,7 +157,7 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         transformCallback: () => 1, unregisterCallback: () => {}, invoke },
     });
   }, { experiment: experimentFixture(), job: jobFixture(scenario === "running" || scenario === "cancel-error" ? "running" : "succeeded"),
-    samples, video, scenario, annotations });
+    samples, video, scenario, annotations, results });
 }
 
 export async function openExperiment(page: Page, scenario: Scenario = "idle", samples = sampleFixture(), annotations: Record<string,unknown>[] = []) {

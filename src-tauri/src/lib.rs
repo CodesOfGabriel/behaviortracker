@@ -85,6 +85,7 @@ pub fn run() {
             local_behavior::install_local_rearing_apex_model,
             local_tracking::get_local_audit_video,
             local_tracking::list_ram_review_events,
+            local_tracking::assess_saved_ram_rewards,
             local_tracking::append_ram_review_event,
             local_tracking::get_local_tracking_environment,
             local_tracking::setup_local_tracking_environment,

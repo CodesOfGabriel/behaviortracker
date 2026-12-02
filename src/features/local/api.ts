@@ -1,9 +1,10 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { parseCanonicalPoseCsv } from "../../lib/csv";
-import type { ArenaConfig, CorrectionEvent, PoseSample, SilhouetteMotionFeatures, VideoMetadata, VideoPreparation } from "../../types";
+import type { ArenaConfig, CorrectionEvent, PoseSample, RadialMazeGeometry, SilhouetteMotionFeatures, VideoMetadata, VideoPreparation } from "../../types";
 import { getStagedVideoSha256, stageVideo, type HybridBundleId, type VideoPreparationProgress } from "../colab/analysis";
 import { scalePoseToOriginal } from "../colab/videoGeometry";
 import { sessionCache, trackingResultCache } from "../../lib/session-cache";
+import type { RamRewardAssessment } from "../../lib/radial-maze/rewards";
 
 export type LocalEnvironment = { ready: boolean; version?: string; message?: string; openclAvailable?: boolean };
 export type LocalJob = {
@@ -16,7 +17,10 @@ export type LocalJob = {
   uploadId: string;
   config: Record<string, unknown> & { videoPreparation?: VideoPreparation };
   report: { elapsedSec?: number; phase?: string; referenceFrames?: number; framesProcessed?: number | null; totalFrames?: number | null; processingFps?: number | null; observationCoveragePct?: number; computeBackend?: string;
-    anatomyFramesProcessed?: number; anatomyProcessingFps?: number | null; anatomyCalibrating?: boolean; anatomyBackend?: string;
+    counts?: { missing?: number };
+    analysisStartSec?: number; analysisStartFrame?: number;
+    sessionObservationCoveragePct?: number;
+    anatomyFramesProcessed?: number; anatomyProcessingFps?: number | null; anatomyCalibrating?: boolean; anatomyBackend?: string; anatomyError?: string;
     orientationRecoveryFramesProcessed?: number; orientationRecoveryFramesTotal?: number;
     wistarLab?: { modelVersion: string; modelSha256: string; frames: number; counts: Record<string, number>;
       cpuThreads?: number; batchSize?: number; backend?: string; experimental: true;
@@ -28,7 +32,9 @@ export type LocalJob = {
     kalmanUpdateCount?: number; reasonCounts?: Record<string, number>; qualityReasonCounts?: Record<string, number>;
     backgroundReference?: { method: string; sampledFrames: number; frozen: boolean } | null;
     segmentationSelection?: { mode: "dark" | "light"; threshold: number; sampledFrames: number; inspectedFrames?: number; validFrames?: number; method: string } | null;
-    cameraMotionState?: "stable" | "drift" | "unavailable"; cameraUncertainFrames?: number; cameraMotionPx?: number | null };
+    cameraMotionState?: "stable" | "drift" | "unavailable"; cameraUncertainFrames?: number; cameraMotionPx?: number | null;
+    trackingTermination?: { reason: string; timestampSec?: number } | null;
+    rewardAssessment?: RamRewardAssessment };
 };
 
 export const cachedLocalResult = (jobId: string) => trackingResultCache.peek<PoseSample[]>([jobId]);
@@ -96,4 +102,10 @@ export const startLocalFst = (experimentId: string, uploadId: string, config: Re
 export const loadLocalFstResult = (jobId: string) => invoke<LocalFstResult>("get_local_fst_result", { jobId });
 
 export const listRamReviewEvents = (jobId: string) => invoke<CorrectionEvent[]>("list_ram_review_events", { jobId });
+export function assessSavedRamRewards(jobId: string, geometry: RadialMazeGeometry) {
+  const { walkableMaskVersion: maskVersion, revision: geometryRevision } = geometry;
+  const cups = geometry.arms.filter(arm => arm.baited).map(arm => ({ id: arm.id, polygonPx: arm.cupPolygonPx }));
+  return sessionCache.read(["ramRewards", jobId, maskVersion, String(geometryRevision), JSON.stringify(cups)],
+    () => invoke<RamRewardAssessment>("assess_saved_ram_rewards", { jobId, maskVersion, geometryRevision, cups }));
+}
 export const appendRamReviewEvent = (jobId: string, event: CorrectionEvent) => invoke<void>("append_ram_review_event", { jobId, event });

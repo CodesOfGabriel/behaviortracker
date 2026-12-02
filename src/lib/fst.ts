@@ -36,6 +36,28 @@ export function displayableFstPose(pose: { xPx: number | null; yPx: number | nul
     pose.likelihood >= threshold && pose.xPx >= x && pose.xPx < x+width && pose.yPx >= y && pose.yPx < y+height;
 }
 
+export function fstSessionObservations<T extends { animalId: string; presence: TankPresence; timestampSec: number }>(frames: readonly T[], animalId: string) {
+  const observations = frames.filter(frame => frame.animalId === animalId);
+  const firstPresent = observations.findIndex(frame => frame.presence === "IN_TANK");
+  return firstPresent < 0 ? [] : observations.slice(firstPresent);
+}
+
+export function summarizeFstPresence(frames: readonly { animalId: string; presence: TankPresence; timestampSec: number; bbox: BoundingBox | null }[], animalId: string) {
+  const session = fstSessionObservations(frames, animalId);
+  const counts = { IN_TANK: 0, UNCERTAIN: 0, NOT_IN_TANK: 0 };
+  let localized = 0;
+  for (const frame of session) {
+    counts[frame.presence]++;
+    if (frame.presence === "IN_TANK" && frame.bbox) localized++;
+  }
+  return { ...counts, localized, total: session.length, analysisStartSec: session[0]?.timestampSec ?? null };
+}
+
+export function meanFstObserved(frames: readonly FstFrame[], field: "relativeMotion" | "silhouetteChange" | "centroidMotion") {
+  const values = frames.flatMap(frame => frame.presence === "IN_TANK" && frame[field] !== null && Number.isFinite(frame[field]) ? [frame[field]] : []);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
 export interface FstFrame {
   frame: number; timestampSec: number; animalId: string; presence: TankPresence;
   bodyScore: number; silhouetteChange: number | null;

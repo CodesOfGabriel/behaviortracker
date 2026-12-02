@@ -1,7 +1,7 @@
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { TrackingDetails } from "../results/TrackingDetails";
+import type { RamSummaryRun } from "./RadialMazeSummary";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
-import type { PoseSample } from "../../types";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Download, Info } from "lucide-react";
 import type { ColabAnalysisControls } from "../results/AnalysisWorkspace";
@@ -10,28 +10,12 @@ import { loadColabJobs, loadColabResult, loadRamArtifacts,
 import { COLAB_STATUS_EVENT, emptyColabSummary, isTauriRuntime, loadColabSummary } from "../colab/connection";
 import { useAppStore } from "../../store/AppStore";
 import type { RadialMazeExperiment } from "../../types";
-
-type RamFrame = { frame: number; timestampSec: number; mouseCenter: { x: number; y: number } | null; likelihood: number | null; qualityFlags: string[] };
-type RamTrackingResult = { schemaVersion: "ram-tracking-1"; protocol: "radial_arm_maze";
-  engineId: "wistar_ram_hybrid_v1"; analysisStatus: "EXPERIMENTAL_NOT_FOR_METRICS";
-  jobId: string; modelBundleId: string; geometry: { revision: number; walkableMaskVersion: string; walkablePolygonPx: { x: number; y: number }[]; sourceWidth: number; sourceHeight: number };
-  video: { sha256: string; originalSha256: string; width: number; height: number };
-  frameCount: number; fps: number; observedFrames: number; frames: RamFrame[]; behaviorMetrics: null };
-
-function parseRamResult(text: string): RamTrackingResult {
-  const value = JSON.parse(text) as RamTrackingResult;
-  if (value.schemaVersion !== "ram-tracking-1" || value.protocol !== "radial_arm_maze"
-    || value.engineId !== "wistar_ram_hybrid_v1" || value.analysisStatus !== "EXPERIMENTAL_NOT_FOR_METRICS"
-    || value.behaviorMetrics !== null || !Array.isArray(value.frames) || value.frames.length !== value.frameCount
-    || !Number.isFinite(value.fps) || value.fps <= 0 || !Array.isArray(value.geometry?.walkablePolygonPx)) {
-    throw new Error("O resultado RAM não corresponde ao contrato de tracking experimental.");
-  }
-  return value;
-}
+import { deriveRamResult } from "../../lib/radial-maze/review";
+import { parseRamResult, ramColabSamples, ramColabSourceSamples, type RamTrackingResult } from "./ram-colab-result";
 
 export function RamColabPanel({ experiment, children }: {
   experiment: RadialMazeExperiment;
-  children: (controls: ColabAnalysisControls) => ReactNode;
+  children: (controls: ColabAnalysisControls & { summaryRun: RamSummaryRun | null }) => ReactNode;
 }) {
   const { assets, setAsset, updateRadialMazeExperiment, analysisActivity, setAnalysisActivity } = useAppStore();
   const asset = assets[experiment.id];
@@ -137,9 +121,18 @@ export function RamColabPanel({ experiment, children }: {
     if (file) void run(file);
   };
   const sampled = result?.frames.filter(row => row.mouseCenter).filter((_, index) => index % Math.max(1, Math.floor(result.frameCount / 800))) ?? [];
+  const firstObserved = result?.frames.findIndex(row => row.mouseCenter) ?? -1;
 
-  const detailSamples=useMemo<PoseSample[]>(()=>result?.frames.map(row=>({frameIndex:row.frame,timestampSec:row.timestampSec,keypoint:"mouse_center",
-    xPx:row.mouseCenter?.x??null,yPx:row.mouseCenter?.y??null,likelihood:row.likelihood??0,source:"detected",status:row.mouseCenter?"valid":"missing"}))??[],[result]);
+  const detailSamples = useMemo(() => result ? ramColabSamples(result) : [], [result]);
+  const summaryRun = useMemo<RamSummaryRun | null>(() => {
+    if (!result || experiment.trackingSelection?.engine !== "colab" || result.jobId !== experiment.trackingSelection.jobId) return null;
+    const staleMask = result.geometry.walkableMaskVersion !== experiment.geometry.walkableMaskVersion;
+    const base = { jobId: result.jobId, videoSha256: result.video.originalSha256, staleMask, rewardAssessment: result.rewardAssessment };
+    if (staleMask) return { ...base, result: null };
+    const samples = ramColabSourceSamples(result, experiment, detailSamples);
+    if (!samples) return { ...base, result: null, notice: "N?o foi poss?vel alinhar a trajet?ria ao v?deo original." };
+    return { ...base, result: deriveRamResult(samples, experiment) };
+  }, [result, experiment, detailSamples]);
 
   const panel = <section className="panel ram-colab-panel">
     <input ref={fileRef} className="sr-only" type="file" accept="video/*" onChange={attach}/>
@@ -149,7 +142,8 @@ export function RamColabPanel({ experiment, children }: {
   </section>;
   const trajectoryPanel = <>
     {result && <>
-      <div className="validation-box"><Info size={17}/><span>Tracking experimental: {result.observedFrames} de {result.frameCount} frames com centro confiável dentro da área analisável. Nenhuma visita, erro de memória ou recompensa foi calculada.</span></div>
+      <div className="validation-box"><Info size={17}/><span>{firstObserved < 0 ? "Presença do animal ainda não confirmada no vídeo."
+        : `Tracking experimental · ${result.observedFrames} de ${result.frameCount - firstObserved} quadros com centro confiável desde a primeira detecção.`}</span></div>
       {result.geometry.revision !== experiment.geometry.revision && <p>Esta execução usa a revisão {result.geometry.revision} da geometria. A geometria atual é a revisão {experiment.geometry.revision}.</p>}
       <svg className="ram-geometry-editor ram-geometry-preview" viewBox={`0 0 ${result.video.width} ${result.video.height}`} role="img" aria-label="Centros observados no labirinto">
         {experiment.calibrationThumbnailDataUrl && <image href={experiment.calibrationThumbnailDataUrl} width={result.video.width} height={result.video.height}/>}
@@ -162,9 +156,8 @@ export function RamColabPanel({ experiment, children }: {
   const empty = <section className="panel protocol-result-panel"><h2>Resultado Colab</h2><p>Selecione uma execução Colab concluída na aba Análise.</p></section>;
   const files = <section className="panel protocol-result-panel fst-exports"><h2>Arquivos da execução Colab</h2><div>{artifacts.map(file => <a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}</div></section>;
   const video = artifacts.find(file => /\.mp4$/i.test(file.name));
-  return children({ run: () => void run(), connected, job: active ?? selected ?? null, error, panel,
+  return children({ run: () => void run(), connected, job: active ?? selected ?? null, error, panel, summaryRun,
     resultPanels: {
-      summary: result ? <Card><CardHeader><CardTitle>Qualidade das observações</CardTitle></CardHeader><CardContent><p>{result.observedFrames.toLocaleString("pt-BR")} de {result.frameCount.toLocaleString("pt-BR")} quadros com centro confiável.</p><p className="details-chart-note">Visitas e erros de memória exigem revisão.</p></CardContent></Card> : empty,
       video: result ? <section className="panel protocol-result-panel results-video-section"><h2>Vídeo · Google Colab</h2>{video ? <><div className="results-video-player"><video controls playsInline src={video.url}/></div><a href={video.url} download={video.name}>Baixar MP4</a></> : <p>Esta execução não contém MP4 anotado. Os dados por frame estão na aba Arquivos.</p>}</section> : empty,
       trajectory: result ? trajectoryPanel : empty,
       details: result ? <TrackingDetails experiment={experiment} samples={detailSamples} reference="point"><Card><CardHeader><CardTitle>Trajetória observada</CardTitle></CardHeader><CardContent>{trajectoryPanel}</CardContent></Card></TrackingDetails> : empty,

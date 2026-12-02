@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock3,
-  FileVideo,
   FlaskConical,
   Plus,
   ShieldCheck,
@@ -13,27 +12,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../store/AppStore";
 import { Button } from "../../components/ui/Button";
-import { Badge } from "../../components/ui/Badge";
-import { formatDate, formatDuration } from "../../lib/format";
-import type { ExperimentStatus } from "../../types";
-
-const statusLabels: Record<ExperimentStatus, string> = {
-  draft: "Rascunho",
-  processing: "Processando",
-  review: "Resultado disponível",
-  completed: "Concluído",
-  blocked: "Bloqueado",
-  failed: "Falhou",
-};
-
-const statusTone: Record<ExperimentStatus, "neutral" | "success" | "warning" | "danger" | "info"> = {
-  draft: "neutral",
-  processing: "info",
-  review: "warning",
-  completed: "success",
-  blocked: "danger",
-  failed: "danger",
-};
+import { ExperimentCardContent } from "./ExperimentCardContent";
 
 export function Dashboard() {
   const { experiments, navigate, openDemo, deleteExperiment, analysisActivity } = useAppStore();
@@ -131,25 +110,7 @@ export function Dashboard() {
                   className="experiment-row"
                   onClick={() => navigate({ name: "results", experimentId: experiment.id })}
                 >
-                  <div className={`experiment-thumb${experiment.calibrationThumbnailDataUrl ? " has-image" : ""}`}>
-                    {experiment.calibrationThumbnailDataUrl
-                      ? <img src={experiment.calibrationThumbnailDataUrl} alt={`Frame de calibração de ${experiment.title}`} />
-                      : <><FileVideo size={20} /><span>Sem prévia</span></>}
-                  </div>
-                  <div className="experiment-main">
-                    <div className="experiment-title-row">
-                      <h3>{experiment.title}</h3>
-                      <Badge tone={statusTone[analysisActivity[experiment.id]?.starting ? "processing" : experiment.status]} dot>
-                        {analysisActivity[experiment.id]?.starting ? "Processando em segundo plano" : statusLabels[experiment.status]}
-                      </Badge>
-                    </div>
-                    <p>{experiment.testType === "forced_swim" ? experiment.subjects.map(s => s.subjectId).join(" · ") : experiment.subjectId}{experiment.group ? ` · ${experiment.group}` : ""}{experiment.testType === "radial_arm_maze" ? " · Labirinto Radial" : ""}</p>
-                    <div className="experiment-meta">
-                      <span>{formatDate(experiment.updatedAt)}</span>
-                      <span>{formatDuration(experiment.video.durationSec)} de vídeo</span>
-                      <span>{experiment.video.width} × {experiment.video.height}</span>
-                    </div>
-                  </div>
+                  <ExperimentCardContent experiment={experiment} running={analysisActivity[experiment.id]?.starting} />
                   <button
                     className="icon-button"
                     title="Excluir experimento"

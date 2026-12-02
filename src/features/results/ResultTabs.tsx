@@ -10,9 +10,9 @@ export type ResultView = typeof resultTabs[number]["id"] | "behavior";
 export type ResultPanels = Partial<Record<ResultView, ReactNode>>;
 
 export function ResultTabs<T extends ResultView>({ id, label, value, onChange, behavior = false }: {
-  id: string; label: string; value: T; onChange: (value: T) => void; behavior?: boolean;
+  id: string; label: string; value: T; onChange: (value: T) => void; behavior?: boolean | string;
 }) {
-  const items = behavior ? [...resultTabs.slice(0,2), {id:"behavior",label:"Rearing"}, ...resultTabs.slice(2)] : [...resultTabs];
+  const items = behavior ? [...resultTabs.slice(0,2), {id:"behavior",label: typeof behavior === "string" ? behavior : "Rearing"}, ...resultTabs.slice(2)] : [...resultTabs];
   return <EditorTabs id={id} label={label} items={items} value={value} onChange={next=>onChange(next as T)} />;
 }
 

@@ -25,8 +25,22 @@
       "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
     } },
     "spatialCalibration": { "type": "object", "required": ["pixelsPerCm", "method"], "properties": { "pixelsPerCm": { "type": "number", "exclusiveMinimum": 0 }, "method": { "const": "planar_uniform" } } },
+    "wistarReferenceLengthCm": { "type": "number", "exclusiveMinimum": 0 },
     "geometry": { "$ref": "#/$defs/geometry" },
     "geometryHistory": { "type": "array", "items": { "$ref": "#/$defs/geometry" } },
+    "rewardRemovals": { "type": "array", "items": {
+      "type": "object", "required": ["potId", "timestampSec", "source", "videoSha256", "runId", "geometryRevision", "recordedAt"],
+      "properties": {
+        "potId": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "timestampSec": { "type": "number", "minimum": 0 },
+        "source": { "const": "manual_video_review" },
+        "videoSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "runId": { "type": "string", "minLength": 1 },
+        "geometryRevision": { "type": "integer", "minimum": 1 },
+        "recordedAt": { "type": "string", "format": "date-time" },
+        "retracted": { "const": true }
+      }
+    } },
     "visitPolicy": { "$ref": "#/$defs/policy" },
     "corrections": { "type": "array" }
   },
@@ -45,6 +59,7 @@
     "geometry": { "type": "object", "required": ["revision", "arms", "walkableMaskVersion", "referenceFrameSec"], "properties": {
       "revision": { "type": "integer", "minimum": 1 },
       "eventGeometryConfirmed": { "type": "boolean" },
+      "eventGeometrySource": { "const": "contour_cups_v1" },
       "centerPolygonPx": { "type": "array", "items": { "$ref": "#/$defs/point" } },
       "walkablePolygonPx": { "$ref": "#/$defs/polygon" },
       "arms": { "type": "array", "minItems": 8, "maxItems": 8, "items": { "$ref": "#/$defs/arm" } },

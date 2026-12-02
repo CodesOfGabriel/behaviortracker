@@ -14,6 +14,7 @@ export type ExperimentStatus =
 
 export type AppRoute =
   | { name: "dashboard" }
+  | { name: "charts" }
   | { name: "new-experiment"; resumePreparation?: boolean }
   | { name: "edit-ram"; experimentId: string }
   | { name: "validation"; experimentId: string }
@@ -144,6 +145,7 @@ export interface RadialArm {
 }
 export interface RadialMazeGeometry {
   eventGeometryConfirmed?: boolean;
+  eventGeometrySource?: "contour_cups_v1";
   revision: number;
   walkablePolygonPx?: Point[];
   centerPolygonPx: Point[];
@@ -158,6 +160,16 @@ export interface RamVisitPolicy {
   unknownGapToleranceSec: number;
   choiceCriterion: "arm_entry" | "distal_reached";
 }
+export interface RamRewardRemoval {
+  potId: ArmId;
+  timestampSec: number;
+  source: "manual_video_review";
+  videoSha256: string;
+  runId: string;
+  geometryRevision: number;
+  recordedAt: string;
+  retracted?: true;
+}
 export interface RadialMazeExperiment {
   id: string; schemaVersion: "1.0"; analysisMethodVersion: "ram-1.0";
   analysisEngine: "wistar_ram_hybrid_v1"; modelBundleId: string;
@@ -166,8 +178,10 @@ export interface RadialMazeExperiment {
   video: VideoMetadata; calibrationThumbnailDataUrl?: string;
   geometry: RadialMazeGeometry; visitPolicy: RamVisitPolicy;
   geometryHistory?: RadialMazeGeometry[];
+  rewardRemovals?: RamRewardRemoval[];
   corrections: CorrectionEvent[]; trackingSelection?: TrackingSelection;
   spatialCalibration?: { pixelsPerCm: number; method: "planar_uniform" };
+  wistarReferenceLengthCm?: number;
 }
 export type Experiment = OpenFieldExperiment | ForcedSwimExperiment | RadialMazeExperiment;
 
@@ -232,6 +246,7 @@ export interface WistarLabObservation {
 
 export interface PoseSample {
   wistarLab?: WistarLabObservation;
+  ramBodyLengthPx?: number;
   oftLayers?: {
     version: "oft-layers-1";
     visualization?: {version:"image_flow_and_mask_v1";state:"estimated"|"unavailable"|"suspended"|"stopped";
@@ -315,6 +330,7 @@ export interface DetectionSample {
 }
 
 export interface OftMetrics {
+  analysisStartSec?: number | null;
   revision: "raw" | "reviewed";
   analysisDurationSec: number;
   validDurationSec: number;

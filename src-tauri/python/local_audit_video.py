@@ -302,6 +302,8 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
     is_fst = config.get("protocol") == "forced_swim"
     is_open_field = config.get("protocol", "open_field") == "open_field"
     wistar_lab=config.get("anatomyMode")=="wistar_lab_v1"
+    if config.get("protocol") == "radial_arm_maze" and not (root / "wistar-lab.jsonl").is_file():
+        wistar_lab = False
     anatomy={}
     if wistar_lab:
         with (root/"wistar-lab.jsonl").open(encoding="utf-8") as sidecar:

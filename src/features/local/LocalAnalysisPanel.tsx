@@ -9,6 +9,7 @@ import { loadStagedVideo, type VideoPreparationProgress } from "../colab/analysi
 import { isTauriRuntime } from "../colab/connection";
 import { cancelLocalJob, getLocalEnvironment, setupLocalEnvironment, listLocalJobs, stageLocalOriginal, startLocalJob, prepareWistarLab, type LocalJob } from "./api";
 import { useWistarLabMode } from "./WistarLabMode";
+import { hasNoTracking, localTrackingWarning, noTrackingMessage } from "./tracking-status";
 
 const stateLabel: Record<LocalJob["state"], string> = {
   queued: "Na fila", running: "Em andamento", succeeded: "Concluída",
@@ -17,6 +18,10 @@ const stateLabel: Record<LocalJob["state"], string> = {
 
 function message(reason: unknown) {
   return typeof reason === "string" ? reason : reason instanceof Error ? reason.message : String(reason);
+}
+
+function acceptedCoverage(job: LocalJob) {
+  return job.report.sessionObservationCoveragePct ?? job.report.trackingObservedCoveragePct;
 }
 
 export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, children }: {
@@ -36,6 +41,8 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
   const busy = running || Boolean(active) || colabBusy;
   const selected = jobs.find(job => experiment.trackingSelection?.engine === "opencv" && job.jobId === experiment.trackingSelection.jobId);
   const preparation = (active ?? selected)?.config.videoPreparation;
+  const latest = active ?? jobs[0] ?? null;
+  const selectedWarning = localTrackingWarning(selected);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -96,6 +103,7 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
         if (!current) throw new Error("A execução local não foi encontrada.");
         setJobs(previous => [current, ...previous.filter(item => item.jobId !== current.jobId)]);
         if (current.state === "succeeded") {
+          if (hasNoTracking(current)) throw new Error(noTrackingMessage);
           if (!await selectSource({ engine: "opencv", jobId: current.jobId })) throw new Error("O resultado local não pôde ser aberto.");
           break;
         }
@@ -128,7 +136,7 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
       {preparation && <p>{preparation.message} Original {formatBytes(preparation.originalBytes)} · análise {formatBytes(preparation.uploadBytes)}</p>}
       {selected?.report.segmentationSelection && <p className="local-detection-result">{selected.report.backgroundReference ? "Contraste auxiliar estimado" : "Contraste estimado"}: {selected.report.segmentationSelection.mode === "dark" ? "animal escuro" : "animal claro"} · limiar {selected.report.segmentationSelection.threshold} · {selected.report.segmentationSelection.inspectedFrames ?? selected.report.segmentationSelection.sampledFrames} frames inspecionados.</p>}
       {selected?.report.backgroundReference && <p>Fundo fixo estimado com {selected.report.backgroundReference.sampledFrames} amostras da sessão.
-        {selected.report.trackingObservedCoveragePct != null && ` ${selected.report.trackingObservedCoveragePct.toFixed(1)}% de localizações aceitas pelo rastreador.`}
+        {acceptedCoverage(selected) != null && ` ${acceptedCoverage(selected)?.toFixed(1)}% de localizações aceitas pelo rastreador.`}
         {selected.report.validObservationCoveragePct != null && ` ${selected.report.validObservationCoveragePct.toFixed(1)}% de observações sem alertas.`}
         {selected.report.reviewRequiredFrames != null && ` ${selected.report.reviewRequiredFrames} frames exigem revisão.`}</p>}
       {selected?.report.rearing&&<p role="status">{selected.report.rearing.state==="model_unavailable"
@@ -146,14 +154,14 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
         {jobs.map(job => <button type="button" key={job.jobId} disabled={busy || job.state !== "succeeded"}
           aria-pressed={selected?.jobId === job.jobId} onClick={() => void selectSource({ engine: "opencv", jobId: job.jobId })}>
           <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong>
-          <span>{stateLabel[job.state]} · {job.config.orientationRecovery === "conservative_v2" ? "Wistar Lab V1 com recuperação de orientação"
+          <span>{localTrackingWarning(job)?.label ?? stateLabel[job.state]} · {job.config.orientationRecovery === "conservative_v2" ? "Wistar Lab V1 com recuperação de orientação"
             : job.config.anatomyMode === "wistar_lab_v1" ? "Wistar Lab V1 — Experimental"
               : job.config.strategy === "wistar_hrnet" ? job.config.modelBundleId==="wistar_df_v2"?"Wistar em camadas":"Wistar + HRNet" : "OpenCV"}
-            {job.report.observationCoveragePct == null ? "" : ` · ${job.report.observationCoveragePct.toFixed(1)}% de cobertura`}</span>
+            {acceptedCoverage(job) != null
+              ? ` · ${acceptedCoverage(job)?.toFixed(1)}% de localizações aceitas`
+              : job.report.observationCoveragePct == null ? "" : ` · ${job.report.observationCoveragePct.toFixed(1)}% de cobertura`}</span>
         </button>)}</div>}
-      {selected && (selected.report.cameraUncertainFrames ?? 0) > 0 && <div className="validation-box invalid" role="status"><Info size={16} />
-        Foi detectado deslocamento visual em relação à calibração; {selected.report.cameraUncertainFrames} frames ficaram incertos e fora das métricas. Confira a arena e o vídeo.
-      </div>}
+      {selectedWarning && <div className="validation-box invalid" role="status"><Info size={16} />{selectedWarning.message}</div>}
       {selected?.report.cameraMotionState === "unavailable" && <div className="validation-box" role="status"><Info size={16} />
         Não foi possível verificar a estabilidade da câmera com pontos estáticos na arena. Confira visualmente a calibração ao longo do vídeo.
       </div>}
@@ -161,5 +169,5 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
     </section>}
   </>;
   return children({ run: () => void run(), busy, ready: experiment.video.timingSource !== "synthetic",
-    job: active ?? jobs[0] ?? null, panel, methodPanel: wistar.controls(busy) });
+    job: latest, panel, methodPanel: wistar.controls(busy) });
 }

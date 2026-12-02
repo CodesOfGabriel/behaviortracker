@@ -3,7 +3,6 @@ import { TrackingDetails } from "./TrackingDetails";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../../components/ui/card";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   CheckCircle2,
   Clock3,
@@ -18,13 +17,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ResultTabs } from "./ResultTabs";
+import { ResultHeader } from "./ResultHeader";
 import { RunZoneOccupancy } from "./RunZoneOccupancy";
 import { applyCorrections } from "../../lib/corrections";
 import { detectorTrajectory } from "../../lib/boxes";
 import { preferredReference, reviewEvents, trackingSourceKey } from "../../lib/tracking-reviews";
 import { downloadText, poseToCsv } from "../../lib/csv";
 import { calculateOftMetrics, calculateObservedFloorBoxMetrics, METRIC_POLICY } from "../../lib/metrics";
-import { metricEligible, originalPose, referencePoseSamples } from "../../lib/pose";
+import { metricEligible, observedPresenceStart, originalPose, referencePoseSamples } from "../../lib/pose";
 import { formatDuration } from "../../lib/format";
 import { useAppStore } from "../../store/AppStore";
 import { isTauriRuntime } from "../colab/connection";
@@ -42,6 +42,7 @@ import type { OftMetrics, OpenFieldExperiment } from "../../types";
 function metricsCsv(metrics: OftMetrics) {
   const rows = [
     ["metric", "value", "unit", "revision"],
+    ["analysis_start_in_video", metrics.analysisStartSec ?? "", "s", metrics.revision],
     ["analysis_duration", metrics.analysisDurationSec, "s", metrics.revision],
     ["valid_duration", metrics.validDurationSec, "s", metrics.revision],
     ["coverage", metrics.coveragePct, "%", metrics.revision],
@@ -104,12 +105,12 @@ export function Results({ experimentId }: { experimentId: string }) {
   const rawReference = useMemo(() => referencePoseSamples(rawSamples,referencePoint),[rawSamples,referencePoint]);
   const reviewedReference = useMemo(() => referencePoseSamples(reviewedSamples,referencePoint),[reviewedSamples,referencePoint]);
   const rawMetrics = useMemo(
-    () => experiment && rawReference.length ? calculateOftMetrics(rawReference, experiment.arena, { revision: "raw" }) : null,
-    [experiment, rawReference],
+    () => experiment && rawReference.length ? calculateOftMetrics(rawReference, experiment.arena, { revision: "raw", analysisStartSec: observedPresenceStart(rawSamples) }) : null,
+    [experiment, rawReference, rawSamples],
   );
   const reviewedMetrics = useMemo(
-    () => experiment && reviewedReference.length ? calculateOftMetrics(reviewedReference, experiment.arena, { revision: "reviewed" }) : null,
-    [experiment, reviewedReference],
+    () => experiment && reviewedReference.length ? calculateOftMetrics(reviewedReference, experiment.arena, { revision: "reviewed", analysisStartSec: observedPresenceStart(reviewedSamples) }) : null,
+    [experiment, reviewedReference, reviewedSamples],
   );
   const boxEstimates=useMemo(()=>experiment&&reviewedSamples.length?calculateObservedFloorBoxMetrics(reviewedSamples,experiment.arena,experiment.video.width,experiment.video.height):null,
     [reviewedSamples,experiment?.arena,experiment?.video.width,experiment?.video.height]);
@@ -129,7 +130,7 @@ export function Results({ experimentId }: { experimentId: string }) {
     const {revision: _revision,...values}=boxEstimates.metrics;
     downloadText("box_metrics_estimated.json",JSON.stringify({schemaVersion:"oft-box-estimates-1",experimentId:experiment.id,
       trackingSelection:experiment.trackingSelection,videoSha256:experiment.video.sha256,arenaRevision:experiment.arena.revision,
-      policy:boxEstimates.policy,metrics:values,frameCount:boxEstimates.frameCount,boxFrames:boxEstimates.boxFrames,
+      policy:boxEstimates.policy,metrics:values,frameCount:boxEstimates.frameCount,analysisFrameCount:boxEstimates.analysisFrameCount,boxFrames:boxEstimates.boxFrames,
       eligibleFloorFrames:boxEstimates.eligibleFloorFrames,exclusions:boxEstimates.exclusions,
       corrections:events,calibration:experiment.arena,scope:"observed_consecutive_floor_intervals_only"},null,2),"application/json");
   };
@@ -167,10 +168,7 @@ export function Results({ experimentId }: { experimentId: string }) {
     return (
       <div className="page results-page">
         <input ref={analysis.fileRef} type="file" accept="video/*" className="sr-only" onChange={analysis.attachFile} />
-        <button className="back-link" onClick={() => navigate({ name: "dashboard" })}><ArrowLeft size={16} /> Experimentos</button>
-        <section className="page-heading results-heading">
-          <div><div className="eyebrow">Análise Completa · Open Field Test</div><h1>{experiment.title}</h1><p>{experiment.subjectId} · Aguardando resultado do tracking</p></div>
-        </section>
+        <ResultHeader experiment={experiment} description={`${experiment.subjectId} · Aguardando resultado do tracking`} onBack={() => navigate({ name: "dashboard" })}/>
         <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
         {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}
         {workspace}
@@ -231,18 +229,11 @@ export function Results({ experimentId }: { experimentId: string }) {
   return (
     <div className="page results-page">
       <input ref={analysis.fileRef} type="file" accept="video/*" className="sr-only" onChange={analysis.attachFile} />
-      <button className="back-link" onClick={() => navigate({ name: "dashboard" })}><ArrowLeft size={16} /> Experimentos</button>
-      <section className="page-heading results-heading">
-        <div>
-          <div className="eyebrow">Análise Completa · Open Field Test</div>
-          <h1>{experiment.title}</h1>
-          <p>{experiment.subjectId}{experiment.group ? ` · ${experiment.group}` : ""} · Método {METRIC_POLICY.version}</p>
-        </div>
-        <div className="results-actions">
+      <ResultHeader experiment={experiment} onBack={() => navigate({ name: "dashboard" })}
+        description={`${experiment.subjectId}${experiment.group ? ` · ${experiment.group}` : ""} · Método ${METRIC_POLICY.version}`} actions={<>
           <Button variant="secondary" icon={<Download size={16} />} onClick={() => setResultView("exports")}>Exportar</Button>
           <Button icon={<Check size={16} />} disabled={analysis.busy || !localMetricsReady} onClick={() => updateExperiment(experiment.id, { status: "completed" })}>Concluir análise</Button>
-        </div>
-      </section>
+        </>}/>
       {analysis.error && resultView !== "runs" && <div className="validation-box invalid"><AlertTriangle size={16} />{analysis.error}</div>}
       <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
       {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}

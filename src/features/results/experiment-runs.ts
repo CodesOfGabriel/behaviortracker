@@ -3,6 +3,7 @@ import type { Experiment, TrackingSelection } from "../../types";
 import { loadColabJobs, type ColabJob } from "../colab/analysis";
 import { isTauriRuntime } from "../colab/connection";
 import { listLocalJobs, type LocalJob } from "../local/api";
+import { localTrackingWarning } from "../local/tracking-status";
 
 export type ExperimentRun = { key: string; engine: TrackingSelection["engine"]; jobId: string; createdAt: string;
   local?: LocalJob; colab?: ColabJob };
@@ -34,7 +35,10 @@ export function useExperimentRuns(experiment: Experiment) {
   },[experiment.id,experiment.testType]);
   return {runs:runs.filter(run=>(run.local??run.colab)?.experimentId===experiment.id),loading,error};
 }
-export const runLabel=(run:ExperimentRun)=>`${run.engine==="opencv"?"Máquina local":"Google Colab"} · ${new Date(run.createdAt).toLocaleString("pt-BR")} · ${run.jobId.slice(0,8)}`;
+export function runLabel(run: ExperimentRun) {
+  const warning = localTrackingWarning(run.local);
+  return `${run.engine === "opencv" ? "Máquina local" : "Google Colab"} · ${new Date(run.createdAt).toLocaleString("pt-BR")} · ${run.jobId.slice(0, 8)}${warning ? ` · ${warning.label}` : ""}`;
+}
 
 export function runProcessingSeconds(run?: ExperimentRun): number | null {
   if(run?.local){const value=run.local.report.elapsedSec;return value!=null&&Number.isFinite(value)&&value>=0?value:null;}

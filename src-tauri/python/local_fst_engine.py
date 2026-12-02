@@ -196,6 +196,7 @@ def run(request_path):
         px1, py1, px2, py2 = rects[animal]
         roi = next(t["roiPx"] for t in tanks if t["animalId"] == animal)
         sx, sy = roi["width"]/(px2-px1), roi["height"]/(py2-py1)
+        previous_present = False
         for record, state in zip(records, states):
             present = str(state) == "IN_TANK"
             box = record["bboxLocal"] if present else None
@@ -203,6 +204,9 @@ def run(request_path):
             motion = record["motionFeatures"] if present and box else None
             if motion:
                 motion["observationUsable"] = True
+                if not previous_present:
+                    motion.update(deltaSec=None, speedPxSec=None, changedPixelFraction=None, meanAbsDifference=None)
+            previous_present = present and box is not None
             frames.append({"frame": record["frame"], "timestampSec": record["timestampSec"],
                            "animalId": animal, "presence": str(state), "classification": "NOT_CLASSIFIED",
                            "bodyScore": record["bodyScore"], "motionFeatures": motion,

@@ -28,6 +28,7 @@ class InterventionTests(unittest.TestCase):
             background=np.full((240,320,3),128,np.uint8)
             guard=InterventionGuard(config(),background)
             frame=background.copy(); cv.rectangle(frame,(0,70),(125,190),colour,-1)
+            guard.update(background,0,sample())
             self.assertIsNone(guard.update(frame,10))
             pending=guard.suppress(sample())
             self.assertEqual(pending["status"],"missing")
@@ -41,6 +42,27 @@ class InterventionTests(unittest.TestCase):
             self.assertNotIn("contour",suppressed)
             self.assertFalse(suppressed["trackingAccepted"])
             self.assertEqual(behavior_observation_quality(suppressed),"UNOBSERVED")
+
+    def test_initial_placement_releases_after_clear_frames_and_arms_the_guard(self):
+        background=np.full((240,320,3),128,np.uint8)
+        guard=InterventionGuard(config(),background)
+        frame=background.copy(); cv.rectangle(frame,(0,70),(125,190),(0,0,0),-1)
+        guard.update(background,0)
+        guard.update(background,1)
+        for timestamp in (2,2.1,2.2):
+            self.assertIsNone(guard.update(frame,timestamp,sample()))
+            self.assertNotIn("bbox",guard.suppress(sample()))
+        guard.update(background,2.3)
+        guard.update(frame,2.4)
+        guard.update(background,2.5)
+        guard.update(background,2.74)
+        self.assertTrue(guard.blocked)
+        self.assertFalse(guard.body_areas)
+        guard.update(background,2.75,sample())
+        self.assertEqual(guard.suppress(sample()),sample())
+        self.assertTrue(guard.body_areas)
+        self.assertIsNone(guard.update(frame,3))
+        self.assertEqual(guard.update(frame,3.1)["timestampSec"],3)
 
     def test_animal_near_wall_and_internal_blob_do_not_latch(self):
         background=np.full((240,320,3),128,np.uint8)
@@ -56,6 +78,7 @@ class InterventionTests(unittest.TestCase):
         background=np.full((240,320,3),128,np.uint8)
         guard=InterventionGuard(config(),background)
         frame=background.copy();cv.rectangle(frame,(0,70),(125,190),(0,0,0),-1)
+        guard.update(background,0,sample())
         guard.update(frame,1);guard.update(background,1.04)
         self.assertIsNone(guard.stopped)
         self.assertEqual(guard.suppress(sample())["bbox"],sample()["bbox"])
@@ -65,6 +88,7 @@ class InterventionTests(unittest.TestCase):
         full=dict(width=320,height=240,arena=dict(cornersPx=[dict(x=0,y=0),dict(x=319,y=0),dict(x=319,y=239),dict(x=0,y=239)]))
         guard=InterventionGuard(full,background)
         frame=background.copy();cv.rectangle(frame,(0,70),(125,190),(0,0,0),-1)
+        guard.update(background,0,sample())
         guard.update(frame,1)
         self.assertIsNotNone(guard.update(frame,1.1))
 

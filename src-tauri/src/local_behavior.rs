@@ -999,12 +999,13 @@ pub fn append_behavior_review_event(
         return Err("Revisão inválida ou revisor ausente".into());
     }
     if event["type"] == "CORRECT" {
-        validate_interval(
-            &event,
-            result["metrics"]["analysisDurationSec"]
-                .as_f64()
-                .ok_or("Duração ausente")?,
-        )?;
+        let metrics = &result["metrics"];
+        let start = metrics["analysisStartSec"].as_f64().unwrap_or(0.);
+        let duration = metrics["analysisDurationSec"].as_f64().ok_or("Duração ausente")?;
+        validate_interval(&event, start + duration)?;
+        if event["startSec"].as_f64().is_some_and(|seconds| seconds < start) {
+            return Err("O episódio começa antes da primeira presença confirmada".into());
+        }
     }
     validate_review_overlap(
         &result["events"],

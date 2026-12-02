@@ -24,6 +24,30 @@ export function metricEligible(sample: PoseSample | undefined) {
         : sample.likelihood >= .6));
 }
 
+function hasObservedPresence(sample: PoseSample) {
+  if (sample.spatialRegion === "outside" || sample.reason === "camera_shift"
+    || sample.status === "out_of_arena" || sample.status === "jump"
+    || sample.source === "predicted" || sample.source === "recovered") return false;
+  if (sample.source === "manual") return metricEligible(sample);
+  if (sample.trackingAccepted === false || sample.localQuality && sample.localQuality.tracking !== "observed") return false;
+  if (sample.source === "segmented") return drawablePose(sample) && (sample.trackingAccepted === true || metricEligible(sample));
+  // Algumas execuções guardam a caixa observada mesmo quando falta a pose.
+  const box = sample.bbox;
+  return Boolean(box && [box.x, box.y, box.width, box.height].every(Number.isFinite) && box.width > 0 && box.height > 0)
+    || sample.status === "valid" && drawablePose(sample) && sample.likelihood >= .6;
+}
+
+/** Usa presença observada mesmo se a geometria ainda não permitir medir o deslocamento. */
+export function observedPresenceStart(samples: readonly PoseSample[]): number | null {
+  let start: number | null = null;
+  for (const sample of samples) {
+    if (Number.isFinite(sample.timestampSec) && sample.timestampSec >= 0 && hasObservedPresence(sample)) {
+      start = Math.min(start ?? sample.timestampSec, sample.timestampSec);
+    }
+  }
+  return start;
+}
+
 export function originalPose(sample: PoseSample): PoseSample {
   if (!sample.original) return sample;
   const { original, ...rest } = sample;

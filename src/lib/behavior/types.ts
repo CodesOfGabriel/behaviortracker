@@ -37,7 +37,7 @@ export type BehaviorPrediction = {
 };
 export type BehaviorMetrics = {
   schemaVersion: 1; modelId: string; modelVersion: string; validationStatus: "experimental";
-  metricSource: "automatic"; analysisDurationSec: number; classifiableDurationSec: number; unknownDurationSec: number; coveragePct: number | null;
+  metricSource: "automatic"; analysisStartSec?: number | null; analysisDurationSec: number; classifiableDurationSec: number; unknownDurationSec: number; coveragePct: number | null;
   rearing: {
     totalCount: number | null; supportedCount: number | null; unsupportedCount: number | null; unspecifiedCount: number | null;
     totalDurationSec: number | null; meanDurationSec: number | null; maxDurationSec: number | null;

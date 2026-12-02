@@ -3,17 +3,17 @@ import { AnalysisDetailsLayout, DetailsVideoCard } from "./AnalysisDetailsLayout
 import { ResultMotionChart } from "./ResultMotionChart";
 import { PresenceResultChart } from "./PresenceResultChart";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
-import { ExperimentRunSummary } from "./ExperimentRunSummary";
+import { ForcedSwimSummary } from "./ForcedSwimSummary";
 import { ExperimentVideos } from "./ExperimentVideos";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { ArrowLeft, ArrowRight, Download, Info, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { ArrowRight, Download, Info, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { ResultTabs, ResultPanel, type ResultView } from "./ResultTabs";
+import { ResultHeader } from "./ResultHeader";
 import { BoxTrajectoryView } from "./BoxTrajectoryView";
 import type { PoseSample } from "../../types";
 import { downloadText } from "../../lib/csv";
-import { formatDuration } from "../../lib/format";
-import { displayableFstPose, FST_ENGINE, FST_VERSION, validateForcedSwim, type FstResult } from "../../lib/fst";
+import { displayableFstPose, FST_VERSION, validateForcedSwim, type FstResult } from "../../lib/fst";
 import { useAppStore } from "../../store/AppStore";
 import type { ForcedSwimExperiment, FstAnnotation, FstBehavior } from "../../types";
 import { AnalysisWorkspace } from "./AnalysisWorkspace";
@@ -22,24 +22,10 @@ import { loadColabJobs, loadColabResult, loadColabVideo,
 import { COLAB_STATUS_EVENT, emptyColabSummary, isTauriRuntime, loadColabSummary, type OAuthProfileSummary } from "../colab/connection";
 import { ForcedSwimLocalPanel } from "./ForcedSwimLocalPanel";
 
+import { parseFstResult } from "./fst-result";
+export { parseFstResult } from "./fst-result";
+
 const labels: FstBehavior[] = ["IMMOBILITY","SWIMMING","CLIMBING","MIXED","UNCERTAIN"];
-const presenceColor: Record<string,string> = {IN_TANK:"#51d2b0",NOT_IN_TANK:"#888f98",UNCERTAIN:"#d6a74f"};
-export function parseFstResult(text: string): FstResult {
-  const value = JSON.parse(text) as FstResult;
-  if (value.schemaVersion !== "fst-result-1" || value.protocol !== "forced_swim" || value.engineId !== FST_ENGINE ||
-      value.analysisVersion !== FST_VERSION || !Array.isArray(value.frames) || !Array.isArray(value.keypointNames) || !value.poseArrays || !Array.isArray(value.tanks) ||
-      !Array.isArray(value.subjects) || !Array.isArray(value.reviewShortlist) || !value.insufficientIntervals || !Number.isFinite(value.video?.fps) || value.video.fps <= 0 ||
-      !Number.isInteger(value.video.frameCount) || value.video.frameCount < 1 ||
-      value.frames.some(frame => !["IN_TANK","NOT_IN_TANK","UNCERTAIN"].includes(frame.presence) || frame.classification !== "NOT_CLASSIFIED" || (frame.presence !== "IN_TANK" && frame.bbox !== null))) {
-    throw new Error("Contrato do resultado FST incompatível.");
-  }
-  return value;
-}
-function mean(values: (number|null)[]) {
-  const valid=values.filter((v):v is number=>v!==null&&Number.isFinite(v));
-  return valid.length?valid.reduce((a,b)=>a+b,0)/valid.length:null;
-}
-function showNumber(value:number|null,digits=3) {return value===null?"Dados insuficientes":value.toFixed(digits);}
 function jobStatus(status: ColabJob["status"]) {
   switch (status) {
     case "succeeded": return "Concluída";
@@ -116,7 +102,7 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
   },[experimentId]);
   useEffect(()=>{
     setResult(null);setManifest(null);setArtifacts([]);setLabeledVideo(null);setLabeledVideoError(null);
-    if(!colabSelected || !selectedJobId || !selectedJob?.resultsReady)return;
+    if(!colabSelected || !selectedJobId || !selectedJob?.resultsReady){setLoadingResult(false);return;}
     let live=true;setLoadingResult(true);
     void loadColabResult(selectedJobId).then(parseFstResult).then(data=>{if(experiment?.video.sha256 && data.video.originalSha256!==experiment.video.sha256)throw new Error("O resultado não corresponde ao vídeo original do experimento.");return data}).then(data=>{if(live){setResult(data);setTime(0);setSelectedAnimal(data.subjects[0]?.animalId??"animal_1");setError(null)}})
       .catch(reason=>{if(live)setError(`Não foi possível abrir o resultado FST: ${String(reason)}`)})
@@ -188,15 +174,20 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
   const useOriginal=Boolean(originalUrl);
   const displayedWidth=videoSize?.src===videoSource?videoSize.width:result?.video.width??1;
   const displayedHeight=videoSize?.src===videoSource?videoSize.height:result?.video.height??1;
+  const selectedColabResult = result?.runId === experiment.trackingSelection?.jobId ? result : null;
   return <ForcedSwimLocalPanel experiment={experiment}>{local => <div className="page results-page fst-results">
     <input ref={fileRef} type="file" accept="video/*" className="sr-only" onChange={attach}/>
-    <button className="back-link" onClick={()=>navigate({name:"dashboard"})}><ArrowLeft size={16}/> Experimentos</button>
-    <section className="page-heading results-heading"><div><div className="eyebrow">Análise Completa · Forced Swim Test</div><h1>{experiment.title}</h1><p>{experiment.subjects.map(s=>`${s.animalId}: ${s.subjectId}`).join(" · ")} · {experiment.video.filename}</p></div>
-</section>
+    <ResultHeader experiment={experiment} onBack={() => navigate({ name: "dashboard" })}
+      description={[...experiment.subjects.map(subject => subject.subjectId), experiment.group, experiment.video.filename].filter(Boolean).join(" · ")}/>
     {error&&visibleView!=="runs"&&<div role="alert" className="validation-box invalid"><Info size={16}/>{error}</div>}
     <ResultTabs id="fst-view" label="Áreas da análise FST" value={visibleView} onChange={setView}/>
-    {!colabSelected && (["summary","trajectory","details","exports"] as const).map(tab =>
-      <ResultPanel key={tab} id="fst-view" view={tab} active={visibleView}>{tab==="summary"&&visibleView==="summary"&&<ExperimentRunSummary experiment={experiment}/>} {local.resultPanels?.[tab]}</ResultPanel>)}
+    <ResultPanel id="fst-view" view="summary" active={visibleView}>
+      {visibleView === "summary" && <ForcedSwimSummary experiment={experiment}
+        result={colabSelected ? selectedColabResult : local.result}
+        selectedAnimal={selectedAnimal} onAnimalChange={setSelectedAnimal} onSeek={seek}/>}
+    </ResultPanel>
+    {!colabSelected && (["trajectory","details","exports"] as const).map(tab =>
+      <ResultPanel key={tab} id="fst-view" view={tab} active={visibleView}>{local.resultPanels?.[tab]}</ResultPanel>)}
     <ResultPanel id="fst-view" view="video" active={visibleView}>{visibleView==="video"&&<ExperimentVideos experiment={experiment}/>}</ResultPanel>
     <div className="fst-runs-content" role="tabpanel" id="fst-view-runs-panel" aria-labelledby="fst-view-runs-tab" hidden={visibleView!=="runs"}>
       <AnalysisWorkspace experimentId={experimentId} protocol="forced_swim"
@@ -220,7 +211,6 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
     </div>
     <div className="fst-result-content">
     {colabSelected&&!result&&!loadingResult&&visibleView!=="runs"&&visibleView!=="video"&&visibleView!=="summary"&&<section className="panel"><h2>Resultado FST</h2><p>Selecione uma execução concluída na aba Análise.</p></section>}
-    {colabSelected&&!result&&visibleView==="summary"&&<ExperimentRunSummary experiment={experiment}/>}
     {colabSelected&&loadingResult&&<p role="status">Carregando dados FST da execução…</p>}
     {colabSelected&&result&&<>
       <ResultPanel id="fst-view" view="trajectory" active={visibleView}><BoxTrajectoryView tracks={colabTracks} width={result.video.width} height={result.video.height}/></ResultPanel>
@@ -253,20 +243,6 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
 
           </CardContent></Card>
         </AnalysisDetailsLayout>
-      </ResultPanel>
-      <ResultPanel id="fst-view" view="summary" active={visibleView}>
-        {visibleView==="summary"&&<ExperimentRunSummary experiment={experiment}/>}
-        <Card className="fst-animals"><CardHeader><CardTitle>Resultados por animal</CardTitle></CardHeader><CardContent>
-          <SelectMenu label="Animal do resumo" value={selectedAnimal} onChange={setSelectedAnimal} options={result.subjects.map(subject=>({value:subject.animalId,label:`${subject.animalId} · ${subject.subjectId}`}))}/>
-        {result.subjects.map(s=>{const values=result.frames.filter(f=>f.animalId===s.animalId);const confirmed=values.filter(f=>f.presence==="IN_TANK");const quality=result.quality[s.animalId];const bins=Array.from({length:Math.min(120,values.length)},(_,i)=>values[Math.min(values.length-1,Math.floor(i*values.length/Math.min(120,values.length)))]);
-          return selectedAnimal===s.animalId&&<article key={s.animalId} className={`fst-animal-card ${selectedAnimal===s.animalId?"selected":""}`}>
-            <h3>{s.animalId} · {s.subjectId}</h3><div className="fst-metrics"><div><span>Tempo de vídeo</span><strong>{formatDuration(result.video.frameCount/result.video.fps)}</strong></div><div><span>Presença confirmada</span><strong>{formatDuration(quality?.presenceSec??0)}</strong></div><div><span>Caixa visual com presença</span><strong>{quality?.localizedShareOfPresence===undefined?"—":`${(quality.localizedShareOfPresence*100).toFixed(1)}%`}</strong><small>heurística visual · conferir frames</small></div><div><span>Cobertura anatômica com presença</span><strong>{((quality?.anatomicalCoverage??0)*100).toFixed(1)}%</strong></div><div><span>Movimento corporal relativo</span><strong>{showNumber(mean(confirmed.map(f=>f.relativeMotion)))}</strong><small>diagonais da ROI/s · observado</small></div><div><span>Alteração de silhueta</span><strong>{showNumber(mean(confirmed.map(f=>f.silhouetteChange)))}</strong><small>fração/s · observado</small></div><div><span>Movimento do centro corporal</span><strong>{showNumber(mean(confirmed.map(f=>f.centroidMotion)))}</strong><small>diagonais da ROI/s · observado</small></div><div><span>Dados insuficientes</span><strong>{formatDuration(quality?.insufficientDataSec??0)}</strong></div><div><span>Classificação automática</span><strong>NOT_CLASSIFIED</strong></div></div>
-            <div className="fst-timeline-label">Presença</div><div className="fst-timeline" role="img" aria-label={`Presença temporal de ${s.animalId}`}>{bins.map((item,i)=><button key={i} type="button" title={`${item.timestampSec.toFixed(1)} s · ${item.presence}`} style={{background:presenceColor[item.presence]}} onClick={()=>seek(item.timestampSec)}/>)}</div>
-            <div className="fst-timeline-label">Atividade visual</div><div className="fst-timeline" role="img" aria-label={`Atividade observada de ${s.animalId}`}>{bins.map((item,i)=><button key={i} type="button" title={`${item.timestampSec.toFixed(1)} s · ${item.presence==="IN_TANK"?(item.relativeMotion===null?"tracking insuficiente":`movimento relativo ${item.relativeMotion.toFixed(3)}`):item.presence}`} style={{background:item.presence!=="IN_TANK"?presenceColor[item.presence]:item.relativeMotion===null?"#87749b":"#27b98f",opacity:item.presence==="IN_TANK"&&item.relativeMotion!==null?Math.min(1,.35+item.relativeMotion*4):1}} onClick={()=>seek(item.timestampSec)}/>)}</div><div className="fst-timeline-legend"><span>● Presente</span><span>● Ausente</span><span>● Incerto</span><span className="tracking-gap">● Tracking insuficiente</span></div>
-            {selectedAnimal===s.animalId&&<p className="fst-note">A intensidade da segunda faixa representa atividade visual observada; roxo indica tracking insuficiente. Nenhuma faixa equivale a imobilidade, natação ou escalada classificadas.</p>}
-            {selectedAnimal===s.animalId&&(result.insufficientIntervals[s.animalId]?.length??0)>0&&<div className="fst-insufficient-list"><h4>Intervalos de tracking insuficiente</h4>{result.insufficientIntervals[s.animalId].slice(0,20).map((gap,i)=><button key={i} onClick={()=>seek(gap.startSec)}>{gap.startSec.toFixed(1)}–{gap.endSec.toFixed(1)} s</button>)}{result.insufficientIntervals[s.animalId].length>20&&<small>Mais {result.insufficientIntervals[s.animalId].length-20} intervalos no resultado exportado.</small>}</div>}
-          </article>})}
-        </CardContent></Card>
       </ResultPanel>
       <section className="fst-exports" role="tabpanel" id="fst-view-exports-panel" aria-labelledby="fst-view-exports-tab" hidden={visibleView!=="exports"}><h2>Exportações FST</h2><p>Arquivos da execução selecionada, separados das métricas de Campo Aberto.</p><div>{artifacts.map(file=><a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}{labeledVideo&&<a href={labeledVideo} download="fst_annotated.mp4"><Download size={15}/>MP4 anotado</a>}</div><Button variant="secondary" disabled={!manifest} onClick={()=>downloadText(`fst-${result.runId}-manifest-reviewed.json`,JSON.stringify({...manifest,reviewExportedAt:new Date().toISOString(),manualAnnotations:annotations},null,2),"application/json")}>Exportar manifesto com revisão humana</Button></section>
     </>}

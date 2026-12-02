@@ -132,6 +132,13 @@ struct FstConfiguration {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct RamRewardCup {
+    id: u8,
+    polygon_px: Vec<ImagePoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RamConfiguration {
     revision: u32,
     walkable_mask_version: String,
@@ -139,6 +146,8 @@ struct RamConfiguration {
     source_width: u32,
     source_height: u32,
     preparation_policy_version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reward_cups: Vec<RamRewardCup>,
 }
 
 impl RamConfiguration {
@@ -149,6 +158,13 @@ impl RamConfiguration {
             || self.walkable_polygon_px.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()
                 || p.x < 0.0 || p.y < 0.0 || p.x > workload.width as f64 || p.y > workload.height as f64) {
             return Err("Área do labirinto radial inválida para o vídeo preparado.".into());
+        }
+        let mut cup_ids = std::collections::HashSet::new();
+        if self.reward_cups.len() > 8 || self.reward_cups.iter().any(|cup|
+            !(1..=8).contains(&cup.id) || !cup_ids.insert(cup.id) || cup.polygon_px.len() < 3 || cup.polygon_px.len() > 128
+            || cup.polygon_px.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()
+                || p.x < 0.0 || p.y < 0.0 || p.x > workload.width as f64 || p.y > workload.height as f64)) {
+            return Err("Marcação de pote inválida para o vídeo preparado.".into());
         }
         Ok(())
     }
@@ -2792,11 +2808,12 @@ fn ram_code(video: &str, output: &str, ram: &RamConfiguration, workload: &Analys
         .replace("__ARENA__", "None");
     let detector = include_str!("../python/hybrid/detector_wistar.py");
     let source = include_str!("../python/ram_pipeline.py");
+    let reward_source = include_str!("../python/ram_rewards.py");
     let config = json!({"protocol":"radial_arm_maze","engineId":"wistar_ram_hybrid_v1",
         "jobId":job_id,"modelBundleId":bundle_id,"geometry":ram,
         "video":{"sha256":digest,"originalSha256":original_digest,"filename":filename,
             "width":workload.width,"height":workload.height}}).to_string();
-    format!("import json,runpy,sys\nfrom pathlib import Path\np=Path({output:?})\np.mkdir(parents=True,exist_ok=True)\nh=p/'hybrid'\nh.mkdir(exist_ok=True)\n(h/'__init__.py').write_text('')\n(h/'detector_wistar.py').write_text({detector:?},encoding='utf-8')\n(p/'hybrid_pipeline.py').write_text({hybrid:?},encoding='utf-8')\n(p/'ram_pipeline.py').write_text({source:?},encoding='utf-8')\nsys.path.insert(0,str(p))\nrunpy.run_path(str(p/'ram_pipeline.py'))['run']({video:?},{output:?},json.loads({config:?}))")
+    format!("import json,runpy,sys\nfrom pathlib import Path\np=Path({output:?})\np.mkdir(parents=True,exist_ok=True)\nh=p/'hybrid'\nh.mkdir(exist_ok=True)\n(h/'__init__.py').write_text('')\n(h/'detector_wistar.py').write_text({detector:?},encoding='utf-8')\n(p/'hybrid_pipeline.py').write_text({hybrid:?},encoding='utf-8')\n(p/'ram_pipeline.py').write_text({source:?},encoding='utf-8')\n(p/'ram_rewards.py').write_text({reward_source:?},encoding='utf-8')\nsys.path.insert(0,str(p))\nrunpy.run_path(str(p/'ram_pipeline.py'))['run']({video:?},{output:?},json.loads({config:?}))")
 }
 fn hybrid_render_code(video: &str, output: &str, arena: Option<&AnalysisArena>) -> String {
     let source = include_str!("../python/hybrid_render.py");

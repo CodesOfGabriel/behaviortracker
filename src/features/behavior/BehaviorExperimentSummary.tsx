@@ -7,9 +7,8 @@ import { reviewedEvents } from "../../lib/behavior/events";
 import { manualRearingSummary, rearingEpisodeCounts } from "../../lib/behavior/metrics";
 import { Button } from "../../components/ui/Button";
 import { isTauriRuntime } from "../colab/connection";
-import { listLocalJobs } from "../local/api";
-import { cachedAnnotations, listAnnotations, listBehaviorJobs, listBehaviorReviews, loadBehaviorResult,
-  loadColabRearingProposals, loadLocalRearingPreview } from "./api";
+import { cachedAnnotations, listAnnotations, listBehaviorJobs, listBehaviorReviews, loadBehaviorResult } from "./api";
+import { loadSummaryCandidates } from "./summary-candidates";
 import { BehaviorMetricSummary } from "./BehaviorMetricSummary";
 
 export function BehaviorExperimentSummary({experiment,onOpen,compact=true}: {experiment:OpenFieldExperiment;onOpen:()=>void;compact?:boolean}) {
@@ -28,20 +27,7 @@ export function BehaviorExperimentSummary({experiment,onOpen,compact=true}: {exp
   useEffect(()=>{
     if(!compact||!isTauriRuntime())return;
     let live=true;
-    async function loadCandidates() {
-      if(colabId)return loadColabRearingProposals(experiment.id,colabId);
-      if(!trackingId||!digest)return null;
-      const [preview, local]=await Promise.allSettled([
-        loadLocalRearingPreview(experiment.id,trackingId,digest), listLocalJobs(experiment.id,false),
-      ]);
-      if(preview.status==="fulfilled"&&preview.value)return preview.value.value.candidates;
-      const job=local.status==="fulfilled"&&local.value.find(job=>job.jobId===trackingId&&job.videoSha256===digest);
-      if(job&&job.report.rearing)return job.report.rearing.candidates;
-      if(preview.status==="rejected")throw preview.reason;
-      if(local.status==="rejected")throw local.reason;
-      return null;
-    }
-    void loadCandidates().then(value=>{if(live)setCandidates(value);})
+    void loadSummaryCandidates(experiment).then(value=>{if(live)setCandidates(value);})
       .catch(()=>{if(live)setCandidateError(true);});
     return()=>{live=false;};
   },[compact,experiment.id,trackingId,colabId,digest]);

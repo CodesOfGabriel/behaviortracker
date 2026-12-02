@@ -155,4 +155,21 @@ describe("local analysis state and command contracts", () => {
     expect(behavior.startBehavior).not.toHaveBeenCalled();
     expect(store.setAnalysisActivity).toHaveBeenLastCalledWith("ui-open-field", { starting: false, videoProgress: null });
   });
+
+  it("does not automatically select a historical success with every frame missing", async () => {
+    const job = jobFixture();
+    vi.mocked(local.listLocalJobs).mockResolvedValue([
+      { ...job, report: { framesProcessed: 24, counts: { missing: 24 } } },
+      { ...job, jobId: "partial", report: { observationCoveragePct: 99.8, trackingObservedCoveragePct: 28.1 } },
+    ]);
+    const { user, selectSource } = mount();
+    await user.click(screen.getByText("Histórico"));
+    await screen.findByRole("button", { name: /Sem rastreamento/ });
+    expect(screen.getByRole("button", { name: /28.1% de localizações aceitas/ })).toBeTruthy();
+    expect(screen.queryByText(/99.8% de cobertura/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Analisar" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert").textContent).toContain("sem localizar o animal");
+    expect(selectSource).not.toHaveBeenCalled();
+  });
 });

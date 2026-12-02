@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyCorrections } from "./corrections";
 import { calculateOftMetrics } from "./metrics";
-import { originalPose, referencePoseSamples, trajectorySegments } from "./pose";
+import { observedPresenceStart, originalPose, referencePoseSamples, trajectorySegments } from "./pose";
 import type { ArenaConfig, CorrectionEvent, PoseSample } from "../types";
 
 const arena: ArenaConfig = { revision: 1, cornersPx: [{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}], widthCm:100,heightCm:100,centerAreaFraction:.25,boundaryPolicy:"center_inclusive" };
@@ -69,9 +69,10 @@ describe("correções manuais alimentam trajeto e métricas", () => {
     const centers=referencePoseSamples(raw,"body_center");
     expect(centers.map(p=>p.status)).toEqual(["missing","valid","valid","missing"]);
     expect(centers[0].original).toBeUndefined();
-    expect(calculateOftMetrics(centers,arena).analysisDurationSec).toBeCloseTo(.3);
-    expect(calculateOftMetrics(centers,arena).unknownTimeSec).toBeCloseTo(.2);
-    expect(calculateOftMetrics(centers,arena).coveragePct).toBeCloseTo(100/3);
+    const metrics = calculateOftMetrics(centers, arena, { analysisStartSec: observedPresenceStart(raw) });
+    expect(metrics.analysisDurationSec).toBeCloseTo(.3);
+    expect(metrics.unknownTimeSec).toBeCloseTo(.2);
+    expect(metrics.coveragePct).toBeCloseTo(100/3);
   });
   it("uma posição humana fora do chão não vira ocupação válida", () => {
     const revised = applyCorrections([point(0),point(1),point(2)],[move(1,150)]);

@@ -24,21 +24,18 @@ function SystemIcon({ system }: { system: "mac" | "windows" | "linux" }) {
 export function DownloadPage() {
   const [macChip, setMacChip] = useState("silicon");
   const [release, setRelease] = useState(fallbackDesktopRelease);
-  const [latestVerified, setLatestVerified] = useState(false);
   useEffect(() => {
     let controller: AbortController;
     const refresh = () => {
       controller?.abort();
       const request = new AbortController();
       controller = request;
-      setLatestVerified(false);
       const timeout = window.setTimeout(() => request.abort(), 5000);
       void fetchLatestDesktopRelease(request.signal).then(current => {
         if (request.signal.aborted) return;
         setRelease(current);
-        setLatestVerified(true);
       }).catch(() => {
-        // Preserve working links and label them as the last verified version.
+        // Keep the current links if GitHub cannot provide a complete release.
       }).finally(() => window.clearTimeout(timeout));
     };
     const onVisibility = () => { if (document.visibilityState === "visible") refresh(); };
@@ -114,7 +111,7 @@ export function DownloadPage() {
           </CardContent>
         </Card>
       </div>
-      <p className="download-release"><span>{latestVerified ? "Instaladores:" : "Últimos instaladores verificados:"} {release.version}</span><span aria-hidden="true">·</span><a href={release.releaseUrl} target="_blank" rel="noopener noreferrer">Notas da versão</a></p>
+      <p className="download-release"><span>Versão para download {release.version}</span><span aria-hidden="true">·</span><a href={release.releaseUrl} target="_blank" rel="noopener noreferrer">Notas da versão</a></p>
       <SoftwareCitation />
       <div className="download-institutions" role="group" aria-label="Instituições">
         <span className="download-institution download-institution-ufpel"><img src="/ufpel.png" alt="Universidade Federal de Pelotas (UFPel)" width="72" height="72" /></span>

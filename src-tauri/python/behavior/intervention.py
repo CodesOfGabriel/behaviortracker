@@ -1,4 +1,4 @@
-"""Conservative, latched stop for a large external intrusion into Open Field.
+"""Quarantine placement at the start and latch on later external intrusions.
 
 This is a foreground/arena guard, not a semantic human-hand detector. It also
 stops for other large intrusions, irrespective of skin colour or gloves.
@@ -33,7 +33,28 @@ class InterventionGuard:
         self.body_areas = []
         self.pending = None
         self.stopped = None
-        self.last_evidence = None
+        self.session_started = False
+        self.placement_clear_since = None
+
+    @property
+    def blocked(self):
+        return self.pending is not None or self.stopped is not None
+
+    def record_observation(self, observation):
+        if self.blocked or not observation or not observation.get("bbox"):
+            return
+        if (observation.get("status") in {"missing", "out_of_arena"}
+                or observation.get("source") in {"predicted", "recovered"}
+                or not (observation.get("trackingAccepted") or observation.get("source") == "manual")):
+            return
+        self.session_started = True
+        if not observation.get("contour"):
+            return
+        points = np.asarray([[p["x"], p["y"]] for p in observation["contour"]], np.float32)
+        area = cv.contourArea(points)*self.coordinate_area_scale
+        if 0 < area < self.area*.06:
+            self.body_areas.append(area)
+            self.body_areas = self.body_areas[-240:]
 
     def update(self, frame, timestamp, observation=None):
         if self.stopped is not None:
@@ -59,25 +80,26 @@ class InterventionGuard:
                                 bodyAreaRatio=inside/max(1., body_area))
                 break
         if evidence is not None:
+            self.placement_clear_since = None
             if self.pending is None:
                 self.pending = timestamp
-            self.last_evidence = evidence
-            if timestamp-self.pending >= .08-1e-6:
+            if self.session_started and timestamp-self.pending >= .08-1e-6:
                 self.stopped = dict(reason="researcher_intervention", timestampSec=self.pending,
-                    confirmedAtSec=timestamp, method="boundary_connected_foreground_v1", **evidence)
+                    confirmedAtSec=timestamp, method="boundary_connected_foreground_v3", **evidence)
                 return self.stopped
         else:
+            if not self.session_started and self.pending is not None:
+                # Wait for the hand to leave before starting identity acquisition.
+                if self.placement_clear_since is None:
+                    self.placement_clear_since = timestamp
+                if timestamp-self.placement_clear_since < .25-1e-6:
+                    return None
             self.pending = None
-            if observation and observation.get("trackingAccepted") and observation.get("contour"):
-                points = np.asarray([[p["x"], p["y"]] for p in observation["contour"]], np.float32)
-                area = cv.contourArea(points)*self.coordinate_area_scale
-                if 0 < area < self.area*.06:
-                    self.body_areas.append(area)
-                    self.body_areas = self.body_areas[-240:]
+            self.record_observation(observation)
         return None
 
     def suppress(self, observation):
-        if self.pending is None and self.stopped is None:
+        if not self.blocked:
             return observation
         reason = "researcher_intervention" if self.stopped else "researcher_intervention_pending"
         return dict(xPx=None, yPx=None, source="segmented", status="missing", reason=reason,

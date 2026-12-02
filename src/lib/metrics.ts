@@ -1,9 +1,9 @@
 import type { ArenaConfig, OftMetrics, Point, PoseSample } from "../types";
 import { isCenterPoint, pixelToFloorMatrix, transformPoint } from "./geometry";
-import { metricEligible } from "./pose";
+import { metricEligible, observedPresenceStart } from "./pose";
 import { boxCenterTrajectory } from "./boxes";
 
-export const METRIC_POLICY = { version: "oft-0.2", maxPairGapSec: .5, minScore: .6,
+export const METRIC_POLICY = { version: "oft-0.3", maxPairGapSec: .5, minScore: .6,
   immobilityThresholdCmS: 2, minImmobilityDurationSec: .5, minCenterDwellSec: .2,
   eligibility: "valid_detected_or_manually_confirmed", intervalPolicy: "both_endpoints_valid", requireConsecutiveFrames: true } as const;
 
@@ -13,6 +13,7 @@ export interface MetricOptions {
   minImmobilityDurationSec?: number;
   minCenterDwellSec?: number;
   revision?: "raw" | "reviewed";
+  analysisStartSec?: number | null;
 }
 
 type Zone = "center" | "periphery" | "unknown";
@@ -35,7 +36,9 @@ function calculateMetrics(
   options: MetricOptions,
   eligible: (sample: PoseSample) => boolean,
 ): OftMetrics {
-  const samples = [...input].sort((a, b) => a.timestampSec - b.timestampSec);
+  const analysisStartSec = options.analysisStartSec === undefined ? observedPresenceStart(input) : options.analysisStartSec;
+  const samples = analysisStartSec == null ? [] : input.filter(sample => sample.timestampSec >= analysisStartSec)
+    .sort((a, b) => a.timestampSec - b.timestampSec);
   const maxPairGapSec = options.maxPairGapSec ?? METRIC_POLICY.maxPairGapSec;
   const immobilityThreshold = options.immobilityThresholdCmS ?? METRIC_POLICY.immobilityThresholdCmS;
   const minImmobilityDuration = options.minImmobilityDurationSec ?? METRIC_POLICY.minImmobilityDurationSec;
@@ -45,6 +48,7 @@ function calculateMetrics(
   if (samples.length < 2) {
     return {
       revision: options.revision ?? "reviewed",
+      analysisStartSec,
       analysisDurationSec: 0,
       validDurationSec: 0,
       coveragePct: 0,
@@ -131,12 +135,13 @@ function calculateMetrics(
     }
     if (dwell < minCenterDwell) continue;
     centerEntries += 1;
-    if (centerLatencySec == null) centerLatencySec = intervals[index].start - samples[0].timestampSec;
+    if (centerLatencySec == null) centerLatencySec = intervals[index].start - (analysisStartSec ?? samples[0].timestampSec);
   }
 
   const classifiable = centerTime + peripheralTime;
   return {
     revision: options.revision ?? "reviewed",
+    analysisStartSec,
     analysisDurationSec: analysisDuration,
     validDurationSec: classifiable,
     coveragePct: analysisDuration > 0 ? (classifiable / analysisDuration) * 100 : 0,
@@ -159,7 +164,7 @@ export function calculateOftMetrics(input:PoseSample[],arena:ArenaConfig,options
   return calculateMetrics(input,arena,options,metricEligible);
 }
 
-export const BOX_ESTIMATE_POLICY = {version:"oft-floor-box-estimate-1",reference:"box_center",units:{distance:"cm",speed:"cm/s",time:"s"},
+export const BOX_ESTIMATE_POLICY = {version:"oft-floor-box-estimate-2",reference:"box_center",units:{distance:"cm",speed:"cm/s",time:"s"},
   referenceApproval:"not_granted",requireConsecutiveFrames:true,maxPairGapSec:.5,minCenterDwellSec:.2,
   eligibility:"observed_floor_boxes_only",scientificValidation:"not_established"} as const;
 
@@ -180,7 +185,8 @@ export function calculateObservedFloorBoxMetrics(input:PoseSample[],arena:ArenaC
   const boxes=new Map(boxCenterTrajectory(input,width,height).centers.map(sample=>[sample.frameIndex,sample]));
   const clock=new Map<number,PoseSample>();
   for(const sample of input)if(!clock.has(sample.frameIndex))clock.set(sample.frameIndex,sample);
-  const reference=[...clock.values()].map(sample=>boxes.get(sample.frameIndex)??{
+  const analysisStartSec=observedPresenceStart(input);
+  const reference=[...clock.values()].filter(sample=>analysisStartSec!=null&&sample.timestampSec>=analysisStartSec).map(sample=>boxes.get(sample.frameIndex)??{
     ...sample,xPx:null,yPx:null,bbox:undefined,status:"missing" as const,
   });
   const exclusions:Record<string,number>={};
@@ -196,6 +202,6 @@ export function calculateObservedFloorBoxMetrics(input:PoseSample[],arena:ArenaC
     if(reason)exclusions[reason]=(exclusions[reason]??0)+1;
     else {eligibleFloorFrames++;if(sample.source==="segmented"&&sample.referenceApproved!==true)pendingReferenceFrames++;}
   }
-  return {policy:BOX_ESTIMATE_POLICY,metrics:calculateMetrics(reference,arena,{revision:"raw"},sample=>floorBoxExclusion(sample)===null),
-    frameCount:clock.size,boxFrames:boxes.size,eligibleFloorFrames,pendingReferenceFrames,exclusions};
+  return {policy:BOX_ESTIMATE_POLICY,metrics:calculateMetrics(reference,arena,{revision:"raw",analysisStartSec},sample=>floorBoxExclusion(sample)===null),
+    frameCount:clock.size,analysisFrameCount:reference.length,boxFrames:boxes.size,eligibleFloorFrames,pendingReferenceFrames,exclusions};
 }

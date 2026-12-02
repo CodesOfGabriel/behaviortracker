@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9
+
+- Add comparisons and graph exports from the selected experiments' summaries. Offer the main measurements for each protocol and keep tracking diagnostics in the experiment results.
+- Flag camera movement, interrupted tracking, and missing detections in completed local processing runs.
+- Summarize the selected run in Open Field, Forced Swim, and Radial Arm Maze. Infer arm geometry when possible and allow review of suggested reward removals.
+
 ## 0.1.8
 
 - Add experimental Wistar Lab V1 anatomy for local Open Field and Radial Arm Maze runs. Download and verify the ONNX weights on demand.

@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { parseCanonicalPoseCsv } from "../../lib/csv";
 import { selectTrackingReview } from "../../lib/tracking-reviews";
-import { preparedGeometry, scaleArenaToUpload, scalePoseToOriginal } from "../colab/videoGeometry";
+import { preparedGeometry, scaleArenaToUpload } from "../colab/videoGeometry";
 import { useAppStore } from "../../store/AppStore";
 import type { OpenFieldExperiment, TrackingSelection } from "../../types";
 import {
-  getColabJobPreparation, getHybridBundleStatus, loadColabJobs, loadColabResult,
+  getHybridBundleStatus, loadColabJobs,
   prepareColabVideo, startColabJob, waitForColabJob, type ColabJob,
 } from "../colab/analysis";
 import {
   COLAB_STATUS_EVENT, emptyColabSummary, isTauriRuntime, loadColabSummary,
   type OAuthProfileSummary,
 } from "../colab/connection";
-import { loadLocalOpenFieldResult } from "../local/api";
+import { loadOpenFieldSamples } from "./open-field-result";
 
 export function useAnalysis(experimentId: string) {
   const {
@@ -71,13 +70,7 @@ export function useAnalysis(experimentId: string) {
     setLoadingResult(true);
     setError(null);
     try {
-      let samples = selection.engine === "colab"
-        ? parseCanonicalPoseCsv(await loadColabResult(selection.jobId))
-        : await loadLocalOpenFieldResult(selection.jobId);
-      if (selection.engine === "colab" && experiment) {
-        const preparation = await getColabJobPreparation(experimentId, selection.jobId);
-        if (preparation) samples = scalePoseToOriginal(samples, experiment.video, preparation);
-      }
+      const samples = await loadOpenFieldSamples(experimentId, selection, experiment?.video);
       if (request !== sourceRequest.current) return false;
       if (!samples.length) throw new Error("A execução não contém frames.");
       setTrackingData(experimentId, samples);

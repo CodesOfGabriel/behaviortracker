@@ -11,6 +11,5 @@ export function SoftwareCitation() {
     <blockquote>
       <p>{scientificReference} <a href={scientificPublication.url} target="_blank" rel="noopener noreferrer">{scientificPublication.url}</a></p>
     </blockquote>
-    <p className="software-citation-note">Referência para citação do código-fonte. O DOI não estabelece validação científica independente.</p>
   </section>;
 }

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 
-export function useWistarLabMode(allowRecovery = false) {
-  const [mode, setMode] = useState("classical");
+export function useWistarLabMode(allowRecovery = false, defaultMode: "classical" | "wistar" = "classical") {
+  const [mode, setMode] = useState<string>(defaultMode);
   const controls = (busy: boolean) => <SelectMenu label="Modelo local" value={mode}
     disabled={busy} onChange={setMode} options={[
       { value: "classical", label: "OpenCV" },

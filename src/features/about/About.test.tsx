@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../colab/connection", () => ({ isTauriRuntime: () => true }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-it("keeps the archived citation independent of the running app and available installers", async () => {
+it("shows the running version and the software citation on About", async () => {
   vi.mocked(invoke).mockResolvedValue({ app_version: "9.9.0" });
   render(<About />);
   expect(await screen.findByText("9.9.0")).toBeTruthy();
@@ -18,6 +18,6 @@ it("keeps the archived citation independent of the running app and available ins
   expect(citation.querySelector("time")?.dateTime).toBe("2026-11-27");
   expect(within(citation).getByRole("link", { name: "https://doi.org/10.5281/zenodo.24612625" }).getAttribute("href"))
     .toBe("https://doi.org/10.5281/zenodo.24612625");
-  expect(screen.getByRole("link", { name: "0.1.6" }).getAttribute("href"))
-    .toBe("https://github.com/CodesOfGabriel/behaviortracker/releases/tag/v0.1.6");
+  expect(screen.queryByRole("link", { name: "0.1.6" })).toBeNull();
+  expect(screen.queryByText(/instaladores verificados|edição científica arquivada é identificada abaixo|validação científica independente/i)).toBeNull();
 });

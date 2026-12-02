@@ -5,6 +5,7 @@ import type { LocalVideoProgress } from "../../store/AppStore";
 import type { ColabJob } from "./analysis";
 import { loadColabLog } from "./analysis";
 import type { LocalJob } from "../local/api";
+import { localTrackingWarning, noTrackingMessage } from "../local/tracking-status";
 import { checkpoints, diaryEvents, displayAnalysisMessage, gpuMessage, localCheckpoints, reportedFrameProgress, stageIndex, type WorkflowProtocol } from "./workflow";
 
 const icons = [FileVideo, Cpu, UploadCloud, ShieldCheck, WandSparkles, ScanSearch, CloudDownload];
@@ -32,6 +33,7 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
   const failed = job?.status === "failed" || localJob?.state === "failed" || cancelled || Boolean(!job && localError);
   const active = preparing || job?.status === "running" || job?.status === "queued"
     || localJob?.state === "running" || localJob?.state === "queued";
+  const warning = isLocal && !active && (!failed || localError === noTrackingMessage) ? localTrackingWarning(localJob) : null;
   const steps = isLocal ? localCheckpoints(localJob, preparing, failed, protocol)
     : checkpoints(job, preparing, Boolean(!job && localError), protocol);
   const events = job?.events ?? [];
@@ -91,11 +93,11 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
     <section className="analysis-workflow" aria-label={logOnly ? "Diário da execução" : "Etapas do processamento"}>
       <div className="workflow-heading">
         <div className="workflow-heading-copy">
-          <span className={`workflow-status ${failed ? "workflow-status-failed" : active ? "workflow-status-active" : "workflow-status-complete"}`}>
-            <span className="workflow-status-dot" />{cancelled ? "Cancelada" : failed ? "Interrompida" : active ? "Em execução" : succeeded ? "Concluída" : "Aguardando"}
+          <span className={`workflow-status ${warning ? "workflow-status-warning" : failed ? "workflow-status-failed" : active ? "workflow-status-active" : "workflow-status-complete"}`}>
+            <span className="workflow-status-dot" />{warning?.label ?? (cancelled ? "Cancelada" : failed ? "Interrompida" : active ? "Em execução" : succeeded ? "Concluída" : "Aguardando")}
           </span>
-          <h3>{failed ? "Execução interrompida" : succeeded ? "Resultado pronto" : active ? "Análise em andamento" : "Tudo pronto para começar"}</h3>
-          <p>{active ? "A análise continua em segundo plano enquanto você navega pelo aplicativo." : failed ? "Veja abaixo em que etapa a execução parou." : succeeded ? "Os resultados estão disponíveis para revisão." : "Acompanhe aqui as etapas do processamento."}</p>
+          <h3>{warning?.heading ?? (failed ? "Execução interrompida" : succeeded ? "Resultado pronto" : active ? "Análise em andamento" : "Tudo pronto para começar")}</h3>
+          {!warning && <p>{active ? "A análise continua em segundo plano enquanto você navega pelo aplicativo." : failed ? "Veja abaixo em que etapa a execução parou." : succeeded ? "Os resultados estão disponíveis para revisão." : "Acompanhe aqui as etapas do processamento."}</p>}
         </div>
         {(job || active) && <div className="workflow-duration">
           <div className="workflow-duration-label"><Clock3 size={15} /><span>Tempo de execução</span></div>
@@ -140,9 +142,9 @@ export function AnalysisWorkflow({ job, preparing, message, localError, elapsedS
         </button>
         {technicalLog !== null && <details open className="workflow-log"><summary>Saída técnica do runtime</summary><pre>{technicalLog}</pre></details>}
       </div>}
-      <div className={`workflow-current ${failed ? "workflow-current-error" : ""}`} role="status" aria-live="polite">
-        {failed ? <CircleAlert size={17} /> : active ? <LoaderCircle size={17} className="animate-spin" /> : <ScanSearch size={17} />}
-        <span>{failed ? displayAnalysisMessage(job?.error || localJob?.error || localError || (cancelled ? "A análise foi cancelada." : "A execução foi interrompida."))
+      <div className={`workflow-current ${warning ? "workflow-current-warning" : failed ? "workflow-current-error" : ""}`} role="status" aria-live="polite">
+        {warning || failed ? <CircleAlert size={17} /> : active ? <LoaderCircle size={17} className="animate-spin" /> : <ScanSearch size={17} />}
+        <span>{warning ? warning.message : failed ? displayAnalysisMessage(job?.error || localJob?.error || localError || (cancelled ? "A análise foi cancelada." : "A execução foi interrompida."))
           : isLocal && localJob ? localStatus ?? (succeeded ? "Resultados locais prontos para revisão." : localJob.state === "queued" ? "Aguardando a execução local." : "Análise em andamento")
           : job ? (steps[stageIndex(job.stage, protocol)]?.title || "Análise em andamento")
           : (isLocal ? message : displayAnalysisMessage(message)) || "As etapas serão atualizadas durante a análise."}</span>

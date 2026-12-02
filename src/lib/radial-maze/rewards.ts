@@ -1,5 +1,6 @@
-import type { ArmId } from "../../types";
-import type { RamChoice } from "./events";
+import type { ArmId, RadialMazeExperiment } from "../../types";
+import type { RamChoice, RamFrame } from "./events";
+import { pointInAnalyzableCup, spatialRegion } from "./geometry";
 
 export type RewardState = "reward_present" | "reward_absent" | "occluded" | "uncertain";
 export interface RewardObservation {
@@ -25,4 +26,76 @@ export function reviewRewardEvidence(choices: RamChoice[], observations: RewardO
     return {...w, observations:selected, stateChangeCandidate:before.length>=2 && after.length>=2,
       removalStatus:"PENDING" as const, reason:selected.length ? "Classificações auxiliares exigem revisão humana; aproximação não comprova retirada" : "Sem evidência do classificador"};
   });
+}
+
+export type RamCupApproach = { potId: ArmId; timestampSec: number; frameIndex: number };
+export type RamRewardSuggestion = {
+  potId: ArmId; frameIndex: number; lastPresentSec: number; firstAbsentSec: number; supportedUntilSec: number;
+};
+export type RamRewardMoment = { potId: ArmId; startSec: number; endSec: number; confirmed: boolean };
+export type RamRewardAssessment = {
+  method: "ram-cup-appearance-1"; geometryRevision: number; status: "completed" | "unavailable";
+  assessedPotIds: ArmId[]; suggestions: RamRewardSuggestion[];
+};
+
+export function ramRewardSuggestions(assessment: RamRewardAssessment | undefined, experiment: RadialMazeExperiment) {
+  if (assessment?.method !== "ram-cup-appearance-1" || assessment.status !== "completed" || !Array.isArray(assessment.suggestions)) return [];
+  const prior = assessment.geometryRevision === experiment.geometry.revision ? experiment.geometry
+    : experiment.geometryHistory?.find(geometry => geometry.revision === assessment.geometryRevision);
+  if (!prior) return [];
+  return assessment.suggestions.filter(suggestion => {
+    const oldPot = prior.arms.find(arm => arm.id === suggestion.potId && arm.baited);
+    const currentPot = experiment.geometry.arms.find(arm => arm.id === suggestion.potId && arm.baited);
+    return oldPot && currentPot && JSON.stringify(oldPot.cupPolygonPx) === JSON.stringify(currentPot.cupPolygonPx)
+      && [suggestion.lastPresentSec, suggestion.firstAbsentSec, suggestion.supportedUntilSec].every(Number.isFinite)
+      && suggestion.lastPresentSec >= 0 && suggestion.firstAbsentSec > suggestion.lastPresentSec
+      && suggestion.supportedUntilSec >= suggestion.firstAbsentSec && suggestion.firstAbsentSec < experiment.video.durationSec;
+  }).sort((a, b) => a.firstAbsentSec - b.firstAbsentSec);
+}
+
+/** Cue points for video review. An observed approach is not a removal event. */
+export function ramCupApproaches(frames: RamFrame[], geometry: RadialMazeExperiment["geometry"], useArmRegions: boolean) {
+  const baited = geometry.arms.filter(arm => arm.baited).map(arm => arm.id);
+  const approaches: RamCupApproach[] = [];
+  let previousPot: ArmId | undefined;
+  let previousFrame: RamFrame | undefined;
+  for (const frame of frames) {
+    const point = Number.isFinite(frame.timestampSec) && frame.timestampSec >= 0 ? frame.center : null;
+    const region = useArmRegions && point ? spatialRegion(point, geometry) : null;
+    const pots = point ? baited.filter(potId => region === `DISTAL_${potId}` || pointInAnalyzableCup(point, geometry, potId)) : [];
+    const potId = pots.length === 1 ? pots[0] : undefined;
+    const contiguous = previousFrame && frame.frameIndex === previousFrame.frameIndex + 1
+      && frame.timestampSec > previousFrame.timestampSec && frame.timestampSec - previousFrame.timestampSec <= .25;
+    if (potId && (potId !== previousPot || !contiguous)) approaches.push({ potId, timestampSec: frame.timestampSec, frameIndex: frame.frameIndex });
+    previousPot = potId;
+    previousFrame = frame;
+  }
+  return approaches;
+}
+
+export function confirmedRamRewardRemovals(experiment: RadialMazeExperiment, videoSha256: string) {
+  const revisions = new Map((experiment.geometryHistory ?? []).map(geometry => [geometry.revision, geometry]));
+  revisions.set(experiment.geometry.revision, experiment.geometry);
+  const currentPots = new Map(experiment.geometry.arms.filter(arm => arm.baited)
+    .map(arm => [arm.id, JSON.stringify(arm.cupPolygonPx)]));
+  const latest = new Map<ArmId, NonNullable<RadialMazeExperiment["rewardRemovals"]>[number]>();
+  for (const event of experiment.rewardRemovals ?? []) {
+    if (event.source !== "manual_video_review" || event.videoSha256 !== videoSha256 || !currentPots.has(event.potId)
+      || !Number.isFinite(event.timestampSec) || event.timestampSec < 0 || event.timestampSec >= experiment.video.durationSec) continue;
+    const markedPot = revisions.get(event.geometryRevision)?.arms.find(arm => arm.id === event.potId);
+    if (!markedPot?.baited || JSON.stringify(markedPot.cupPolygonPx) !== currentPots.get(event.potId)) continue;
+    if (event.retracted) latest.delete(event.potId);
+    else latest.set(event.potId, event);
+  }
+  return [...latest.values()].sort((a, b) => a.timestampSec - b.timestampSec || a.potId - b.potId);
+}
+
+export function ramRewardReviewData(experiment: RadialMazeExperiment, run?: { videoSha256: string; rewardAssessment?: RamRewardAssessment } | null) {
+  const removals = run ? confirmedRamRewardRemovals(experiment, run.videoSha256) : [];
+  const suggestions = ramRewardSuggestions(run?.rewardAssessment, experiment).filter(suggestion => !removals.some(event => event.potId === suggestion.potId));
+  const moments: RamRewardMoment[] = [
+    ...removals.map(event => ({ potId: event.potId, startSec: event.timestampSec, endSec: event.timestampSec, confirmed: true })),
+    ...suggestions.map(event => ({ potId: event.potId, startSec: event.lastPresentSec, endSec: event.firstAbsentSec, confirmed: false })),
+  ];
+  return { removals, suggestions, moments: moments.sort((a, b) => a.endSec - b.endSec) };
 }

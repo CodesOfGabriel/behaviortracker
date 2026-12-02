@@ -114,6 +114,7 @@ def extract(request, output, cancelled=lambda: False, progress=lambda phase, cou
     samples = read_samples(request["samples"])
     rows, embeddings, batch, batch_indices = [], [], [], []
     next_tick, last_time, last_dt = 0, None, None
+    analysis_start = None
     timings = dict(decode_time_sec=0., crop_extraction_time_sec=0., feature_extraction_time_sec=0., encoder_time_sec=0.)
     if save_crops:
         (output/"crops").mkdir(exist_ok=True)
@@ -142,6 +143,9 @@ def extract(request, output, cancelled=lambda: False, progress=lambda phase, cou
                 if last_time is not None:
                     last_dt = pts-last_time
                 last_time = pts
+                observation = behavior_observation_quality(row)
+                if analysis_start is None and observation == "OBSERVED":
+                    analysis_start = pts
                 if pts+1e-8 < next_tick/rate:
                     continue
                 # A large VFR gap creates masked grid positions, never duplicated images.
@@ -153,7 +157,6 @@ def extract(request, output, cancelled=lambda: False, progress=lambda phase, cou
                     stream.write(json.dumps(gap)+"\n")
                     next_tick += 1
                 start = time.perf_counter()
-                observation = behavior_observation_quality(row)
                 crop, crop_info = cropper.extract(frame, row, observation)
                 timings["crop_extraction_time_sec"] += time.perf_counter()-start
                 start = time.perf_counter()
@@ -201,6 +204,7 @@ def extract(request, output, cancelled=lambda: False, progress=lambda phase, cou
         np.save(output/"embeddings.npy", embedding_array)
     return rows, embedding_array, dict(referenceLengthPx=reference, referencePolicy="median_accepted_long_bbox_side_session_v1",
         descriptorReference=calibration, samplesSha256=samples_hash, durationSec=duration, durationSource=duration_source,
+        analysisStartSec=analysis_start,
         lastFrameSupport="prediction_support_bounded_by_sampling_interval_remainder_unknown", timings=timings)
 
 
@@ -255,7 +259,7 @@ def run(request_path):
             event = events[cursor] if cursor < len(events) else None
             inside = event and any(a <= prediction["timestampSec"] < b for a, b in event["observedIntervals"])
             prediction["classification"] = event["behavior"] if inside else "NON_REARING" if prediction["observation"] == "OBSERVED" and prediction["pRearing"] < inference.decoder["offsetThreshold"] else "UNKNOWN"
-        metrics = calculate(predictions, events, metadata["durationSec"])
+        metrics = calculate(predictions, events, metadata["durationSec"], metadata["analysisStartSec"])
         metrics.update(modelId=inference.manifest["modelId"], modelVersion=inference.manifest["modelVersion"])
         metadata["timings"]["event_decoder_time_sec"] = time.perf_counter()-start
         with (pending/"frame_predictions.jsonl").open("w", encoding="utf-8") as stream:

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppShell } from "./components/AppShell";
 import { WindowChrome } from "./components/WindowChrome";
 import { LoginPage } from "./features/auth/LoginPage";
@@ -25,6 +25,8 @@ import { TrackingEditor } from "./features/tracking/TrackingEditor";
 import { useAppStore } from "./store/AppStore";
 import { preloadRearing, rearingSourceKey } from "./features/behavior/preload";
 import { clearAnalysisCache, currentAnalysisCacheGeneration } from "./lib/session-cache";
+
+const Charts = lazy(() => import("./features/charts/Charts").then(module => ({ default: module.Charts })));
 
 export default function App({ onInitialSessionResolved }: { onInitialSessionResolved?: (authenticated: boolean) => void }) {
   const { route, getExperiment, navigate, analysisActivity, experiments } = useAppStore();
@@ -165,6 +167,9 @@ export default function App({ onInitialSessionResolved }: { onInitialSessionReso
       break;
     case "dashboard":
       content = <Dashboard />;
+      break;
+    case "charts":
+      content = <Suspense fallback={<div className="page" role="status">Carregando gráficos…</div>}><Charts /></Suspense>;
       break;
     case "validation":
       content = <TrackingEditor experimentId={route.experimentId} mode="reference" />;

@@ -1,4 +1,4 @@
-import { Activity, CircleHelp, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Plus, RefreshCw, Settings } from "lucide-react";
+import { Activity, ChartNoAxesColumnIncreasing, CircleHelp, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Plus, RefreshCw, Settings } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../store/AppStore";
@@ -139,6 +139,7 @@ export function AppShell({ children, colabSummary, accountEmail, onLogout }: {
   const navItems = [
     { id: "dashboard", label: "Visão geral", icon: LayoutDashboard, action: () => navigate({ name: "dashboard" }) },
     { id: "experiments", label: "Experimentos", icon: FlaskConical, action: () => navigate(experimentsSidebarRoute(draftPreparationActive, runningAnalysisIds)) },
+    { id: "charts", label: "Gráficos", icon: ChartNoAxesColumnIncreasing, action: () => navigate({ name: "charts" }) },
     { id: "about", label: "Sobre", icon: CircleHelp, action: () => navigate({ name: "about" }) },
   ];
 

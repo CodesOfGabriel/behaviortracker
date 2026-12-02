@@ -41,7 +41,7 @@ import { parseCanonicalPoseCsv } from "../../lib/csv";
 import { boxCenterTrajectory, boxTrajectoryStyle } from "../../lib/boxes";
 import { LocalMotionOverlay } from "../local/LocalMotionOverlay";
 import { LocalBodyOverlay } from "../local/LocalBodyOverlay";
-import { confidenceLabel, drawablePose, inferredFps, metricEligible, originalPose, poseSourceLabel, qualityTimelineBins, referencePoseSamples, trajectorySegments, visiblePose, LAYERED_SKELETON_EDGES } from "../../lib/pose";
+import { confidenceLabel, drawablePose, inferredFps, metricEligible, observedPresenceStart, originalPose, poseSourceLabel, qualityTimelineBins, referencePoseSamples, trajectorySegments, visiblePose, LAYERED_SKELETON_EDGES } from "../../lib/pose";
 import { makeDemoPose } from "../../lib/demo-data";
 import { centerPolygonPx, pointsToSvg } from "../../lib/geometry";
 import { calculateOftMetrics } from "../../lib/metrics";
@@ -313,7 +313,8 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     && (sample.source === "recovered" || sample.source === "predicted")).length;
   const bins = useMemo(() => qualityTimelineBins(referenceSamples,duration), [referenceSamples,duration]);
   const reviewedReference = useMemo(() => referencePoseSamples(correctedSamples,referenceKeypoint), [correctedSamples,referenceKeypoint]);
-  const reviewedMetrics = useMemo(() => experiment ? calculateOftMetrics(reviewedReference,experiment.arena) : null, [reviewedReference,experiment?.arena]);
+  const reviewedMetrics = useMemo(() => experiment ? calculateOftMetrics(reviewedReference,experiment.arena,
+    { analysisStartSec: observedPresenceStart(correctedSamples) }) : null, [reviewedReference,correctedSamples,experiment?.arena]);
   const centerPolygon = useMemo(
     () => experiment ? centerPolygonPx(experiment.arena) : [],
     [experiment],

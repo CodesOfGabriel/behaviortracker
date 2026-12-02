@@ -54,7 +54,7 @@ Consultar o [contrato FST](docs/FST_CONTRACT.md). A análise de atividade não p
 
 ### Labirinto radial
 
-A preparação permite delimitar a área transitável, oito potes e quatro recompensas. O motor de eventos existente para geometrias com braços e linhas definidos distingue visitas iniciais e revisitas. Entretanto, um contorno único não é suficiente para estabelecer esses eventos. A trajetória atual não constitui prova de escolha ou consumo; proximidade ao pote não confirma ingestão.
+A preparação termina ao indicar quais quatro dos oito potes continham recompensa. O aplicativo usa o contorno da área transitável e os potes para estimar os braços e suas linhas. Se a estimativa for insuficiente, o rastreamento continua disponível e as métricas de visitas ficam indisponíveis. A ingestão depende de revisão específica da recompensa.
 
 Consultar o [contrato RAM](docs/RAM_CONTRACT.md).
 
@@ -853,7 +853,7 @@ Referência científica definitiva da versão arquivada, publicada em **27 de no
 
 A data acima e `date-released` no CFF correspondem à release no GitHub (27/11/2026). O campo `publication_date` do registro Zenodo informa 28/11/2026; essa diferença está registrada na [documentação de publicação](docs/ZENODO_PUBLICATION.md), sem alteração do depósito.
 
-Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão efetivamente utilizada na análise. O DOI do software não identifica um dataset, modelo treinado ou artigo e não estabelece validação científica independente.
+Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão efetivamente utilizada na análise.
 
 ## Referências
 

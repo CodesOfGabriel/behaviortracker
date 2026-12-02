@@ -374,10 +374,13 @@ def run(video_path, output_path, config):
                                'state':row.presence_state,'previous_state':previous})
                 previous=row.presence_state
         first=group[group.presence_state=='IN_TANK'].frame
-        presence_summary.append({'animal_id':animal,'first_confirmed_frame':int(first.iloc[0]) if len(first) else None,
-            'confirmed_frames':int((group.presence_state=='IN_TANK').sum()),
-            'absent_frames':int((group.presence_state=='NOT_IN_TANK').sum()),
-            'uncertain_frames':int((group.presence_state=='UNCERTAIN').sum())})
+        first_frame=int(first.iloc[0]) if len(first) else None
+        session=group[group.frame>=first_frame] if first_frame is not None else group.iloc[:0]
+        presence_summary.append({'animal_id':animal,'first_confirmed_frame':first_frame,
+            'confirmed_frames':int((session.presence_state=='IN_TANK').sum()),
+            'absent_frames':int((session.presence_state=='NOT_IN_TANK').sum()),
+            'uncertain_frames':int((session.presence_state=='UNCERTAIN').sum()),
+            'frames_before_confirmed_presence':len(group)-len(session)})
     import pandas as pd
     pd.DataFrame(events).to_csv(out/'presence_events.csv',index=False)
     pd.DataFrame(presence_summary).to_csv(out/'presence_summary.csv',index=False)
@@ -407,7 +410,7 @@ def run(video_path, output_path, config):
             present=p.presence_state=='IN_TANK'
             valid=(np.isfinite(arr[i,:,:2]).all(axis=1)&np.isfinite(arr[i,:,2])&(arr[i,:,2]>=VALID_SCORE)
                    &(arr[i,:,0]>=0)&(arr[i,:,0]<x2-x1)&(arr[i,:,1]>=0)&(arr[i,:,1]<y2-y1))
-            coverage=float(np.mean(valid))
+            coverage=float(np.mean(valid)) if present else 0.
             relative=centroid=None
             if i>0 and present and state_lookup[(animal,i-1)].presence_state=='IN_TANK':
                 prior=(np.isfinite(arr[i-1,:,:2]).all(axis=1)&np.isfinite(arr[i-1,:,2])&(arr[i-1,:,2]>=VALID_SCORE)

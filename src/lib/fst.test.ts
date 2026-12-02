@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayableFstPose, FST_ENGINE, FST_VERSION, validateForcedSwim, validateTanks } from "./fst";
+import { displayableFstPose, FST_ENGINE, FST_VERSION, fstSessionObservations, validateForcedSwim, validateTanks } from "./fst";
 import { makeDemoExperiment } from "./demo-data";
 import { migrateExperiment } from "../store/AppStore";
 import type { ForcedSwimExperiment, TankConfig } from "../types";
@@ -16,6 +16,20 @@ function fst(): ForcedSwimExperiment {
     tanks:structuredClone(tanks),annotations:[] };
 }
 describe("contrato FST isolado",()=>{
+  it("delimita o trecho de análise de cada cilindro pela própria entrada", () => {
+    const frames = [
+      { animalId: "a", timestampSec: 0, presence: "UNCERTAIN" },
+      { animalId: "b", timestampSec: 0, presence: "NOT_IN_TANK" },
+      { animalId: "a", timestampSec: 1, presence: "IN_TANK" },
+      { animalId: "b", timestampSec: 1, presence: "NOT_IN_TANK" },
+      { animalId: "a", timestampSec: 2, presence: "NOT_IN_TANK" },
+      { animalId: "b", timestampSec: 2, presence: "IN_TANK" },
+      { animalId: "c", timestampSec: 2, presence: "UNCERTAIN" },
+    ] as const;
+    expect(fstSessionObservations(frames, "a").map(frame => frame.timestampSec)).toEqual([1, 2]);
+    expect(fstSessionObservations(frames, "b").map(frame => frame.timestampSec)).toEqual([2]);
+    expect(fstSessionObservations(frames, "c")).toEqual([]);
+  });
   it("aceita dois sujeitos em cilindros independentes sem arena",()=>{
     const experiment=fst();
     expect(validateForcedSwim(experiment)).toBeNull();

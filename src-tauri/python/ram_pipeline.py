@@ -1,4 +1,4 @@
-"""Experimental RAM tracking. No arm visit or reward inference is made here."""
+"""Experimental RAM tracking and baited cup observations."""
 
 import importlib.util
 import json
@@ -96,6 +96,10 @@ def run(video_path, output_path, config):
     xs = hybrid.column(poses, "mouse_center", "x")
     ys = hybrid.column(poses, "mouse_center", "y")
     likelihoods = hybrid.column(poses, "mouse_center", "likelihood")
+    anchors = {name: [hybrid.column(poses, name, component) for component in ("x", "y", "likelihood")]
+               for name in ("nose", "tail_base") if name in hybrid.KEYPOINTS}
+    geometry = config["geometry"]
+    scale_x, scale_y = geometry["sourceWidth"] / width, geometry["sourceHeight"] / height
     frames = []
     observed = 0
     for frame, detection in enumerate(detections):
@@ -107,10 +111,28 @@ def run(video_path, output_path, config):
                 ["centro_nao_confiavel"] if not math.isfinite(likelihood) or likelihood < hybrid.FC_THRESHOLD else
                 ["fora_da_area_analisavel"])
         observed += int(valid)
-        frames.append({"frame": frame, "timestampSec": frame / fps,
+        row = {"frame": frame, "timestampSec": frame / fps,
                        "mouseCenter": {"x": x, "y": y} if valid else None,
                        "likelihood": likelihood if math.isfinite(likelihood) else None,
-                       "qualityFlags": flags})
+                       "qualityFlags": flags}
+        if valid and len(anchors) == 2:
+            nose, tail = (tuple(float(series[frame]) for series in anchors[name]) for name in ("nose", "tail_base"))
+            if all(all(math.isfinite(value) for value in p) and p[2] >= hybrid.FC_THRESHOLD
+                   and 0 <= p[0] < width and 0 <= p[1] < height and mask[int(p[1]), int(p[0])] for p in (nose, tail)):
+                row["bodyLengthPx"] = math.hypot((nose[0] - tail[0]) * scale_x, (nose[1] - tail[1]) * scale_y)
+        frames.append(row)
+    reward_assessment = None
+    if geometry.get("rewardCups"):
+        from ram_rewards import RewardScan, scan_video
+        hybrid.phase("RAM · observando mudanças nos potes")
+        rewards = RewardScan(geometry["rewardCups"], geometry["walkablePolygonPx"], width, height, geometry["revision"])
+        try:
+            observations = ((index, index / fps, {"x": row["x"], "y": row["y"], "width": row["w"], "height": row["h"]}
+                             if frames[index]["mouseCenter"] is not None else None) for index, row in enumerate(detections))
+            reward_assessment = scan_video(video_path, observations, rewards)
+        except cv2.error:
+            rewards.error = True
+            reward_assessment = rewards.report()
     if hybrid.sha256(video_path) != config["video"]["sha256"]:
         raise RuntimeError("O vídeo foi alterado durante o tracking")
     manifest = {"schemaVersion": "ram-tracking-1", "protocol": "radial_arm_maze",
@@ -123,6 +145,8 @@ def run(video_path, output_path, config):
                 "poseLikelihoodThreshold": hybrid.FC_THRESHOLD,
                 "artifacts": ["result.json", "detections.csv", "pose_raw.csv", "pose_raw.h5", "qc_by_frame.csv", "run_manifest.json"]}
     result = {**manifest, "frames": frames, "behaviorMetrics": None}
+    if reward_assessment is not None:
+        result["rewardAssessment"] = reward_assessment
     (output / "qc_by_frame.csv").write_text("frame_index,timestamp_sec,quality_flags\n" + "".join(
         f'{row["frame"]},{row["timestampSec"]},{";".join(row["qualityFlags"])}\n' for row in frames), encoding="utf-8")
     (output / "run_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")

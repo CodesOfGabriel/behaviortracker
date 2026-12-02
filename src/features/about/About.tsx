@@ -4,7 +4,6 @@ import { isTauriRuntime } from "../colab/connection";
 import { version as packageVersion } from "../../../package.json";
 import { SoftwareCitation } from "../../components/SoftwareCitation";
 import { scientificPublication } from "../../lib/scientific-publication";
-import { fallbackDesktopRelease } from "../web/downloads";
 
 export function About() {
   const [version, setVersion] = useState(packageVersion);
@@ -28,7 +27,6 @@ export function About() {
           <h1>Behavior Tracker</h1>
           <p>Aplicativo para organização de experimentos e análise de comportamento animal em vídeo.</p>
           <div className="about-version"><span>APLICATIVO EM EXECUÇÃO</span><strong>{version}</strong></div>
-          <p className="about-distribution">Instaladores verificados: <a href={fallbackDesktopRelease.releaseUrl} target="_blank" rel="noopener noreferrer">{fallbackDesktopRelease.version}</a>. A edição científica arquivada é identificada abaixo.</p>
         </div>
         <div className="about-intro-mark">
           <img src="/RatLogo_white.png" alt="Logo do Behavior Tracker" />

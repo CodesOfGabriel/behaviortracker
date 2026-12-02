@@ -143,9 +143,14 @@ export function validateRadialGeometry(geometry: RadialMazeGeometry, width: numb
     || (geometry.walkablePolygonPx === undefined ? validateRadialGates(geometry) : null);
 }
 
+export function hasRamEventReferences(geometry: RadialMazeGeometry): boolean {
+  return geometry.walkablePolygonPx === undefined || geometry.eventGeometryConfirmed === true
+    || geometry.eventGeometrySource === "contour_cups_v1";
+}
+
 export function spatialRegion(point: Point | null, geometry: RadialMazeGeometry): "CENTER" | `ARM_${ArmId}` | `DISTAL_${ArmId}` | "UNKNOWN" {
   if (!point) return "UNKNOWN";
-  if (geometry.walkablePolygonPx && (!geometry.eventGeometryConfirmed || !pointInPolygon(point, geometry.walkablePolygonPx))) return "UNKNOWN";
+  if (geometry.walkablePolygonPx && (!hasRamEventReferences(geometry) || !pointInPolygon(point, geometry.walkablePolygonPx))) return "UNKNOWN";
   if (pointInPolygon(point, geometry.centerPolygonPx)) return "CENTER";
   const arm = geometry.arms.find(item => pointInPolygon(point, item.polygonPx));
   if (!arm) return "UNKNOWN";
@@ -176,6 +181,85 @@ export function validateRamEventGeometry(geometry: RadialMazeGeometry, width: nu
   if (geometry.arms.some(a => !overlaps(a.cupPolygonPx, a.polygonPx))) return "Cada pote precisa se sobrepor ao braço correspondente.";
   if (geometry.walkablePolygonPx && [geometry.centerPolygonPx, ...geometry.arms.map(a => a.polygonPx)]
     .some(polygon => !containedInPolygon(polygon, geometry.walkablePolygonPx!))) return "As regiões precisam estar dentro da área transitável.";
-  if (requireConfirmation && geometry.walkablePolygonPx && !geometry.eventGeometryConfirmed) return "Confirme as referências dos oito braços.";
+  if (requireConfirmation && !hasRamEventReferences(geometry)) return "As referências dos oito braços ainda não estão disponíveis.";
   return null;
+}
+
+function crossSection(polygon: Point[], depthOf: (point: Point) => number, depth: number): [Point, Point] | null {
+  const intersections: Point[] = [];
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    const aDepth = depthOf(a), bDepth = depthOf(b);
+    if ((aDepth < depth) === (bDepth < depth)) continue;
+    const fraction = (depth - aDepth) / (bDepth - aDepth);
+    const point = { x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y) };
+    if (!intersections.some(other => Math.hypot(point.x - other.x, point.y - other.y) < 1e-7)) intersections.push(point);
+  }
+  return intersections.length === 2 ? [intersections[0], intersections[1]] : null;
+}
+
+export function inferRamEventGeometry(geometry: RadialMazeGeometry, width: number, height: number): RadialMazeGeometry | null {
+  const contour = geometry.walkablePolygonPx;
+  if (!contour || validateRadialGeometry(geometry, width, height)) return null;
+  if (!validateRamEventGeometry(geometry, width, height)) return geometry;
+
+  // Pot positions locate the arms roughly. Concave corners between them supply
+  // the actual endpoints of the platform edges in the marked contour.
+  const cupCenters = geometry.arms.map(arm => arm.cupPolygonPx.reduce((sum, p) => ({
+    x: sum.x + p.x / arm.cupPolygonPx.length, y: sum.y + p.y / arm.cupPolygonPx.length,
+  }), { x: 0, y: 0 }));
+  const center = cupCenters.reduce((sum, p) => ({ x: sum.x + p.x / 8, y: sum.y + p.y / 8 }), { x: 0, y: 0 });
+  const fullTurn = 2 * Math.PI;
+  const angle = (p: Point) => Math.atan2(p.y - center.y, p.x - center.x);
+  const distance = (p: Point) => Math.hypot(p.x - center.x, p.y - center.y);
+  const angularGap = (from: number, to: number) => (to - from + fullTurn) % fullTurn;
+  const cups = cupCenters.map(p => ({ angle: angle(p), distance: distance(p) })).sort((a, b) => a.angle - b.angle);
+  const winding = Math.sign(signedArea(contour));
+  const corners = contour.flatMap((point, i) => {
+    const previous = contour[(i + contour.length - 1) % contour.length], next = contour[(i + 1) % contour.length];
+    const turn = (point.x - previous.x) * (next.y - point.y) - (point.y - previous.y) * (next.x - point.x);
+    return turn * winding < 0 ? [{ i, angle: angle(point), distance: distance(point) }] : [];
+  }).sort((a, b) => a.distance - b.distance);
+  const cuts: number[] = [];
+  for (let i = 0; i < cups.length; i++) {
+    const a = cups[i], b = cups[(i + 1) % cups.length];
+    const gap = angularGap(a.angle, b.angle);
+    if (gap < Math.PI / 18 || gap >= Math.PI) return null;
+    const corner = corners.find(candidate => {
+      const offset = angularGap(a.angle, candidate.angle);
+      return offset > 0.1 * gap && offset < 0.9 * gap && candidate.distance < 0.75 * Math.min(a.distance, b.distance);
+    });
+    if (!corner) return null;
+    cuts.push(corner.i);
+  }
+  cuts.sort((a, b) => a - b);
+  const centerPolygonPx = cuts.map(i => contour[i]);
+  if (!pointInPolygon(center, centerPolygonPx)) return null;
+
+  const arms = new Map<ArmId, RadialMazeGeometry["arms"][number]>();
+  for (let i = 0; i < cuts.length; i++) {
+    const start = cuts[i], end = cuts[(i + 1) % cuts.length];
+    const polygonPx = end > start ? contour.slice(start, end + 1) : [...contour.slice(start), ...contour.slice(0, end + 1)];
+    const matchingCups = geometry.arms.flatMap((arm, index) => overlaps(polygonPx, arm.cupPolygonPx) ? [index] : []);
+    if (matchingCups.length !== 1) return null;
+    const cupIndex = matchingCups[0], arm = geometry.arms[cupIndex];
+    const a = contour[start], b = contour[end];
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (arms.has(arm.id) || length < 4) return null;
+    // The contour and each arm follow the same winding, so its closing edge
+    // points back to the start and the inward normal faces the cup.
+    const depthOf = (point: Point) => winding * ((b.y - a.y) * (point.x - a.x) - (b.x - a.x) * (point.y - a.y)) / length;
+    const cupDepth = depthOf(cupCenters[cupIndex]);
+    if (cupDepth < 8 || depthOf(center) >= 0) return null;
+    const nearCup = Math.min(...arm.cupPolygonPx.map(depthOf));
+    const distalDepth = Math.min(0.85 * cupDepth, Math.max(0.55 * cupDepth, nearCup));
+    const entryGatePx = crossSection(polygonPx, depthOf, Math.min(3, 0.1 * cupDepth));
+    const distalGatePx = crossSection(polygonPx, depthOf, distalDepth);
+    if (!entryGatePx || !distalGatePx) return null;
+    arms.set(arm.id, { ...arm, polygonPx, entryGatePx, distalGatePx });
+  }
+
+  const candidate: RadialMazeGeometry = { ...geometry, centerPolygonPx,
+    arms: geometry.arms.map(arm => arms.get(arm.id)!), eventGeometryConfirmed: false, eventGeometrySource: "contour_cups_v1" };
+  return validateRamEventGeometry(candidate, width, height) ? null : candidate;
 }

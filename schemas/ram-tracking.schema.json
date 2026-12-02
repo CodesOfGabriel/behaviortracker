@@ -6,6 +6,27 @@
   "required": ["schemaVersion", "protocol", "engineId", "analysisStatus", "jobId", "modelBundleId", "geometry", "video", "frameCount", "fps", "observedFrames", "frames", "behaviorMetrics"],
   "properties": {
     "schemaVersion": { "const": "ram-tracking-1" },
+    "rewardAssessment": {
+      "type": "object",
+      "required": ["method", "geometryRevision", "status", "assessedPotIds", "suggestions"],
+      "properties": {
+        "method": { "const": "ram-cup-appearance-1" },
+        "geometryRevision": { "type": "integer", "minimum": 1 },
+        "status": { "enum": ["completed", "unavailable"] },
+        "assessedPotIds": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 8 } },
+        "suggestions": { "type": "array", "items": {
+          "type": "object",
+          "required": ["potId", "frameIndex", "lastPresentSec", "firstAbsentSec", "supportedUntilSec"],
+          "properties": {
+            "potId": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "frameIndex": { "type": "integer", "minimum": 0 },
+            "lastPresentSec": { "type": "number", "minimum": 0 },
+            "firstAbsentSec": { "type": "number", "minimum": 0 },
+            "supportedUntilSec": { "type": "number", "minimum": 0 }
+          }
+        } }
+      }
+    },
     "protocol": { "const": "radial_arm_maze" },
     "engineId": { "const": "wistar_ram_hybrid_v1" },
     "analysisStatus": { "const": "EXPERIMENTAL_NOT_FOR_METRICS" },
@@ -47,6 +68,7 @@
           "timestampSec": { "type": "number", "minimum": 0 },
           "mouseCenter": { "anyOf": [{ "type": "null" }, { "type": "object", "required": ["x", "y"], "properties": { "x": { "type": "number" }, "y": { "type": "number" } } }] },
           "likelihood": { "type": ["number", "null"] },
+          "bodyLengthPx": { "type": "number", "minimum": 0 },
           "qualityFlags": { "type": "array", "items": { "type": "string" } }
         }
       }
