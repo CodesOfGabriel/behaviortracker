@@ -548,7 +548,7 @@ input::placeholder, textarea::placeholder { color: #848484; }
 .fst-local-result > p { color: var(--muted); font-size: 12px; }
 .fst-local-player { position: relative; width: min(100%, 780px); margin-top: 12px; background: #111; }
 .fst-local-player video { display: block; width: 100%; }
-.fst-local-player svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fst-local-player > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .results-source-select select { max-width: min(100%, 360px); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: #252a28; }
 .results-page > .analysis-history-list { margin: 16px 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .results-page > .analysis-history-list .analysis-run { display: block; }
@@ -1328,7 +1328,7 @@ body, .tracking-page { background: #090a0b; }
 .fst-history button.active, .fst-animal-tabs button.active { border-color: var(--accent); background: #153e30; }
 .fst-history button span { color: #b6c3b9; font-size: 10px; }
 .fst-player { position: relative; width: 100%; background: #060909; overflow: hidden; }
-.fst-player video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: fill; }
+.fst-player video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .fst-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .fst-player-empty { display: grid; place-items: center; height: 100%; color: #c4d0c7; }
 .fst-player-controls { margin-top: 12px; align-items: center; }
@@ -1354,6 +1354,7 @@ body, .tracking-page { background: #090a0b; }
 
 .validation-page { display: grid; gap: 18px; }
 .validation-setup, .validation-form { display: grid; gap: 12px; }
+.dashboard-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .validation-setup label, .validation-form label, .validation-controls label { display: grid; gap: 5px; color: #d9e2dc; font-size: 13px; }
 .validation-setup input, .validation-form input, .validation-form select, .validation-controls select { min-height: 38px; padding: 8px; color: #f2f6f3; background: #111614; border: 1px solid #59635e; border-radius: 7px; font: inherit; }
 .validation-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 360px); gap: 16px; align-items: start; }
@@ -1690,7 +1691,7 @@ input[type="checkbox"], input[type="radio"],
 
 .ram-review-video { position: relative; width: 100%; background: #090c10; }
 .ram-review-video video { display: block; width: 100%; height: auto; }
-.ram-review-video svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ram-review-video > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ram-review-panel { display: grid; gap: 1rem; margin-top: 1.5rem; }
 .ram-review-panel input[type="range"], .ram-displacement-chart { width: 100%; }
 .ram-box-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
@@ -1908,6 +1909,41 @@ input[type="checkbox"], input[type="radio"],
 .results-page .panel { background-color: #14181b; border-color: #2a333a; }
 .results-page .ram-review-panel { margin-top: 0; }
 .analysis-details-grid .fst-player { max-width: 100% !important; }
+.details-video-stage > video::-webkit-media-controls-fullscreen-button { display: none; }
+.details-video-stage .details-fullscreen-button {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+  padding: 8px;
+  background: #121a20ea;
+  color: #f0f7fa;
+}
+.details-video-stage:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #070a0d;
+}
+.details-video-stage:fullscreen > video {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+.details-fullscreen-error {
+  position: absolute;
+  z-index: 2;
+  top: 48px;
+  right: 10px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #121a20;
+  color: #f0f7fa;
+}
 .analysis-details-grid .fst-player-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .analysis-details-grid .fst-player-controls .button, .analysis-details-grid .results-actions .button { font-size: 10px; padding: 7px 10px; }
 .analysis-details-grid .fst-player-controls > span { flex-basis: 100%; font-size: 10px; color: #91a5b1; }

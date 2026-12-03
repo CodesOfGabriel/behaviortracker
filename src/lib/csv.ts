@@ -125,6 +125,13 @@ export function parseCanonicalPoseCsv(text: string): PoseSample[] {
     if (indexOf("processing_version") >= 0 && values[indexOf("processing_version")]) sample.processingVersion = values[indexOf("processing_version")];
     const layered = values[indexOf("layered_observation")];
     if (layered) Object.assign(sample, parseLayeredObservation(layered, sample));
+    const arenaMotion = values[indexOf("arena_to_video")];
+    if (arenaMotion) {
+      const matrix: unknown = JSON.parse(arenaMotion);
+      if (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)
+        || matrix[0]*matrix[4] - matrix[1]*matrix[3] <= 0) throw new Error(`Transformação da arena inválida na linha ${rowIndex + 2}.`);
+      sample.arenaToVideo = matrix as NonNullable<PoseSample["arenaToVideo"]>;
+    }
     for (const [column, field] of [["tracking_accepted", "trackingAccepted"], ["kalman_updated", "kalmanUpdated"]] as const) {
       const value = values[indexOf(column)];
       if (!value) continue;
@@ -158,7 +165,7 @@ function csvCell(value: unknown) {
 }
 
 export function poseToCsv(samples: PoseSample[]) {
-  const header = "frame_index,timestamp_sec,animal_id,keypoint,x_px,y_px,likelihood,status,spatial_region,support_count,support_total,source,raw_x_px,raw_y_px,raw_likelihood,raw_status,raw_spatial_region,raw_support_count,raw_support_total,recovery_state,metric_reference,reference_approved,bbox_x,bbox_y,bbox_width,bbox_height,raw_source,raw_bbox_x,raw_bbox_y,raw_bbox_width,raw_bbox_height,raw_metric_reference,raw_reference_approved,tracking_reason,processing_version,tracking_accepted,tracking_state,geometry_state,identity_state,quality_reasons,kalman_updated,layered_observation";
+  const header = "frame_index,timestamp_sec,animal_id,keypoint,x_px,y_px,likelihood,status,spatial_region,support_count,support_total,source,raw_x_px,raw_y_px,raw_likelihood,raw_status,raw_spatial_region,raw_support_count,raw_support_total,recovery_state,metric_reference,reference_approved,bbox_x,bbox_y,bbox_width,bbox_height,raw_source,raw_bbox_x,raw_bbox_y,raw_bbox_width,raw_bbox_height,raw_metric_reference,raw_reference_approved,tracking_reason,processing_version,tracking_accepted,tracking_state,geometry_state,identity_state,quality_reasons,kalman_updated,layered_observation,arena_to_video";
   const rows = samples.map((sample) =>
     [
       sample.frameIndex,
@@ -191,6 +198,7 @@ export function poseToCsv(samples: PoseSample[]) {
       sample.trackingAccepted ?? "", sample.localQuality?.tracking ?? "", sample.localQuality?.geometry ?? "",
       sample.localQuality?.identity ?? "", sample.localQuality?.reasons.map(value => encodeURIComponent(value)).join("|") ?? "", sample.kalmanUpdated ?? "",
       sample.oftLayers && sample.bodyAxis ? JSON.stringify({bodyAxis: sample.bodyAxis, oftLayers: sample.oftLayers}) : "",
+      sample.arenaToVideo ? JSON.stringify(sample.arenaToVideo) : "",
     ]
       .map(csvCell)
       .join(","),

@@ -245,6 +245,38 @@ class OpenCVTests(unittest.TestCase):
             self.assertAlmostEqual(records[6]["xPx"],128,delta=2)
             self.assertEqual(records[12]["status"],"valid")
 
+            cfg["protocol"] = "open_field"
+            cfg["referenceFrameSec"] = .54  # Use the stationary frame after the camera returns.
+            (root/"request.json").write_text(json.dumps({"video":str(video),"config":cfg,
+                "ffprobe":shutil.which("ffprobe"),"ffmpeg":shutil.which("ffmpeg")}))
+            run(root/"request.json")
+            report = json.loads((root/"status.json").read_text())
+            records = [json.loads(line) for line in (root/"samples.jsonl").read_text().splitlines()]
+            self.assertEqual(report["cameraCorrectedFrames"], 6)
+            self.assertEqual(report["cameraUncertainFrames"], 0)
+            self.assertEqual(records[6]["status"], "valid")
+            self.assertAlmostEqual(records[6]["xPx"], 120, delta=1.5)
+            self.assertAlmostEqual(records[6]["arenaToVideo"][2], 8, delta=.5)
+            self.assertNotIn("arenaToVideo", records[12])
+
+    def test_floor_registration_rejects_occlusion_and_recovers_rotation_and_scale(self):
+        from arena_motion import ArenaRegistration, align_frame
+
+        rng = np.random.default_rng(2026)
+        floor = cv2.GaussianBlur(rng.integers(25, 155, size=(240, 320), dtype=np.uint8), (5, 5), 0)
+        frame = cv2.cvtColor(floor, cv2.COLOR_GRAY2BGR)
+        registration = ArenaRegistration(frame, config()["arena"]["cornersPx"], (320, 240))
+        transform = cv2.getRotationMatrix2D((160, 120), 4, 1.04)
+        transform[:, 2] += [14, -4]
+        shifted = cv2.warpAffine(frame, transform, (320, 240))
+        shifted[100:130, 140:195] = 250
+        self.assertIsNone(registration.estimate(np.zeros_like(frame)))
+        matrix, motion = registration.describe(registration.estimate(shifted))
+        self.assertGreater(motion, 15)
+        np.testing.assert_allclose(np.reshape(matrix, (2, 3)), transform, atol=.55)
+        aligned = align_frame(shifted, matrix, (320, 240))
+        self.assertLess(cv2.absdiff(aligned, frame)[40:90, 45:275].mean(), 4.)
+
     @unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "FFmpeg necessário")
     def test_open_field_without_any_localization_reports_failure(self):
         ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")

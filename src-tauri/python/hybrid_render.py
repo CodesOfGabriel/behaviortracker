@@ -319,6 +319,8 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
             "-preset", "fast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temporary)],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         colors = {"cornersPx": (80, 195, 35), "rimCornersPx": (65, 185, 245)}
+        from local_audit_video import video_point
+        import numpy as np
         skeleton_frames = 0
         inferred_skeleton_frames = 0
         for index in range(expected):
@@ -327,24 +329,31 @@ def render(video, output_dir, arena, *, job_id=None, ffmpeg_path=None, progress=
             ok, frame = capture.read()
             if not ok:
                 raise RuntimeError(f"Vídeo terminou no frame {index}")
+            layer_row = layer_rows[index] if body_overlay else {}
+            motion = layer_row.get("arenaToVideo")
+            camera_lost = layer_row.get("reason") == "camera_shift" and not layer_row.get("bbox")
             for name, color in colors.items():
                 points = (arena or {}).get(name)
-                if points:
-                    import numpy as np
-                    cv2.polylines(frame, [np.asarray([[round(p["x"]), round(p["y"])] for p in points], dtype=np.int32)], True, color, 2)
+                if points and not camera_lost:
+                    vertices = [video_point((p["x"], p["y"]), motion) for p in points]
+                    cv2.polylines(frame, [np.rint(vertices).astype(np.int32)], True, color, 2)
             detection = detections[index]
             if int(detection["frame"]) != index:
                 raise ValueError("Detecções fora de ordem")
-            visual = (layer_rows[index].get("oftLayers") or {}).get("visualization") if body_overlay else None
+            visual = (layer_row.get("oftLayers") or {}).get("visualization")
             stopped = body_overlay and (
                 (visual or {}).get("state") in {"stopped", "suspended"} or layer_rows[index].get("reason") in
-                {"researcher_intervention", "researcher_intervention_pending", "animal_removed"})
+                {"researcher_intervention", "researcher_intervention_pending", "animal_removed"} or camera_lost)
             if body_overlay and not stopped:
                 box=(visual or {}).get("box") or tracking_box(layer_rows[index])
                 if box:
                     x,y,w,h=(round(box[key]) for key in ("x","y","width","height"))
                     color=(45,185,245) if layer_rows[index].get("boxSource")=="recovered" else (248,189,56)
-                    cv2.rectangle(frame,(x,y),(x+w,y+h),color,max(2,round(width/640)))
+                    if motion:
+                        vertices = [video_point(point, motion) for point in ((x, y), (x+w, y), (x+w, y+h), (x, y+h))]
+                        cv2.polylines(frame, [np.rint(vertices).astype(np.int32)], True, color, max(2, round(width/640)))
+                    else:
+                        cv2.rectangle(frame,(x,y),(x+w,y+h),color,max(2,round(width/640)))
             elif detection.get("observed", "").lower() == "true" and not stopped:
                 x, y, w, h = (round(float(detection[key])) for key in ("x", "y", "w", "h"))
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (248, 189, 56), max(2, round(width / 640)))

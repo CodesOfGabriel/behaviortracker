@@ -9,6 +9,10 @@ describe("validation reference", () => {
       clips: [{ clipIndex: 0, startFrame: 10, endFrame: 11, startSec: .4, endSec: .44,
         frames: [{ frameIndex: 10, timestampSec: .4 }] }] };
     expect(parseValidationPilot(JSON.stringify({ schemaVersion: 1, selectionVersion: "pilot-1", seed: 3, recordings: [recording] })).recordings[0].frames[0].frameIndex).toBe(10);
+    const pending = parseValidationPilot(JSON.stringify({ schemaVersion: 1, selectionVersion: "oft-temporal-strata-1", anatomySchema: "wistar_anatomy_v1", seed: 42,
+      recordings: [{ ...recording, partition: "unassigned" }] }));
+    expect(pending.anatomySchema).toBe("wistar_anatomy_v1");
+    expect(pending.recordings[0].partition).toBe("unassigned");
     expect(() => parseValidationPilot(JSON.stringify({ schemaVersion: 1, selectionVersion: "pilot-1", seed: 3,
       recordings: [{ ...recording, videoSha256: "prediction" }] }))).toThrow();
   });

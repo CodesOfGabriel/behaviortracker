@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import type { AppRoute, Experiment, ForcedSwimExperiment, OpenFieldExperiment, PoseSample, RadialMazeExperiment, VideoAsset } from "../types";
 import { makeDemoExperiment, makeDemoPose } from "../lib/demo-data";
 import { clearAnalysisCache } from "../lib/session-cache";
+import type { ValidationPilot } from "../lib/validation";
 
 const STORAGE_KEY = "behavetracker.experiments.v1";
 const RESEARCHER_KEY = "behavetracker.researcher.v1";
@@ -78,6 +79,8 @@ interface AppStoreValue {
   setAnalysisActivity: (id: string, update: Partial<AnalysisActivity>) => void;
   draftPreparationActive: boolean;
   setDraftPreparationActive: (active: boolean) => void;
+  validationPlan: ValidationPilot | null;
+  setValidationPlan: (plan: ValidationPilot | null) => void;
 }
 
 export type LocalVideoProgress = { phase: "staging" | "checking" | "encoding" | "verifying" | "complete"; percent: number | null; remainingSec: number | null };
@@ -102,6 +105,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [trackingData, setTrackingDataState] = useState<Record<string, PoseSample[]>>({});
   const [analysisActivity, setAnalysisActivityState] = useState<AppStoreValue["analysisActivity"]>({});
   const [draftPreparationActive, setDraftPreparationActive] = useState(false);
+  const [validationPlan, setValidationPlan] = useState<ValidationPilot | null>(null);
   const setAnalysisActivity = useCallback((id: string, update: Partial<AnalysisActivity>) =>
     setAnalysisActivityState(current => ({ ...current, [id]: { ...(current[id] ?? { starting: false, message: "", error: null, startedAt: null }), ...update } })), []);
   const setTrackingData = useCallback((id: string, samples: PoseSample[]) =>
@@ -207,8 +211,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setAnalysisActivity,
       draftPreparationActive,
       setDraftPreparationActive,
+      validationPlan,
+      setValidationPlan,
     }),
-    [researcherProfile, saveResearcherProfile, route, experiments, saveExperiment, updateExperiment, updateForcedSwimExperiment, updateRadialMazeExperiment, deleteExperiment, openDemo, assets, trackingData, setTrackingData, analysisActivity, setAnalysisActivity, draftPreparationActive],
+    [researcherProfile, saveResearcherProfile, route, experiments, saveExperiment, updateExperiment, updateForcedSwimExperiment, updateRadialMazeExperiment, deleteExperiment, openDemo, assets, trackingData, setTrackingData, analysisActivity, setAnalysisActivity, draftPreparationActive, validationPlan],
   );
 
   return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;

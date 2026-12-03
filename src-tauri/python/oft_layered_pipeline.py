@@ -34,6 +34,7 @@ def detector_identity(video, arena, model_digest, pipeline_file):
     return dict(version="oft-box-stage-1", sourceSha256=digest(video), arena=arena,
                 detectorSha256=model_digest, codeSha256=hashlib.sha256(code.encode()).hexdigest(),
                 arenaCodeSha256=digest(Path(__file__).with_name("arena.py")),
+                arenaMotionCodeSha256=digest(Path(__file__).with_name("arena_motion.py")),
                 selectorSha256=digest(selector))
 
 
@@ -84,18 +85,41 @@ def frame_clock(video, count, fps, ffprobe=None):
     return [i/fps for i in range(count)], "constant_fps_metadata"
 
 
-def background_reference(video, count, ffmpeg=None, ffprobe=None):
-    cap = open_video(video,ffmpeg,ffprobe); frames = []
+def background_reference(video, count, ffmpeg=None, ffprobe=None, detections=None, clock=None, size=None):
+    exact_decoder = (ffmpeg or shutil.which("ffmpeg")) if clock is not None and detections and "cameraLost" in detections[0] else None
+    cap = None if exact_decoder else open_video(video, ffmpeg, ffprobe)
+    frames = []
     try:
-        for index in np.linspace(0, count-1, min(31, count), dtype=int):
-            if not cap.set(cv.CAP_PROP_POS_FRAMES, int(index)):
-                raise ValueError("Não foi possível preparar o fundo")
-            ok, frame = cap.read()
-            if not ok:
+        visible = [i for i in range(count) if not detections or not detections[i].get("cameraLost")]
+        if not visible:
+            raise ValueError("Não foi possível alinhar o fundo à calibração da arena")
+        for position in np.linspace(0, len(visible)-1, min(31, len(visible)), dtype=int):
+            index = visible[position]
+            if exact_decoder:
+                # The aligned samples must use the exact timestamps, including VFR videos.
+                try:
+                    from opencv_engine import read_frames
+                except ImportError:
+                    from engine import read_frames
+                seek = (clock[index-1] + clock[index]) / 2 if index else 0.
+                capture_at_time = read_frames(video, exact_decoder, *size, autorotate=True, seek_sec=seek, frame_limit=1)
+                try:
+                    frame = next(capture_at_time, None)
+                finally:
+                    capture_at_time.close()
+            else:
+                if not cap.set(cv.CAP_PROP_POS_FRAMES, index):
+                    raise ValueError("Não foi possível preparar o fundo")
+                _, frame = cap.read()
+            if frame is None:
                 raise ValueError("Quadro de referência ausente")
+            if detections and detections[index].get("arenaToVideo"):
+                from arena_motion import align_frame
+                frame = align_frame(frame, detections[index]["arenaToVideo"], size)
             frames.append(frame)
     finally:
-        cap.release()
+        if cap is not None:
+            cap.release()
     return np.median(np.stack(frames), axis=0).astype(np.uint8), frames
 
 
@@ -111,6 +135,9 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
         observed=str(detection["observed"]).lower()=="true"
         value=dict(frame=int(detection["frame"]),observed=observed)
         value.update({key:float(detection[key]) if observed else None for key in ["x","y","w","h","score"]})
+        if "camera_registration_lost" in detection:
+            value["cameraLost"] = str(detection["camera_registration_lost"]).lower() == "true"
+            value["arenaToVideo"] = json.loads(detection["arena_to_video"]) if detection.get("arena_to_video") else None
         if value["frame"]!=i or observed and (not np.isfinite([value[k] for k in ["x","y","w","h","score"]]).all()
                 or min(value["w"],value["h"])<=0 or min(value["x"],value["y"])<0
                 or value["x"]+value["w"]>width+1 or value["y"]+value["h"]>height+1):
@@ -136,7 +163,8 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
         dict(x=0,y=0),dict(x=width-1,y=0),dict(x=width-1,y=height-1),dict(x=0,y=height-1)]))
     if not cached:
         timestamps, timing = frame_clock(video, count, fps, ffprobe)
-        background, reference_samples = background_reference(video, count,ffmpeg,ffprobe)
+        background, reference_samples = background_reference(video, count, ffmpeg, ffprobe,
+                                                            normalized, timestamps, (width, height))
         segmentation_config={**config,"mode":"background","threshold":25,"strategy":"classical_roi_v1",
             "minAreaFraction":.001,"maxAreaFraction":.12,"maxPredictionSec":.25,"maxWidth":640,"useOpenCL":False}
         segmenter=RobustSegmenter(segmentation_config,background,reference_samples)
@@ -148,7 +176,7 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
         cap = open_video(video,ffmpeg,ffprobe); temporary = root/"samples.partial.jsonl"
         try:
             with temporary.open("w", encoding="utf-8") as stream:
-                for i, detection in enumerate(detections):
+                for i, detection in enumerate(normalized):
                     if int(detection["frame"]) != i:
                         raise ValueError("Detecções fora de ordem")
                     ok, frame = cap.read()
@@ -157,15 +185,24 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
                     row = dict(frameIndex=i, timestampSec=timestamps[i], keypoint="box_center", likelihood=0.,
                         source="segmented", status="missing", xPx=None, yPx=None, trackingAccepted=False,
                         metricReference="box_center", referenceApproved=False, reason="no_detection", spatialRegion="unknown")
-                    guard.update(frame, timestamps[i])
-                    neural=str(detection["observed"]).lower()=="true" and not guard.blocked
+                    matrix = detection.get("arenaToVideo")
+                    camera_lost = detection.get("cameraLost", False)
+                    if matrix:
+                        from arena_motion import align_frame
+                        frame = align_frame(frame, matrix, (width, height))
+                        row["arenaToVideo"] = matrix
+                    if camera_lost:
+                        row["reason"] = "camera_shift"
+                    else:
+                        guard.update(frame, timestamps[i])
+                    neural = detection["observed"] and not camera_lost and not guard.blocked
                     box=dict(zip(["x","y","width","height"],[float(detection[k]) for k in ["x","y","w","h"]])) if neural else None
                     if neural:
                         row.update(bbox=box,detectorBox=box,boxSource="detected",source="detected",likelihood=float(detection["score"] or 0.),
                             status="low_confidence",reason="silhouette_unresolved",trackingAccepted=True,
                             xPx=box["x"]+box["width"]/2,yPx=box["y"]+box["height"]/2,
                             localQuality=dict(tracking="observed",geometry="unknown",identity="consistent",reasons=["silhouette_unresolved"]))
-                    if not guard.blocked:
+                    if not camera_lost and not guard.blocked:
                         # Reuse precisely the same silhouette/appearance engine as
                         # local OpenCV. The neural rectangle guides association;
                         # its size or aspect never substitutes for a skeleton.
@@ -194,12 +231,14 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
                             if cv.pointPolygonTest(floor,(row["xPx"],row["yPx"]),False)<0:
                                 row["spatialRegion"]="wall_projection"
                                 row["localQuality"]["geometry"]="wall_projection"
-                        camera=segmenter.assess_camera(frame,i,exclude_box=row.get("bbox"))
+                        camera = (segmenter.assess_camera(frame, i, exclude_box=row.get("bbox"))
+                                  if "cameraLost" not in detection else "registered")
                         if camera=="drift":
                             row.update(trackingAccepted=False,status="low_confidence",reason="camera_shift")
                             row["localQuality"]={"tracking":"uncertain","geometry":"unknown","identity":"unverified","reasons":["camera_shift"]}
-                    guard.record_observation(row)
-                    row = {**row, **guard.suppress(row)}
+                    if not camera_lost:
+                        guard.record_observation(row)
+                        row = {**row, **guard.suppress(row)}
                     row["trackingBox"] = tracking_box(row)
                     row["trackingBoxMethod"] = TRACKING_BOX_POLICY
                     row["bodyAxis"] = axis_filter.update(row)
@@ -222,7 +261,9 @@ def run(video, detections, root, arena, fps, width, height, *, model_directory=N
     manifest = dict(schemaVersion=1, pipelineVersion=VERSION, modelBundleId="wistar_df_v2", engineId="wistar_superanimal_hybrid_v1",
         sourceSha256=identity["sourceSha256"], frameCount=count, fps=fps, frameWidth=width, frameHeight=height,
         keypointCount=len(KEYPOINTS), keypoints=KEYPOINTS, layers={**POLICY,"trackingBox":TRACKING_BOX_POLICY}, metricReference="box_center",
-        geometryCacheReused=cached, rearing=behavior, artifacts=dict(layeredSamples="samples.jsonl",
+        geometryCacheReused=cached, rearing=behavior,
+        cameraCorrectedFrames=sum(bool(row.get("arenaToVideo")) for row in samples),
+        cameraUncertainFrames=sum(row.get("reason") == "camera_shift" for row in samples), artifacts=dict(layeredSamples="samples.jsonl",
         layerManifest="layer_manifest.json", rearingCandidates="rearing_candidates.json", rearingPredictions="rearing_predictions.jsonl"))
     atomic_json(root/"run_manifest.json", manifest)
     if progress: progress(count, count)
@@ -234,7 +275,7 @@ def export(samples, detections, root):
     header = ["frame_index","timestamp_sec","animal_id","keypoint","x_px","y_px","likelihood","status","spatial_region",
               "bbox_x","bbox_y","bbox_width","bbox_height","source","raw_x_px","raw_y_px","raw_likelihood","raw_status","raw_source",
               "metric_reference","reference_approved","tracking_accepted","tracking_reason","processing_version",
-              "tracking_state","geometry_state","identity_state","quality_reasons","layered_observation"]
+              "tracking_state","geometry_state","identity_state","quality_reasons","layered_observation","arena_to_video"]
     quality = []
     with (Path(root)/"canonical_pose.csv").open("w",newline="") as handle:
         writer = csv.DictWriter(handle,fieldnames=header); writer.writeheader()
@@ -272,7 +313,8 @@ def export(samples, detections, root):
                     tracking_accepted=str(visible).lower(),tracking_reason="silhouette_estimate_pending_review" if visible and source=="recovered" else sample["reason"],processing_version=VERSION,
                     tracking_state=sample.get("localQuality",{}).get("tracking","missing"),geometry_state=sample.get("localQuality",{}).get("geometry","unknown"),
                     identity_state=sample.get("localQuality",{}).get("identity","unverified"),quality_reasons="|".join(sample.get("localQuality",{}).get("reasons",[])),
-                    layered_observation=json.dumps(dict(bodyAxis=sample["bodyAxis"],oftLayers={**sample["oftLayers"],"rearing":predictions[sample["frameIndex"]]})) if key=="mouse_center" else ""))
+                    layered_observation=json.dumps(dict(bodyAxis=sample["bodyAxis"],oftLayers={**sample["oftLayers"],"rearing":predictions[sample["frameIndex"]]})) if key=="mouse_center" else "",
+                    arena_to_video=json.dumps(sample["arenaToVideo"]) if key=="mouse_center" and sample.get("arenaToVideo") else ""))
             quality.append(dict(frame_index=sample["frameIndex"],timestamp_sec=sample["timestampSec"],visual_points=accepted,
                 orientation_state=sample["oftLayers"]["orientation"]["state"],
                 estimated_orientation_state=(visual.get("temporal") or {}).get("orientationState", "estimated" if visual.get("head") else "unknown") if visual else "unavailable",

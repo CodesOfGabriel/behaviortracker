@@ -41,6 +41,9 @@ def recover(video, rows, size, cancelled=lambda: False):
                 if not ok:
                     raise ValueError("Vídeo interrompido durante recuperação temporal")
                 row = rows[i]
+                if row.get("arenaToVideo"):
+                    from arena_motion import align_frame
+                    frame = align_frame(frame, row["arenaToVideo"], size)
                 sample = {**row, "timestampSec": origin-row["timestampSec"]}
                 if i == anchor:
                     # Reuse the future silhouette, without borrowing its label.

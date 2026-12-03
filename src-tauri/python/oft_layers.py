@@ -337,6 +337,9 @@ def finish_layers(root, video, config, model_directory=None, cancelled=lambda: F
                     if row.get("reason") in {"researcher_intervention", "researcher_intervention_pending"}:
                         continue
                     frame = cv.resize(frame, size)
+                    if row.get("arenaToVideo"):
+                        from arena_motion import align_frame
+                        frame = align_frame(frame, row["arenaToVideo"], (config["width"], config["height"]))
                     values[i] = visual_descriptor(frame, row, (config["width"], config["height"]), reference)
                 if capture.read()[0]:
                     raise ValueError("Vídeo possui mais quadros que as camadas")
@@ -515,17 +518,18 @@ def classify_rearing(root, model_directory=None, config=None):
 
 def draw_overlay(frame, sample, prediction=None):
     """Shared visual semantics for CPU/Colab exports: geometry, hollow estimates."""
-    from local_audit_video import AXIS, UNCERTAIN, accepted_body, anatomical_marker_size, anatomical_outline, head_tail_markers, head_triangle, marker_colors
+    from local_audit_video import AXIS, UNCERTAIN, accepted_body, anatomical_marker_size, anatomical_outline, head_tail_markers, head_triangle, marker_colors, video_point
     if sample.get("reason") in {"researcher_intervention", "researcher_intervention_pending"}:
         return frame
     color = tuple(bytes.fromhex(AXIS if accepted_body(sample) else UNCERTAIN))
     estimated_color = tuple(bytes.fromhex(UNCERTAIN))
     axis = sample.get("bodyAxis") or {}
+    motion = sample.get("arenaToVideo")
     visual=(sample.get("oftLayers") or {}).get("visualization")
     points = visual["points"] if visual else axis.get("points") or []
     if visual and visual.get("source")!="observed_geometry":color=estimated_color
     if (visual or axis.get("state") == "reliable") and len(points) == 7:
-        coordinates = np.asarray([[p["x"], p["y"]] for p in points], dtype=float)
+        coordinates = np.asarray([video_point((p["x"], p["y"]), motion) for p in points], dtype=float)
         if np.isfinite(coordinates).all() and ((coordinates >= 0) & (coordinates < [frame.shape[1], frame.shape[0]])).all():
             nodes = np.rint(coordinates).astype(np.int32)
             cv.polylines(frame, [nodes], False, color, 2, cv.LINE_AA)
@@ -538,16 +542,19 @@ def draw_overlay(frame, sample, prediction=None):
         head_radius, tail_radius, width = anatomical_marker_size(sample, head, tail)
         triangle = head_triangle(head,tail,head_radius)
         if triangle:
-            head_colors = marker_colors(frame,head,(1,1),head_radius,head=True)
-            tail_colors = marker_colors(frame,tail,(1,1),tail_radius,head=False)
+            hx, hy = video_point((head["x"], head["y"]), motion)
+            tx, ty = video_point((tail["x"], tail["y"]), motion)
+            head_colors = marker_colors(frame,dict(x=hx,y=hy),(1,1),head_radius,head=True)
+            tail_colors = marker_colors(frame,dict(x=tx,y=ty),(1,1),tail_radius,head=False)
             stroke = max(1, round(width))
             estimated = bool(((visual or {}).get("temporal") or {}).get("occlusionBridge"))
-            head_paths = [np.rint(line).astype(np.int32) for line in anatomical_outline(
-                [*triangle, triangle[0]] if estimated else triangle, estimated)]
+            head_paths = [np.rint([video_point(p, motion) for p in line]).astype(np.int32)
+                          for line in anatomical_outline([*triangle, triangle[0]] if estimated else triangle, estimated)]
             if estimated:
                 circle = [(tail["x"]+tail_radius*math.cos(i*math.tau/16),
                            tail["y"]+tail_radius*math.sin(i*math.tau/16)) for i in range(17)]
-                tail_paths = [np.rint(line).astype(np.int32) for line in anatomical_outline(circle, True)]
+                tail_paths = [np.rint([video_point(p, motion) for p in line]).astype(np.int32)
+                              for line in anatomical_outline(circle, True)]
             for layer, thickness in ((1,stroke+1),(0,stroke)):
                 head_color = tuple(bytes.fromhex(head_colors[layer]))
                 tail_color = tuple(bytes.fromhex(tail_colors[layer]))
@@ -555,5 +562,5 @@ def draw_overlay(frame, sample, prediction=None):
                 if estimated:
                     cv.polylines(frame,tail_paths,False,tail_color,thickness,cv.LINE_AA)
                 else:
-                    cv.circle(frame,(round(tail["x"]),round(tail["y"])),round(tail_radius),tail_color,thickness,cv.LINE_AA)
+                    cv.circle(frame,(round(tx),round(ty)),round(tail_radius),tail_color,thickness,cv.LINE_AA)
     return frame

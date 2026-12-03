@@ -196,7 +196,7 @@ def inference_threads():
 
 
 class Runtime:
-    def __init__(self,directory):
+    def __init__(self,directory, *, threads=None):
         self.directory=Path(directory)
         self.manifest=json.loads((self.directory/'manifest.json').read_text(encoding='utf-8'))
         pin=self.manifest['files']['pose.onnx']
@@ -208,7 +208,7 @@ class Runtime:
         if self.manifest['runtimeVersion']!=self.ort.__version__ or tuple(self.manifest['landmarks'])!=POINTS:
             raise ValueError('Contrato numérico do Wistar Lab V1 incompatível.')
         self.digest=pin['sha256']
-        self.reference_plan=hardware.Plan(hardware.CPU,inference_threads(),BATCH_SIZE)
+        self.reference_plan=hardware.Plan(hardware.CPU,inference_threads() if threads is None else threads,BATCH_SIZE)
         self.reference=hardware.make_session(self.ort,self.path,self.reference_plan)
         self.plan=self.reference_plan
         self.session=self.reference
@@ -414,14 +414,18 @@ def run(request,root,frame_size,autorotate,reader,cancelled,progress,hardware_st
                 patch,crop,key,values,backend=None,None,None,None,None
                 if body_is_usable(sample):
                     t=perf_counter()
+                    motion = sample.get('arenaToVideo')
                     crop=search(sample['bbox'])
-                    identity=json.dumps([cache_key,index-1,crop],sort_keys=True)
+                    identity=json.dumps([cache_key,index-1,crop,*([motion] if motion else [])],sort_keys=True)
                     key=sha256(identity.encode()).hexdigest()
                     stored=cache.execute('SELECT value,backend FROM anatomy LEFT JOIN anatomy_backend USING(key) WHERE key=?',(key,)).fetchone()
                     if stored:
                         values,backend=json.loads(stored[0]),stored[1] or 'CPU (cache anterior)'
                         coverage['cacheHits']+=1
                     else:
+                        if motion:
+                            from arena_motion import align_frame
+                            frame = align_frame(frame, motion, (w, h))
                         patch=extract(frame,crop)
                     phase['cropAndCache']+=perf_counter()-t
                 batch.append(dict(patch=patch,crop=crop,key=key,values=values,backend=backend,sample=sample))

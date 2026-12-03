@@ -124,6 +124,11 @@ def scan(request, samples):
             frame = next(capture, None)
             if frame is None:
                 raise ValueError("Vídeo e tracking divergiram ao verificar a intervenção")
+            if row.get("reason") == "camera_shift":
+                continue
+            if row.get("arenaToVideo"):
+                from arena_motion import align_frame
+                frame = align_frame(frame, row["arenaToVideo"], (config["width"], config["height"]))
             termination = guard.update(frame, row["timestampSec"], row)
             if termination:
                 return termination

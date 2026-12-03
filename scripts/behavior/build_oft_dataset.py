@@ -10,6 +10,7 @@ import tempfile
 from common import write_json
 from behavior.contracts import POSTURES, SCHEMA, FEATURES
 from behavior.open_field import extract, sha256
+from oft_dataset_registry import load_frozen_splits
 
 
 def split_videos(videos, seed=42):
@@ -49,7 +50,7 @@ def read_intervals(path):
     return grouped
 
 
-def build(dataset_root, output, ffmpeg, ffprobe, seed=42, rate=15):
+def build(dataset_root, output, ffmpeg, ffprobe, seed=42, rate=15, splits=None):
     root, output = Path(dataset_root), Path(output)
     with (root/'annotations/videos.csv').open(newline='', encoding='utf-8-sig') as source:
         videos = list(csv.DictReader(source))
@@ -60,7 +61,9 @@ def build(dataset_root, output, ffmpeg, ffprobe, seed=42, rate=15):
             raise ValueError('Video provenance is incomplete')
         if Path(v['video_id']).name != v['video_id'] or any(c in v['video_id'] for c in '/\\'):
             raise ValueError('Unsafe video ID')
-    assignments = split_videos(videos, seed)
+    frozen_sha = sha256(splits) if splits else None
+    frozen = load_frozen_splits(splits, videos) if splits else None
+    assignments = frozen["videos"] if frozen else split_videos(videos, seed)
     annotations = read_intervals(root/'annotations/intervals.csv')
     if output.exists():
         raise ValueError('Use a new output directory to preserve dataset snapshots')
@@ -96,9 +99,15 @@ def build(dataset_root, output, ffmpeg, ffprobe, seed=42, rate=15):
                         row['cropPath'] = f"{vid}/{row['cropPath']}"
                     stream.write(json.dumps(row, allow_nan=False)+'\n')
                 reports[vid] = report
-        write_json(work/'splits.json',dict(seed=seed,policy='connected_animal_session_sha256',videos=assignments))
+        if frozen:
+            shutil.copyfile(splits, work/'splits.json')
+            if sha256(work/'splits.json') != frozen_sha:
+                raise ValueError('Frozen partitions changed while building the dataset')
+        else:
+            write_json(work/'splits.json',dict(seed=seed,policy='connected_animal_session_sha256',videos=assignments))
         write_json(work/'dataset_manifest.json',dict(schemaVersion=1,featureSchema=SCHEMA,features=list(FEATURES),sampleRateHz=rate,
-            annotationsSha256=sha256(root/'annotations/intervals.csv'),videosSha256=sha256(root/'annotations/videos.csv'),videos=videos,reports=reports))
+            annotationsSha256=sha256(root/'annotations/intervals.csv'),videosSha256=sha256(root/'annotations/videos.csv'),
+            splitsSha256=sha256(work/'splits.json'),videos=videos,reports=reports))
         shutil.copy(root/'annotations/intervals.csv',work/'human_intervals.csv')
         work.rename(output)
     except BaseException:
@@ -109,4 +118,5 @@ def build(dataset_root, output, ffmpeg, ffprobe, seed=42, rate=15):
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root');parser.add_argument('output');parser.add_argument('--ffmpeg',default='ffmpeg');parser.add_argument('--ffprobe',default='ffprobe');parser.add_argument('--seed',type=int,default=42);parser.add_argument('--rate',type=int,choices=[10,15,30],default=15)
-    args=parser.parse_args();build(args.root,args.output,args.ffmpeg,args.ffprobe,args.seed,args.rate)
+    parser.add_argument('--splits',type=Path,help='Reuse frozen partitions from the Open Field catalogue')
+    args=parser.parse_args();build(args.root,args.output,args.ffmpeg,args.ffprobe,args.seed,args.rate,args.splits)

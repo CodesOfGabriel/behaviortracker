@@ -1223,7 +1223,7 @@ pub async fn assess_saved_ram_rewards(app: AppHandle, job_id: String, mask_versi
         if video::sha256(std::path::Path::new(&path))? != digest {
             return Err("O vídeo salvo foi alterado desde a execução.".into());
         }
-        let output = Command::new(python(&app)?).args(["-B", "-c", SCANNER]).arg(path)
+        let output = Command::new(python(&app)?).current_dir(&directory).args(["-B", "-c", SCANNER]).arg(path)
             .arg(directory.join("samples.jsonl")).arg(request).output().map_err(|_| "Não foi possível abrir o detector de recompensas.")?;
         if !output.status.success() { return Err("Não foi possível observar os potes no vídeo salvo.".into()); }
         let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| "Resultado dos potes ilegível.")?;

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "opencv-box-22"
+VERSION = "opencv-box-23"
 
 
 def write_json(path, value):
@@ -1166,6 +1166,30 @@ def run(request_path):
     def open_frames():
         return read_frames(video, request["ffmpeg"], *frame_size, autorotate=autorotate, output_size=processing_size)
 
+    registration = None
+    original_size = (config["width"], config["height"])
+    reference_sec = config.get("referenceFrameSec", config["arena"].get("referenceFrameSec", 0)) or 0
+    if (config.get("protocol") in {"open_field", "radial_arm_maze"} and not (config.get("guidance") or {}).get("anchors")):
+        import cv2 as cv
+        from arena_motion import ArenaRegistration
+        cv.setNumThreads(2)
+        registration = ArenaRegistration.from_video(video, request["ffmpeg"],
+            config.get("walkablePolygonPx") or config["arena"]["cornersPx"], original_size,
+            reference_sec, autorotate=autorotate, processing_size=processing_size, decoded_size=frame_size)
+
+    def segmentation_frames():
+        with_frames = open_frames()
+        try:
+            for index, frame in enumerate(with_frames):
+                if not registration:
+                    yield frame
+                    continue
+                aligned, _, motion = registration.apply(frame, retry=index % 6 == 0)
+                # Keep the sequence bounded even when the arena is obscured.
+                yield aligned if motion is not None else frame
+        finally:
+            with_frames.close()
+
     selection = None
     reference_report = None
     fallback = None
@@ -1182,6 +1206,10 @@ def run(request_path):
         try:
             for second, frame in reference_frames(video, request["ffmpeg"], *frame_size, duration, total,
                     autorotate, size, lambda: (root/"cancel").exists() or os.getppid() != parent, sample_count=31):
+                if registration:
+                    frame, _, motion = registration.apply(frame)
+                    if motion is None:
+                        continue
                 samples.append((second, frame))
                 write_json(status_path, {"version": VERSION, "state": "running", "phase": "reference",
                     "referenceFrames": len(samples), "framesProcessed": 0, "totalFrames": total})
@@ -1189,7 +1217,11 @@ def run(request_path):
             write_json(status_path, {"version": VERSION, "state": "cancelled", "phase": "reference"})
             return
         if len(samples) < 2:
-            raise ValueError("Vídeo sem amostras suficientes para referência local")
+            if not registration:
+                raise ValueError("Vídeo sem amostras suficientes para referência local")
+            # Preserve an aligned background when the rest of the recording is obscured.
+            if not samples:
+                raise ValueError("Não foi possível alinhar o fundo à calibração da arena")
         background = np.median(np.stack([frame for _, frame in samples]), axis=0).astype(np.uint8)
         # Uma única inspeção das amostras, sem duas leituras adicionais do vídeo.
         try:
@@ -1199,14 +1231,15 @@ def run(request_path):
             selection = None
         reference_report = {"method": "session_median_sparse_seek" if duration > 0 else "session_median_bounded_prefix",
                             "sampleTimesSec": [second for second, _ in samples], "sampledFrames": len(samples),
-                            "frozen": True, "staticFallbackAvailable": fallback is not None}
+                            "frozen": True, "staticFallbackAvailable": fallback is not None,
+                            "registeredToArena": registration is not None}
         cv.imwrite(str(root/"background-reference.png"), background)
         write_json(root/"reference.json", reference_report)
         config = {**config, "mode": "background"}
     elif config["mode"] == "auto" and not is_ram_color:
         write_json(status_path, {"version": VERSION, "state": "running", "phase": "recognition",
                                  "framesProcessed": 0, "totalFrames": total})
-        selection = inspect_video_segmentation(open_frames, config)
+        selection = inspect_video_segmentation(segmentation_frames, config)
         config = {**config, "mode": selection["mode"], "threshold": selection["threshold"]}
     capture = open_frames()
     if config["mode"] == "background" and not is_classical:
@@ -1216,6 +1249,10 @@ def run(request_path):
         for _ in range(reference + 1):
             background=next(capture,None)
             if background is None:raise ValueError("Frame de fundo não existe")
+        if registration:
+            background, _, motion = registration.apply(background)
+            if motion is None:
+                raise ValueError("Não foi possível alinhar o frame de fundo à calibração da arena")
         capture.close()
         capture = open_frames()
     segmenter = (RobustSegmenter(config, background, [frame for _, frame in samples]) if is_classical
@@ -1274,7 +1311,12 @@ def run(request_path):
               "computeBackend": "OpenCL parcial" if segmenter.opencl else "CPU",
               "segmentationSelection": selection,
               "backgroundReference": reference_report,
-              "cameraMotionState": "unavailable", "cameraUncertainFrames": 0, "cameraMotionPx": None}
+              "cameraMotionState": "unavailable", "cameraUncertainFrames": 0, "cameraMotionPx": None,
+              "cameraCorrectedFrames": 0, "cameraMaxMotionPx": None}
+    if registration:
+        registration.last = None  # Sparse sampling normally finishes near the end of the clip.
+        report["cameraReferenceSec"] = reference_sec
+        report["cameraRegistration"] = "floor_affine_v1"
     write_json(status_path, report)
     index = 0
     last_frame = None
@@ -1286,7 +1328,7 @@ def run(request_path):
                 write_started = time.perf_counter() if profile else 0.
                 for sample, flagged, measured_px, source_frame, reward_snapshot in pending:
                     flagged = flagged or current_drift
-                    if flagged and sample["status"] != "missing":
+                    if flagged and not registration and sample["status"] != "missing":
                         sample.update(status="low_confidence", spatialRegion="unknown",
                                       segmentReason=sample["reason"], reason="camera_shift",
                                       cameraMotionPx=segmenter.motion_guard.motion_px if current_drift else measured_px)
@@ -1348,11 +1390,25 @@ def run(request_path):
                 if timestamp is None:
                     raise ValueError("Frames e timestamps divergiram; resultado não publicado")
                 tracking_started = time.perf_counter() if profile else 0.
-                if intervention:
+                matrix = None
+                registration_lost = False
+                if registration:
+                    frame, matrix, motion = registration.apply(frame, retry=index % 6 == 0)
+                    registration_lost = motion is None
+                    camera_state = "unavailable" if registration_lost else "compensated" if matrix else "stable"
+                    report["cameraMotionPx"] = motion
+                    report["cameraCorrectedFrames"] += matrix is not None
+                    if motion is not None:
+                        report["cameraMaxMotionPx"] = max(report["cameraMaxMotionPx"] or 0., motion)
+                if intervention and not registration_lost:
                     termination = intervention.update(frame, timestamp)
                     if termination:
                         report["trackingTermination"] = termination
-                if intervention and (intervention.stopped is not None or (intervention.blocked and not anchors)):
+                if registration_lost:
+                    result = {"xPx": None, "yPx": None, "source": "segmented", "status": "missing",
+                              "reason": "camera_shift", "spatialRegion": "unknown", "trackingAccepted": False,
+                              "localQuality": {"tracking": "missing", "geometry": "unknown", "reasons": ["camera_shift"]}}
+                elif intervention and (intervention.stopped is not None or (intervention.blocked and not anchors)):
                     result = intervention.suppress({})
                 elif index in by_frame:
                     anchor = by_frame[index]
@@ -1403,24 +1459,27 @@ def run(request_path):
                         and result.get("bbox") and not segmenter.contains_tracking_point(result["xPx"], result["yPx"])):
                     result = {"xPx": None, "yPx": None, "source": result["source"], "status": "missing",
                               "reason": "outside_tracking_area", "trackingAccepted": False}
-                if intervention:
+                if intervention and not registration_lost:
                     result = intervention.suppress(result)
                 if profile: stage_seconds["tracking"] += time.perf_counter()-tracking_started
                 guard_started = time.perf_counter() if profile else 0.
-                camera_state = segmenter.motion_guard.state
-                if not intervention or not intervention.blocked:
-                    camera_state = segmenter.assess_camera(frame, index, exclude_box=result.get("bbox"))
-                if intervention and camera_state != "drift":
+                if not registration:
+                    camera_state = segmenter.motion_guard.state
+                    if not intervention or not intervention.blocked:
+                        camera_state = segmenter.assess_camera(frame, index, exclude_box=result.get("bbox"))
+                    report["cameraMotionPx"] = segmenter.motion_guard.motion_px
+                if intervention and not registration_lost and camera_state != "drift":
                     intervention.record_observation(result)
                 if profile: stage_seconds["camera_guard"] += time.perf_counter()-guard_started
                 sample = {"frameIndex": index, "timestampSec": timestamp, "keypoint": "box_center", "likelihood": 0,
                           "metricReference": "box_center", "referenceApproved": config.get("referenceApproved", False), **result}
-                reward_snapshot = reward_scan.capture(frame, timestamp) if reward_scan else None
-                pending.append((sample, camera_state == "drift", segmenter.motion_guard.motion_px, frame if layered else None, reward_snapshot))
+                if matrix is not None:
+                    sample["arenaToVideo"] = matrix
+                reward_snapshot = reward_scan.capture(frame, timestamp) if reward_scan and not registration_lost else None
+                pending.append((sample, registration_lost or camera_state == "drift", report["cameraMotionPx"], frame if layered else None, reward_snapshot))
                 if index % 6 == 0:
                     publish_pending(camera_state == "drift")
                 report["cameraMotionState"] = camera_state
-                report["cameraMotionPx"] = segmenter.motion_guard.motion_px
                 index += 1
                 if index % 12 == 0:
                     elapsed = time.perf_counter()-started
@@ -1430,7 +1489,7 @@ def run(request_path):
                     if profile: stage_seconds["status_write"] += time.perf_counter()-status_started
                 if profile: frame_latencies_ms.append((time.perf_counter()-frame_started)*1000)
             if pending:
-                if report["state"] == "succeeded":
+                if not registration and report["state"] == "succeeded":
                     camera_state = segmenter.assess_camera(last_frame, index-1, force=True)
                     report["cameraMotionState"] = camera_state
                     report["cameraMotionPx"] = segmenter.motion_guard.motion_px

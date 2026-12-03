@@ -5,6 +5,7 @@ import type { ColabJob } from "../../src/features/colab/analysis";
 import type { LocalFstResult, LocalJob } from "../../src/features/local/api";
 import type { Experiment, PoseSample } from "../../src/types";
 import type { RamRewardAssessment } from "../../src/lib/radial-maze/rewards";
+import type { HumanAnnotation } from "../../src/lib/validation";
 
 type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow" | "video-gallery";
 type Call = { command: string; args: Record<string, unknown> };
@@ -15,6 +16,8 @@ type ResultFixtures = {
   tracking: Record<string, PoseSample[]>;
   forcedSwim: Record<string, LocalFstResult>;
   colabResults: Record<string, string>;
+  cachedValidationExperiments?: string[];
+  validationReferences?: HumanAnnotation[];
   savedRamRewards?: Record<string, RamRewardAssessment>;
 };
 declare global {
@@ -40,7 +43,24 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
     if(scenario==="many-proposals")job.report.rearing={state:"proposed",message:"Propostas para revisão.",candidates:Array.from({length:24},(_,i)=>({frameIndex:i*2,timestampSec:i*2/25}))};
     let currentJob = job;
     const failure = "Falha de teste: não foi possível iniciar o processamento.";
-    const invoke = async (command: string, args: Record<string, unknown> = {}) => {
+    const validationReferences = results?.validationReferences ?? [];
+    const pendingVideoHashes = new Map<string, Uint8Array>();
+    const invoke = async (command: string, args: Record<string, unknown> = {}, options?: {headers?: Record<string, string>}) => {
+      if (command === "hash_validation_video_block") {
+        const headers = options?.headers ?? {};
+        const id = headers["x-validation-id"];
+        const offset = Number(headers["x-offset"]);
+        const total = Number(headers["x-video-size"]);
+        const chunk = args as unknown as Uint8Array;
+        state.calls.push({ command, args: {offset, total, length: chunk.length} });
+        if (offset === 0) pendingVideoHashes.set(id, new Uint8Array(total));
+        const data = pendingVideoHashes.get(id)!;
+        data.set(chunk, offset);
+        if (offset + chunk.length < total) return null;
+        pendingVideoHashes.delete(id);
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      }
       state.calls.push({ command, args });
       switch (command) {
         case "get_google_oauth_config": return { connected: scenario!=="fresh-login"||Boolean(state.connected), accountEmail: "researcher@example.test", eligibleGpuCount: 0, runtimes: [], profiles: [] };
@@ -69,6 +89,10 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "get_result_video_thumbnail": return `/results/${args.fileName}.jpg`;
         case "reveal_result_video": return null;
         case "get_staged_video_path": return video;
+        case "get_verified_validation_video":
+          return results?.cachedValidationExperiments?.includes(String(args.experimentId)) ? video : null;
+        case "cancel_validation_video_hash":
+          pendingVideoHashes.delete(String(args.id)); return null;
         case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false };
         case "prepare_wistar_lab": return null;
         case "get_behavior_model_status":
@@ -93,6 +117,32 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
           state.contextLoaded = true;
           return { videoPath: video, frameTimes: samples.map(row => row.timestampSec), durationSec: 2 };
         case "list_behavior_annotations": return structuredClone(state.annotations);
+        case "list_validation_annotations":
+          return validationReferences.filter(row => row.experimentId === args.experimentId && row.videoSha256 === args.videoSha256);
+        case "list_approved_validation_collection":
+          return validationReferences.filter(row => (args.videoHashes as string[]).includes(row.videoSha256)
+            && row.status === "approved" && row.experimentId === `oft-reference-${row.videoSha256}`);
+        case "save_validation_annotation": {
+          const { submitForReview, expectedRevision, ...annotation } = args.annotation as
+            Omit<HumanAnnotation, "status" | "reviewerId" | "revision" | "createdAt" | "updatedAt"> &
+            { submitForReview: boolean; expectedRevision: number | null };
+          const index = validationReferences.findIndex(row => row.id === annotation.id);
+          const row = { ...annotation, status: submitForReview ? "submitted" as const : "draft" as const,
+            revision: (expectedRevision ?? 0)+1, reviewerId: null, createdAt: "now", updatedAt: "now" };
+          if (index < 0) validationReferences.push(row);
+          else validationReferences[index] = row;
+          return null;
+        }
+        case "review_validation_annotation": {
+          const selected = validationReferences.find(row => row.id === args.id);
+          const reviewer = String(args.reviewerId);
+          if (selected?.status !== "submitted" || selected.revision !== args.expectedRevision
+            || reviewer.toLowerCase() === selected.annotatorId.toLowerCase()) throw new Error("Revisão inválida.");
+          selected.reviewerId = reviewer;
+          selected.revision += 1;
+          selected.status = args.approved ? "approved" : "rejected";
+          return null;
+        }
         case "export_behavior_annotations": return {path:`/results/${args.kind}.${args.kind==="history"?"jsonl":"csv"}`};
         case "reveal_behavior_export": return null;
         case "export_behavior_training_package": return {path:"/results/training.zip"};

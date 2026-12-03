@@ -10,6 +10,7 @@ import json
 from itertools import islice
 import math
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -150,7 +151,7 @@ def detector_rgb_tensor(rgb):
     return torch.from_numpy(pixels)
 
 
-def detector_frames(capture, mask, prefetch):
+def detector_frames(capture, mask, prefetch, register=None):
     convert = detector_rgb_tensor if prefetch else to_tensor
 
     def prepare(frame):
@@ -163,7 +164,7 @@ def detector_frames(capture, mask, prefetch):
             ok, frame = capture.read()
             if not ok:
                 break
-            batch.append(frame)
+            batch.append(register(frame) if register else frame)
         return list(ordered_map(prepare, batch))
 
     try:
@@ -215,6 +216,21 @@ def run_detector(video, mask):
     if width <= 0 or height <= 0 or not fps > 0:
         capture.release()
         raise RuntimeError("Vídeo sem resolução ou FPS válidos")
+    camera = None
+    arena_updates = []
+    if MODEL_BUNDLE_ID == "wistar_df_v2" and LAYERED_OFT and ARENA:
+        from arena_motion import ArenaRegistration
+        try:
+            camera = ArenaRegistration.from_video(video, globals().get("LAYERED_FFMPEG") or shutil.which("ffmpeg"),
+                ARENA["cornersPx"], (width, height), ARENA.get("referenceFrameSec") or 0.)
+        except BaseException:
+            capture.release()
+            raise
+
+    def register(frame):
+        frame, matrix, motion = camera.apply(frame, retry=len(arena_updates) % 6 == 0)
+        arena_updates.append((matrix, motion is None))
+        return frame
     phase(f"Detector Wistar · GPU {gpu_name()} · carregando modelo")
     model = detector()
     rows, contexts = [], []
@@ -258,10 +274,13 @@ def run_detector(video, mask):
     def append_prediction(prediction, input_tensor):
         nonlocal previous_box, previous_frame
         frame_index = len(rows)
-        selected = choose(prediction)
+        matrix, camera_lost = arena_updates[frame_index] if camera else (None, False)
+        selected = choose(prediction[:0] if camera_lost else prediction)
+        camera_columns = {"arena_to_video": json.dumps(matrix) if matrix is not None else "",
+                          "camera_registration_lost": camera_lost} if camera else {}
         attempts = [{"mask": "visible_arena", "minSize": 640, "audit": selected["audit"]}]
         selected_scale, selected_mask = 640, "visible_arena"
-        if OFT_PRECISION and not selected["observed"]:
+        if OFT_PRECISION and not camera_lost and not selected["observed"]:
             # Both scales use the same masked input and chronological context.
             for retry_size, retry_max in ((960, 1600), (1280, 2048)):
                 label = "visible_arena"
@@ -288,8 +307,8 @@ def run_detector(video, mask):
             rows.append({"frame": len(rows), "x": "", "y": "", "w": "", "h": "",
                          "score": selected["score"] or 0.0, "observed": False,
                          "selection_rank": "", "roi_overlap": "", "floor_overlap": "",
-                         "anchor_on_floor": False, "candidate_audit": json.dumps(audit)})
-            rows[-1]["quality_flags"] = ";".join(selected.get("qualityFlags", []))
+                         "anchor_on_floor": False, "candidate_audit": json.dumps(audit), **camera_columns})
+            rows[-1]["quality_flags"] = "camera_shift" if camera_lost else ";".join(selected.get("qualityFlags", []))
             rows[-1].update(detector_scale=selected_scale, detector_mask=selected_mask)
             contexts.append({"bboxes": np.empty((0, 4), np.float32)})
             return
@@ -310,12 +329,12 @@ def run_detector(video, mask):
                      "floor_overlap": selected["floorOverlap"],
                      "anchor_on_floor": selected["anchorOnFloor"],
                      "candidate_audit": json.dumps(audit), "quality_flags": "",
-                     "detector_scale": selected_scale, "detector_mask": selected_mask})
+                     "detector_scale": selected_scale, "detector_mask": selected_mask, **camera_columns})
         contexts.append({"bboxes": np.asarray([[px, py, w, h]], dtype=np.float32)})
 
     queued = deque()
     last_progress = started
-    with closing(detector_frames(capture, mask, adaptive)) as frames, torch.inference_mode():
+    with closing(detector_frames(capture, mask, adaptive, register if camera else None)) as frames, torch.inference_mode():
         while True:
             local_progress("tracking", len(rows), total or None, len(rows) / max(time.monotonic() - started, 1e-6))
             queued.extend(islice(frames, max(0, batch_size - len(queued))))

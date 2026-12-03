@@ -81,15 +81,25 @@ def evaluate(candidates, crops, dimensions, labels, thresholds, high_score, larg
         accepted = {k: v for k, v in eligible.items() if v[2] >= threshold}
         for landmark in POINTS:
             visible = {key: item[1] for key, item in labels.items() if key[1]==landmark and item[0]=="visible"}
-            errors = [math.dist(accepted[key][:2], truth) for key, truth in visible.items() if key in accepted]
+            distances = {key: math.dist(accepted[key][:2], truth) for key, truth in visible.items() if key in accepted}
+            errors = list(distances.values())
             emitted = sum(key[1] == landmark for key in accepted)
+            pck10_hits = sum(err <= 10 for err in errors)
+            pck_body10_hits = sum(err <= .1*math.hypot(*crops[key[0]][2:]) for key, err in distances.items())
+            hidden = {state: [key for key, item in labels.items() if key[1] == landmark and item[0] == state]
+                      for state in ("occluded", "not_visible", "uncertain")}
             curves.append(dict(threshold=threshold, landmark=landmark, frames=len(frame_ids), emitted=emitted,
                                emission_fraction=emitted/len(frame_ids), human_visible=len(visible),
                                scored=len(errors), visible_coverage=len(errors)/len(visible) if visible else None,
                                mae_px=float(np.mean(errors)) if errors else None,
                                rmse_px=float(np.sqrt(np.mean(np.square(errors)))) if errors else None,
                                p95_px=float(np.percentile(errors,95)) if errors else None,
-                               pck10=sum(err<=10 for err in errors)/len(visible) if visible else None))
+                               pck10=pck10_hits/len(visible) if visible else None,
+                               pck10_hits=pck10_hits, pck_body10_hits=pck_body10_hits,
+                               pck_body10=pck_body10_hits/len(visible) if visible else None,
+                               human_occluded=len(hidden["occluded"]), emitted_occluded=sum(key in accepted for key in hidden["occluded"]),
+                               human_not_visible=len(hidden["not_visible"]), emitted_not_visible=sum(key in accepted for key in hidden["not_visible"]),
+                               human_uncertain=len(hidden["uncertain"])))
         both_visible = both_emitted = comparable = n_swaps = 0
         for frame in frame_ids:
             keys = [(frame, p) for p in endpoints]
@@ -190,11 +200,17 @@ def main():
             cli.error("A comparação de erro exige referência humana aprovada")
         other_report, other_targets, other_crops, other_candidates, second_source = load_run(args.compare_to)
         manifest_identity = report.get("manifestSha256")
+        tracking_identity = report.get("trackingSamplesSha256")
+        cohort = bool(tracking_identity or other_report.get("trackingSamplesSha256"))
+        same_cohort = bool(tracking_identity and manifest_identity and report.get("splitsSha256")
+                           and all(report.get(key) == other_report.get(key)
+                                   for key in ("trackingSamplesSha256", "splitsSha256", "partition", "manifestSha256")))
         if (report["videoSha256"]!=other_report["videoSha256"] or report["dimensions"]!=other_report["dimensions"]
                 or targets!=other_targets or crops!=other_crops or
                 (manifest_identity and manifest_identity!=other_report.get("manifestSha256")) or
-                (report.get("configSha256") and report["configSha256"]!=other_report.get("configSha256"))):
-            cli.error("Os conjuntos de avaliação e pré-processamento devem coincidir")
+                (cohort and not same_cohort) or
+                (not cohort and report.get("configSha256") and report["configSha256"]!=other_report.get("configSha256"))):
+            cli.error("Os quadros, recortes de origem e protocolo de avaliação das duas execuções devem coincidir")
         b_curves, b_swaps, b_hard = evaluate(other_candidates,crops,report["dimensions"],labels,
                                              sorted(set(args.thresholds)),args.high_score,args.large_error_px)
         extra = {"curvas-segunda.csv":(b_curves,list(b_curves[0])), "orientacao-segunda.csv":(b_swaps,list(b_swaps[0])),

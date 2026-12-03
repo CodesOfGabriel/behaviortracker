@@ -17,6 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 
 const MODULES: &[(&str, &str)] = &[
     ("arena.py", include_str!("../python/arena.py")),
+    ("arena_motion.py", include_str!("../python/arena_motion.py")),
     ("layer_video.py", include_str!("../python/layer_video.py")),
     ("oft_layers.py", include_str!("../python/oft_layers.py")),
     ("oft_continuity.py", include_str!("../python/oft_continuity.py")),
@@ -157,7 +158,7 @@ pub(crate) fn materialize_tracking_quality(path: &Path) -> CommandResult<()> {
 }
 pub(crate) fn layered_modules() -> Vec<(&'static str, &'static str)> {
     MODULES.iter().copied().filter(|(name,_)| matches!(*name,
-        "arena.py" | "engine.py" | "local_audit_video.py" | "layer_video.py" | "oft_layers.py" | "oft_continuity.py" | "oft_layered_pipeline.py" | "body_axis.py" | "temporal_pose/__init__.py" | "temporal_pose/orientation_viterbi.py" | "temporal_pose/kalman_smoother.py" | "temporal_pose/gap_recovery.py" | "behavior/__init__.py" |
+        "arena.py" | "arena_motion.py" | "engine.py" | "local_audit_video.py" | "layer_video.py" | "oft_layers.py" | "oft_continuity.py" | "oft_layered_pipeline.py" | "body_axis.py" | "temporal_pose/__init__.py" | "temporal_pose/orientation_viterbi.py" | "temporal_pose/kalman_smoother.py" | "temporal_pose/gap_recovery.py" | "behavior/__init__.py" |
         "behavior/rearing_evidence.py" | "behavior/observation_quality.py" | "behavior/intervention.py" | "behavior/peak_model.py" |
         "behavior/export_dataset.py" | "behavior/contracts.py")).collect()
 }

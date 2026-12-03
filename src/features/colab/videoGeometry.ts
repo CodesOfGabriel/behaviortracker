@@ -17,9 +17,10 @@ function scaleBox(box: BoundingBox, x: number, y: number): BoundingBox {
   return { x: box.x * x, y: box.y * y, width: box.width * x, height: box.height * y };
 }
 
-export function scaleArenaToUpload(arena: ArenaConfig, video: Pick<VideoMetadata, "width" | "height">, preparation: VideoPreparation): ArenaConfig {
+export function scaleArenaToUpload(arena: ArenaConfig, video: Pick<VideoMetadata, "width" | "height" | "calibrationFrameSec">, preparation: VideoPreparation): ArenaConfig {
   const { scaleX, scaleY } = preparedGeometry(video, preparation);
-  return { ...arena, cornersPx: arena.cornersPx.map(point => scalePoint(point, scaleX, scaleY)) as ArenaConfig["cornersPx"],
+  return { ...arena, referenceFrameSec: arena.referenceFrameSec ?? video.calibrationFrameSec,
+    cornersPx: arena.cornersPx.map(point => scalePoint(point, scaleX, scaleY)) as ArenaConfig["cornersPx"],
     rimCornersPx: arena.rimCornersPx?.map(point => scalePoint(point, scaleX, scaleY)) as ArenaConfig["rimCornersPx"],
     occlusionPolygonsPx: arena.occlusionPolygonsPx?.map(polygon => polygon.map(point => scalePoint(point, scaleX, scaleY))) };
 }
@@ -40,6 +41,7 @@ export function scalePoseToOriginal(samples: PoseSample[], video: Pick<VideoMeta
   if (scaleX === 1 && scaleY === 1) return samples;
   const x = 1 / scaleX, y = 1 / scaleY;
   return samples.map(sample => ({ ...sample,
+    arenaToVideo: sample.arenaToVideo ? rescaleMotion(sample.arenaToVideo, x, y) : undefined,
     xPx: sample.xPx === null ? null : sample.xPx * x,
     yPx: sample.yPx === null ? null : sample.yPx * y,
     bbox: sample.bbox ? scaleBox(sample.bbox, x, y) : undefined,
@@ -65,4 +67,9 @@ export function scalePoseToOriginal(samples: PoseSample[], video: Pick<VideoMeta
       bbox: sample.original.bbox ? scaleBox(sample.original.bbox, x, y) : undefined,
       contour: sample.original.contour?.map(point => scalePoint(point, x, y)) } : undefined,
   }));
+}
+
+function rescaleMotion(matrix: NonNullable<PoseSample["arenaToVideo"]>, x: number, y: number): NonNullable<PoseSample["arenaToVideo"]> {
+  const [a, b, c, d, e, f] = matrix;
+  return [a, b*x/y, c*x, d*y/x, e, f*y];
 }

@@ -1,5 +1,5 @@
 import { SelectMenu } from "../../components/ui/SelectMenu";
-import { AnalysisDetailsLayout, DetailsVideoCard } from "./AnalysisDetailsLayout";
+import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "./AnalysisDetailsLayout";
 import { ResultMotionChart } from "./ResultMotionChart";
 import { PresenceResultChart } from "./PresenceResultChart";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
@@ -216,16 +216,16 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
       <ResultPanel id="fst-view" view="trajectory" active={visibleView}><BoxTrajectoryView tracks={colabTracks} width={result.video.width} height={result.video.height}/></ResultPanel>
       <ResultPanel id="fst-view" view="details" active={visibleView}>
         <AnalysisDetailsLayout video={<DetailsVideoCard description="Vídeo e observações sincronizados por cilindro.">
-        <div className="fst-player" style={{aspectRatio:`${displayedWidth}/${displayedHeight}`,maxWidth:`${690*displayedWidth/displayedHeight}px`}}>
-          {videoSource?<video ref={playerRef} src={videoSource} controls onLoadedMetadata={e=>{if(e.currentTarget.videoWidth>0&&e.currentTarget.videoHeight>0)setVideoSize({src:videoSource,width:e.currentTarget.videoWidth,height:e.currentTarget.videoHeight})}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onSeeked={e=>setTime(e.currentTarget.currentTime)}/>:<div className="fst-player-empty">Vídeo indisponível neste dispositivo. {labeledVideoError||"Os dados por frame permanecem abaixo."}</div>}
-          {useOriginal&&<svg className="fst-overlay" viewBox={`0 0 ${result.video.width} ${result.video.height}`} preserveAspectRatio="none" aria-label="Caixas e pontos sincronizados">
+        <DetailsVideoStage className="fst-player" canExpand={Boolean(videoSource)} style={{aspectRatio:`${displayedWidth}/${displayedHeight}`,maxWidth:`${690*displayedWidth/displayedHeight}px`}}>
+          {videoSource?<video ref={playerRef} src={videoSource} controls controlsList="nofullscreen" playsInline onLoadedMetadata={e=>{if(e.currentTarget.videoWidth>0&&e.currentTarget.videoHeight>0)setVideoSize({src:videoSource,width:e.currentTarget.videoWidth,height:e.currentTarget.videoHeight})}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onSeeked={e=>setTime(e.currentTarget.currentTime)}/>:<div className="fst-player-empty">Vídeo indisponível neste dispositivo. {labeledVideoError||"Os dados por frame permanecem abaixo."}</div>}
+          {useOriginal&&<svg className="fst-overlay" viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label="Caixas e pontos sincronizados">
             {frameData.map((item,i)=>{const tank=result.tanks.find(value=>value.animalId===item.animalId);if(!tank)return null;return item.presence==="IN_TANK"?<g key={item.animalId}>
               {showBoxes&&item.bbox&&<rect x={item.bbox.x} y={item.bbox.y} width={item.bbox.width} height={item.bbox.height} fill="none" stroke={i?"#e9b85c":"#51ddce"} strokeWidth={Math.max(2,result.video.width/500)}/>}
               {showPoints&&framePoses.filter(p=>p.animalId===item.animalId&&displayableFstPose(p,tank,item.presence)).map((p,k)=><circle key={k} cx={p.xPx!} cy={p.yPx!} r={Math.max(2,result.video.width/350)} fill={i?"#e9b85c":"#51ddce"}/>)}
               <text x={item.bbox?.x??tank.roiPx.x} y={Math.max(22,(item.bbox?.y??tank.roiPx.y)-8)} fill="#fff" stroke="#111" strokeWidth="3" paintOrder="stroke" fontSize={Math.max(15,result.video.width/75)}>{item.animalId}</text>
             </g>:<text key={item.animalId} x={tank.roiPx.x+5} y={tank.roiPx.y+22} fill={item.presence==="UNCERTAIN"?"#e9b85c":"#bbb"} stroke="#111" strokeWidth="3" paintOrder="stroke" fontSize={Math.max(15,result.video.width/75)}>{item.animalId}: {item.presence}</text>})}
           </svg>}
-        </div>
+        </DetailsVideoStage>
         <div className="fst-player-controls"><Button variant="secondary" onClick={()=>seek(time-1/result.video.fps)} icon={<SkipBack size={15}/>}>Frame anterior</Button><Button variant="secondary" onClick={()=>{const p=playerRef.current;if(!p)return;if(p.paused)void p.play();else p.pause()}} icon={playerRef.current?.paused?<Play size={15}/>:<Pause size={15}/>}>Pausar / reproduzir</Button><Button variant="secondary" onClick={()=>seek(time+1/result.video.fps)} icon={<SkipForward size={15}/>}>Próximo frame</Button><span>Frame {frame+1}/{result.video.frameCount} · {time.toFixed(2)} s</span></div>
         <input className="fst-seek" type="range" min="0" max={result.video.frameCount-1} step="1" value={frame} aria-label="Buscar frame" onChange={e=>seek(Number(e.target.value)/result.video.fps)}/>
         {useOriginal&&<p className="fst-note">Caixas e pontos usam as coordenadas da análise e acompanham as dimensões reais do vídeo exibido. Revise o MP4 anotado e os dados por frame em casos de dúvida.</p>}

@@ -1,11 +1,15 @@
 import { SelectMenu } from "../../components/ui/SelectMenu";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { downloadText } from "../../lib/csv";
-import { humanReferenceCsv, parseValidationPilot, type HumanAnnotation, type HumanAnnotationRevision, type ValidationPilot } from "../../lib/validation";
+import { buildReferenceCollection, humanReferenceCsv, parseValidationPilot, referenceAnnotationScope, referenceCollectionRecordings,
+  WISTAR_LANDMARKS, type HumanAnnotation, type HumanAnnotationRevision, type ReferenceCollectionPartition,
+  type ValidationPilot, type ValidationRecording } from "../../lib/validation";
 import { useAppStore } from "../../store/AppStore";
+import type { Experiment } from "../../types";
 import { isTauriRuntime } from "../colab/connection";
+import { hashReferenceVideo } from "./reference-media";
 
 const visibilityLabels = {
   visible: "Visível",
@@ -14,28 +18,66 @@ const visibilityLabels = {
   uncertain: "Incerto",
 } as const;
 type Visibility = keyof typeof visibilityLabels;
+const partitionLabels: Record<ValidationPilot["recordings"][number]["partition"], string> = {
+  development: "Desenvolvimento", holdout: "Teste independente", train: "Treino", validation: "Validação",
+  test: "Teste independente", unassigned: "Partição pendente",
+};
+const wistarAnatomy = {
+  nose: ["Focinho", "Marque a extremidade anterior do focinho."],
+  head_midpoint: ["Centro da cabeça", "Marque o centro projetado entre a linha dos olhos e a base das orelhas."],
+  neck: ["Nuca", "Marque a linha média dorsal na transição entre cabeça e tronco."],
+  mid_back: ["Meio do dorso", "Marque o meio do dorso ao longo da linha dorsal projetada, quando diretamente observável."],
+  tail_base: ["Base da cauda", "Marque a junção da cauda com o tronco."],
+} as const;
+const legacyKeypoints = ["body_center", "mouse_center", "box_center", "head_midpoint", "nose", "tail_base", "left_ear", "right_ear"];
 
-function hex(bytes: ArrayBuffer) {
-  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+function matchesExperiment(recording: ValidationRecording, experiment: Experiment, digest = experiment.video.sha256) {
+  const video = experiment.video;
+  return recording.protocol === experiment.testType && recording.width === video.width && recording.height === video.height
+    && (digest ? recording.videoSha256.toLowerCase() === digest.toLowerCase() : recording.filename === video.filename);
 }
 
-export function HumanReferenceEditor({ experimentId }: { experimentId: string }) {
-  const { getExperiment, assets, navigate } = useAppStore();
-  const experiment = getExperiment(experimentId);
-  const asset = assets[experimentId];
-  const [pilot, setPilot] = useState<ValidationPilot | null>(null);
-  const [file, setFile] = useState<File | null>(asset?.file ?? null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(asset?.objectUrl ?? null);
-  const [videoSha, setVideoSha] = useState<string | null>(null);
-  const [hashing, setHashing] = useState(false);
+const noRecordings: ValidationRecording[] = [];
+
+export function HumanReferenceEditor({ experimentId }: { experimentId?: string }) {
+  const { getExperiment, experiments, assets, navigate, validationPlan: pilot, setValidationPlan: setPilot } = useAppStore();
+  const collection = experimentId === undefined;
+  const experiment = experimentId ? getExperiment(experimentId) : undefined;
+  const asset = experimentId ? assets[experimentId] : undefined;
+  const collectionRecordings = useMemo(() => collection && pilot?.anatomySchema === "wistar_anatomy_v1"
+    ? pilot.recordings.filter(item => item.protocol === "open_field") : noRecordings, [collection, pilot]);
+  const [collectionSha, setCollectionSha] = useState("");
+  const collectionRecording = collectionRecordings.find(item => item.videoSha256 === collectionSha) ?? collectionRecordings[0];
+  const [folderFiles, setFolderFiles] = useState<File[]>([]);
+  const [picked, setPicked] = useState<{ file: File; videoSha?: string } | null>(null);
+  const filesByName = useMemo(() => {
+    const matches = new Map<string, File[]>();
+    for (const file of folderFiles) {
+      const entries = matches.get(file.name);
+      if (entries) entries.push(file);
+      else matches.set(file.name, [file]);
+    }
+    return matches;
+  }, [folderFiles]);
+  const candidateFiles = collectionRecording ? filesByName.get(collectionRecording.filename) : undefined;
+  const collectionFile = collectionRecording && picked?.videoSha === collectionRecording.videoSha256 ? picked.file
+    : candidateFiles?.length === 1 ? candidateFiles[0] : null;
+  const file = collection ? collectionFile : picked?.file ?? asset?.file ?? null;
+  const [fileMedia, setFileMedia] = useState<{ file: File; url: string } | null>(null);
+  const [fileIdentity, setFileIdentity] = useState<{ file: File; sha: string } | null>(null);
+  const [cached, setCached] = useState<{ sha: string; url: string | null } | null>(null);
+  const [hashProgress, setHashProgress] = useState<number | null>(null);
   const [rows, setRows] = useState<HumanAnnotation[]>([]);
+  const [rowsReady, setRowsReady] = useState(false);
   const [mode, setMode] = useState("frames");
   const [framePosition, setFramePosition] = useState(0);
   const [frameConfirmed, setFrameConfirmed] = useState(false);
-  const [animalId, setAnimalId] = useState("animal_1");
-  const [keypoint, setKeypoint] = useState("mouse_center");
+  const [animalId, setAnimalId] = useState(pilot?.anatomySchema === "wistar_anatomy_v1" ? "" : "animal_1");
+  const [keypoint, setKeypoint] = useState(pilot?.anatomySchema === "wistar_anatomy_v1" ? "nose" : "mouse_center");
   const [customKeypoint, setCustomKeypoint] = useState(false);
-  const keypoints = ["body_center", "mouse_center", "box_center", "head_midpoint", "nose", "tail_base", "left_ear", "right_ear"];
+  const anatomyPlan = pilot?.anatomySchema === "wistar_anatomy_v1" && (collection || experiment?.testType === "open_field");
+  const keypoints: readonly string[] = anatomyPlan ? WISTAR_LANDMARKS : legacyKeypoints;
+  const anatomyPoint = anatomyPlan && Object.hasOwn(wistarAnatomy, keypoint) ? wistarAnatomy[keypoint as keyof typeof wistarAnatomy] : undefined;
   const [annotatorId, setAnnotatorId] = useState("");
   const [reviewerId, setReviewerId] = useState("");
   const [visibility, setVisibility] = useState<Visibility>("visible");
@@ -46,122 +88,187 @@ export function HumanReferenceEditor({ experimentId }: { experimentId: string })
   const overlayRef = useRef<SVGSVGElement>(null);
   const seekRevision = useRef(0);
 
+  const planExperiments = useMemo(() => experiments.filter(candidate =>
+    pilot?.recordings.filter(item => matchesExperiment(item, candidate)).length === 1), [experiments, pilot]);
+  const matching = experiment ? pilot?.recordings.filter(item => matchesExperiment(item, experiment)) : undefined;
+  const cacheSha = !file && isTauriRuntime() && matching?.length === 1 ? matching[0].videoSha256.toLowerCase() : undefined;
+  const fromCache = cacheSha && cached?.sha === cacheSha ? cached : null;
+  const videoSha = fromCache?.url ? fromCache.sha : file && fileIdentity?.file === file ? fileIdentity.sha : null;
+  const videoUrl = fromCache?.url ?? (file && file === asset?.file ? asset.objectUrl
+    : file && fileMedia?.file === file ? fileMedia.url : null);
+
   useEffect(() => {
-    if (!file || file === asset?.file) { setVideoUrl(asset?.objectUrl ?? null); return; }
+    if (!file || file === asset?.file) { setFileMedia(null); return; }
     const url = URL.createObjectURL(file);
-    setVideoUrl(url);
+    setFileMedia({ file, url });
     return () => URL.revokeObjectURL(url);
-  }, [file, asset?.file, asset?.objectUrl]);
+  }, [file, asset?.file]);
 
   useEffect(() => {
-    if (!file) { setVideoSha(null); return; }
-    let active = true;
-    setHashing(true); setVideoSha(null);
-    void file.arrayBuffer().then(buffer => crypto.subtle.digest("SHA-256", buffer)).then(digest => {
-      if (!active) return;
-      const actual = hex(digest);
-      if (experiment?.video.sha256 && actual !== experiment.video.sha256.toLowerCase()) {
-        setMessage("O SHA-256 do vídeo selecionado difere do original deste experimento.");
-      } else { setVideoSha(actual); setMessage("Vídeo identificado por SHA-256."); }
-    }).catch(() => { if (active) setMessage("Não foi possível verificar o vídeo."); })
-      .finally(() => { if (active) setHashing(false); });
-    return () => { active = false; };
-  }, [file, experiment?.video.sha256]);
+    if (!file) { setHashProgress(null); return; }
+    const controller = new AbortController();
+    setHashProgress(0);
+    setFileIdentity(null);
+    void hashReferenceVideo(file, controller.signal, setHashProgress).then(sha => {
+      if (!controller.signal.aborted) setFileIdentity({ file, sha });
+    }).catch(error => {
+      if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : String(error));
+    }).finally(() => { if (!controller.signal.aborted) setHashProgress(null); });
+    return () => controller.abort();
+  }, [file]);
 
-  const recording = useMemo(() => !experiment || !file || !videoSha
-    || (experiment.video.sha256 ? experiment.video.sha256.toLowerCase() !== videoSha
-      : file.name !== experiment.video.filename || file.size !== experiment.video.sizeBytes)
+  useEffect(() => {
+    if (!cacheSha || !experiment) return;
+    let active = true;
+    setCached(null);
+    void invoke<string | null>("get_verified_validation_video", {
+      experimentId, filename: experiment.video.filename, size: experiment.video.sizeBytes, expectedSha256: cacheSha,
+    }).then(path => { if (active) setCached({ sha: cacheSha, url: path ? convertFileSrc(path) : null }); })
+      .catch(error => {
+        if (!active) return;
+        setCached({ sha: cacheSha, url: null });
+        setMessage(String(error));
+      });
+    return () => { active = false; };
+  }, [cacheSha, experimentId, experiment?.video.filename, experiment?.video.sizeBytes]);
+
+  const recording = collection ? (videoSha && collectionRecording?.videoSha256.toLowerCase() === videoSha ? collectionRecording : null)
+    : !experiment || !videoSha || (experiment.video.sha256
+    ? experiment.video.sha256.toLowerCase() !== videoSha
+    : file && (file.name !== experiment.video.filename || file.size !== experiment.video.sizeBytes))
     ? null : pilot?.recordings.find(item => item.videoSha256.toLowerCase() === videoSha
-    && item.protocol === experiment.testType && item.width === experiment.video.width
-    && item.height === experiment.video.height) ?? null,
-    [pilot, videoSha, file, experiment?.testType, experiment?.video.width, experiment?.video.height,
-      experiment?.video.filename, experiment?.video.sizeBytes]);
+      && matchesExperiment(item, experiment, videoSha)) ?? null;
+  const annotationScope = recording ? experimentId ?? referenceAnnotationScope(recording.videoSha256) : undefined;
   const clip = mode === "frames" ? null : recording?.clips.find(item => String(item.clipIndex) === mode);
   const frames = clip?.frames ?? recording?.frames ?? [];
   const current = frames[framePosition];
-  const timestampTolerance = experiment?.video.fps ? Math.max(.025, .55 / experiment.video.fps) : .05;
+  const currentAnimal = recording?.animalId ?? animalId.trim();
+  const seekTime = current?.seekSec ?? current?.timestampSec;
+  const timestampTolerance = current?.seekSec !== undefined ? .001
+    : experiment?.video.fps ? Math.max(.025, .55 / experiment.video.fps) : .05;
 
-  useEffect(() => { setFramePosition(0); setFrameConfirmed(false); }, [mode, recording?.videoSha256]);
+  useEffect(() => { setFramePosition(0); setFrameConfirmed(false); }, [mode, recording]);
   useEffect(() => {
-    if (!current || !videoRef.current) return;
+    if (recording?.animalId) setAnimalId(recording.animalId);
+    else if (anatomyPlan) setAnimalId("");
+  }, [recording?.videoSha256, recording?.animalId, anatomyPlan]);
+  useEffect(() => {
+    if (seekTime === undefined || !videoRef.current) return;
     seekRevision.current += 1;
     setFrameConfirmed(false);
     videoRef.current.pause();
-    videoRef.current.currentTime = current.timestampSec;
-  }, [current?.frameIndex, current?.timestampSec, videoUrl]);
+    videoRef.current.currentTime = seekTime;
+  }, [current?.frameIndex, seekTime, videoUrl, recording, mode]);
 
   useEffect(() => {
-    if (!recording || !isTauriRuntime()) { setRows([]); return; }
+    setRowsReady(false);
+    setRows([]);
+    if (!recording || !annotationScope || !isTauriRuntime()) return;
     let active = true;
     void invoke<HumanAnnotation[]>("list_validation_annotations", {
-      experimentId, videoSha256: recording.videoSha256,
-    }).then(items => { if (active) setRows(items); })
+      experimentId: annotationScope, videoSha256: recording.videoSha256,
+    }).then(items => { if (active) { setRows(items); setRowsReady(true); } })
       .catch(error => { if (active) setMessage(String(error)); });
     return () => { active = false; };
-  }, [experimentId, recording?.videoSha256]);
+  }, [annotationScope, recording?.videoSha256]);
 
-  const selected = rows.find(row => row.frameIndex === current?.frameIndex && row.animalId === animalId
+  const selected = rows.find(row => row.frameIndex === current?.frameIndex && row.animalId === currentAnimal
     && row.keypoint === keypoint && row.annotatorId === annotatorId.trim());
+  const reviewer = reviewerId.trim();
+  const canReview = !busy && rowsReady && frameConfirmed && reviewer && selected?.status === "submitted"
+    && reviewer.toLowerCase() !== selected.annotatorId.toLowerCase();
+  const frameRows = rows.filter(row => row.frameIndex === current?.frameIndex && (!recording?.animalId || row.animalId === recording.animalId));
+  const plannedPoints = anatomyPlan && mode === "frames" && rowsReady && currentAnimal && annotatorId.trim()
+    ? frames.flatMap((frame, position) => keypoints.map(pointName => ({ frame, position, pointName }))) : [];
+  const submittedPoints = new Map(rows.filter(row => row.animalId === currentAnimal && row.annotatorId === annotatorId.trim()
+    && (row.status === "submitted" || row.status === "approved")).map(row => [`${row.frameIndex}:${row.keypoint}`, row.timestampSec]));
+  const pending = plannedPoints.filter(({ frame, pointName }) => {
+    const timestamp = submittedPoints.get(`${frame.frameIndex}:${pointName}`);
+    return timestamp === undefined || Math.abs(timestamp - frame.timestampSec) > .001;
+  });
+  const currentOrder = framePosition * keypoints.length + keypoints.indexOf(keypoint);
+  const orderOf = (item: typeof pending[number]) => item.position * keypoints.length + keypoints.indexOf(item.pointName);
+  const nextPending = pending.find(item => orderOf(item) > currentOrder) ?? pending.find(item => orderOf(item) !== currentOrder);
   useEffect(() => {
     setPoint(selected?.visibility === "visible" && selected.xPx != null && selected.yPx != null
       ? { x: selected.xPx, y: selected.yPx } : null);
     setVisibility(selected?.visibility ?? "visible");
-  }, [selected?.id, selected?.revision, current?.frameIndex, animalId, keypoint, annotatorId]);
+  }, [selected?.id, selected?.revision, current?.frameIndex, recording?.videoSha256, annotationScope, animalId, keypoint, annotatorId]);
 
   async function refresh() {
-    if (!recording) return;
+    if (!recording || !annotationScope) return;
     setRows(await invoke<HumanAnnotation[]>("list_validation_annotations", {
-      experimentId, videoSha256: recording.videoSha256,
+      experimentId: annotationScope, videoSha256: recording.videoSha256,
     }));
   }
 
   async function importPilot(event: ChangeEvent<HTMLInputElement>) {
     const selectedFile = event.target.files?.[0];
     if (!selectedFile) return;
-    try { setPilot(parseValidationPilot(await selectedFile.text())); setMessage("Plano de amostragem carregado."); }
-    catch (error) { setPilot(null); setMessage(String(error)); }
+    try {
+      const parsed = parseValidationPilot(await selectedFile.text());
+      if (collection && (parsed.anatomySchema !== "wistar_anatomy_v1" || !parsed.recordings.some(item => item.protocol === "open_field"))) {
+        throw new Error("Escolha um plano de referências anatômicas de Campo Aberto.");
+      }
+      setPilot(parsed);
+      if (parsed.anatomySchema === "wistar_anatomy_v1" && (collection || experiment?.testType === "open_field")) {
+        setKeypoint("nose");
+        setCustomKeypoint(false);
+      }
+      setMessage("Plano de amostragem carregado.");
+    }
+    catch (error) { setMessage(String(error)); }
     event.target.value = "";
   }
 
   function confirmPresentedFrame() {
     const video = videoRef.current;
-    if (!video || !current) return;
+    if (!video || !current || seekTime === undefined) return;
     const revision = seekRevision.current;
     if (video.videoWidth !== recording?.width || video.videoHeight !== recording?.height) {
       setFrameConfirmed(false); setMessage("Dimensões do vídeo não correspondem ao manifesto."); return;
     }
     if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-      && Math.abs(video.currentTime - current.timestampSec) <= timestampTolerance) {
+      && Math.abs(video.currentTime - seekTime) <= timestampTolerance) {
       setFrameConfirmed(true);
     } else if (video.requestVideoFrameCallback) {
       video.requestVideoFrameCallback((_now, metadata) => {
         if (revision === seekRevision.current) setFrameConfirmed(Math.abs(metadata.mediaTime - current.timestampSec) <= timestampTolerance);
       });
-    } else if (revision === seekRevision.current) setFrameConfirmed(Math.abs(video.currentTime - current.timestampSec) <= timestampTolerance);
+    } else if (revision === seekRevision.current) setFrameConfirmed(Math.abs(video.currentTime - seekTime) <= timestampTolerance);
   }
 
   function placePoint(event: PointerEvent<SVGSVGElement>) {
-    if (!recording || !frameConfirmed || visibility !== "visible") return;
+    if (!recording || !frameConfirmed || busy || visibility !== "visible") return;
     const matrix = overlayRef.current?.getScreenCTM();
     if (!matrix) return;
     const pixel = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    setPoint({ x: Math.max(0, Math.min(recording.width, pixel.x)),
-      y: Math.max(0, Math.min(recording.height, pixel.y)) });
+    if (pixel.x >= 0 && pixel.y >= 0 && pixel.x < recording.width && pixel.y < recording.height) {
+      setPoint({ x: pixel.x, y: pixel.y });
+    }
+  }
+
+  function goToPendingPoint() {
+    if (!nextPending) return;
+    setCustomKeypoint(false);
+    setKeypoint(nextPending.pointName);
+    setFramePosition(nextPending.position);
   }
 
   async function save(submitForReview: boolean) {
-    if (!recording || !current || !frameConfirmed || !annotatorId.trim() || !animalId.trim() || !keypoint.trim()) return;
+    if (!recording || !annotationScope || !current || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal || !keypoint.trim()) return;
     if (visibility === "visible" && !point) { setMessage("Marque o ponto no vídeo antes de salvar."); return; }
     setBusy(true);
     try {
       await invoke("save_validation_annotation", { annotation: {
-        id: selected?.id ?? crypto.randomUUID(), experimentId, videoSha256: recording.videoSha256,
-        frameIndex: current.frameIndex, timestampSec: current.timestampSec, animalId: animalId.trim(),
+        id: selected?.id ?? crypto.randomUUID(), experimentId: annotationScope, videoSha256: recording.videoSha256,
+        frameIndex: current.frameIndex, timestampSec: current.timestampSec, animalId: currentAnimal,
         keypoint: keypoint.trim(), xPx: visibility === "visible" ? point?.x : null,
         yPx: visibility === "visible" ? point?.y : null, visibility,
         annotatorId: annotatorId.trim(), submitForReview, expectedRevision: selected?.revision ?? null,
       } });
       await refresh();
+      if (submitForReview && anatomyPoint && mode === "frames") goToPendingPoint();
       setMessage(submitForReview ? "Anotação enviada para revisão." : "Rascunho salvo. Resultado original preservado.");
     } catch (error) { try { await refresh(); } catch { /* A mensagem original é prioritária. */ } setMessage(String(error)); }
     finally { setBusy(false); }
@@ -180,41 +287,108 @@ export function HumanReferenceEditor({ experimentId }: { experimentId: string })
   }
 
   async function exportHistory() {
-    if (!recording) return;
+    if (!recording || !annotationScope) return;
     try {
       const revisions = await invoke<HumanAnnotationRevision[]>("list_validation_annotation_history", {
-        experimentId, videoSha256: recording.videoSha256,
+        experimentId: annotationScope, videoSha256: recording.videoSha256,
       });
       downloadText(`human-reference-history-${recording.videoId}.json`,
         JSON.stringify({ schemaVersion: 1, videoSha256: recording.videoSha256, revisions }, null, 2), "application/json");
     } catch (error) { setMessage(String(error)); }
   }
 
-  if (!experiment) return <div className="page not-found"><h1>Experimento não encontrado</h1></div>;
+  async function exportCollection(partition: ReferenceCollectionPartition, recordings: ValidationRecording[]) {
+    if (!pilot || !recordings.length) return;
+    setBusy(true);
+    try {
+      const approved = await invoke<HumanAnnotation[]>("list_approved_validation_collection", {
+        videoHashes: recordings.map(item => item.videoSha256),
+      });
+      const bundle = buildReferenceCollection(recordings, approved, partition, pilot.selectionVersion);
+      downloadText(`oft-referencias-${partition}.json`, JSON.stringify(bundle, null, 2), "application/json");
+      setMessage(`Referências aprovadas exportadas de ${bundle.references.length} gravações.`);
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  const developmentReferences = collection ? referenceCollectionRecordings(pilot, "development") : [];
+  const testReferences = collection ? referenceCollectionRecordings(pilot, "test") : [];
+  if (!collection && !experiment) return <div className="page not-found"><h1>Experimento não encontrado</h1></div>;
   return <div className="page validation-page">
-    <button className="back-link" onClick={() => navigate({ name: "results", experimentId })}>← Resultados</button>
+    <button className="back-link" onClick={() => navigate(experimentId ? { name: "results", experimentId } : { name: "dashboard" })}>
+      {collection ? "← Experimentos" : "← Resultados"}
+    </button>
     <section className="page-heading"><div><div className="eyebrow">Validação científica · referência humana</div>
-      <h1>{experiment.title}</h1><p>Anote o vídeo sem sobreposição das previsões automáticas. As correções e métricas existentes ficam separadas.</p></div></section>
+      <h1>{collection ? "Anotar conjunto de vídeos" : experiment?.title}</h1>
+      <p>{collection ? "Abra o plano de Campo Aberto e selecione a pasta dos originais." : "Anote o vídeo sem sobreposição das previsões automáticas."}</p>
+    </div></section>
     <section className="panel validation-setup">
-      <label>Plano de amostragem JSON <input type="file" accept=".json,application/json" onChange={event => void importPilot(event)} /></label>
-      <label>Vídeo original <input type="file" accept="video/*" onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
-      {hashing && <span>Verificando SHA-256 do vídeo…</span>}
-      {videoSha && <small>SHA-256: {videoSha}</small>}
-      {pilot && !recording && videoSha && <p>O nome, tamanho, hash, protocolo ou dimensões do vídeo não correspondem ao experimento e ao plano importado.</p>}
-      {recording && <p>{recording.videoId} · {recording.protocol} · {recording.partition === "holdout" ? "teste independente" : "desenvolvimento"} · PTS obtido por FFprobe</p>}
+      <label>Plano de amostragem JSON <input type="file" disabled={busy} accept=".json,application/json" onChange={event => void importPilot(event)} /></label>
+      {collection && <>
+        <label>Pasta dos vídeos originais <input type="file" disabled={busy} ref={element => element?.setAttribute("webkitdirectory", "")}
+          multiple onChange={event => {
+            if (!event.target.files?.length) return;
+            setFolderFiles(Array.from(event.target.files));
+            setPicked(null);
+            setMessage("");
+          }} /></label>
+        {collectionRecordings.length > 0 && <SelectMenu label="Gravação do plano" disabled={busy}
+          value={collectionRecording.videoSha256} onChange={sha => {
+            setCollectionSha(sha);
+            setMode("frames");
+            setKeypoint("nose");
+            setCustomKeypoint(false);
+            setMessage("");
+          }} options={collectionRecordings.map(item => ({
+            value: item.videoSha256, label: item.filename,
+          }))} />}
+        {collectionRecordings.length > 0 && folderFiles.length > 0 && <p>
+          {collectionRecordings.filter(item => filesByName.get(item.filename)?.length === 1).length}/{collectionRecordings.length} nomes do plano encontrados na pasta.
+        </p>}
+        {(candidateFiles?.length ?? 0) > 1 && !file && <p>Há mais de um arquivo com esse nome. Selecione o original abaixo.</p>}
+        {folderFiles.length > 0 && collectionRecording && !candidateFiles && !file && <p>Esta gravação não foi localizada pelo nome no plano.</p>}
+      </>}
+      <label>Vídeo original <input type="file" disabled={busy || (collection && !collectionRecording)} accept="video/*,.mov"
+        onChange={event => {
+          const original = event.target.files?.[0];
+          if (original) {
+            setPicked({ file: original, videoSha: collectionRecording?.videoSha256 });
+            setMessage("");
+          }
+          event.target.value = "";
+        }} /></label>
+      {!collection && planExperiments.length > 1 && <SelectMenu label="Gravação do plano" value={experimentId ?? ""} onChange={id => navigate({ name: "validation", experimentId: id })}
+        options={planExperiments.map(item => ({ value: item.id, label: item.title }))} />}
+      {hashProgress !== null && <span role="status">Verificando SHA-256 do vídeo · {hashProgress}%</span>}
+      {cacheSha && !fromCache && <span>Verificando o original no cache local…</span>}
+      {fromCache?.url && <span>Original verificado no cache local.</span>}
+      {fromCache && !fromCache.url && !file && <span>Selecione o arquivo original para abrir esta gravação.</span>}
+      {videoSha && recording && <small>SHA-256 verificado · {videoSha}</small>}
+      {pilot && !recording && videoSha && <p>{collection ? "O SHA-256 do arquivo difere do original desta gravação."
+        : "O nome, tamanho, hash, protocolo ou dimensões do vídeo não correspondem ao experimento e ao plano importado."}</p>}
+      {recording && <p>{recording.videoId} · {recording.protocol} · {partitionLabels[recording.partition]} · PTS obtido por FFprobe</p>}
+      {collectionRecordings.length > 0 && <div className="validation-actions">
+        <Button variant="secondary" disabled={busy || !developmentReferences.length}
+          onClick={() => void exportCollection("development", developmentReferences)}>Exportar referências de desenvolvimento</Button>
+        <Button variant="secondary" disabled={busy || !testReferences.length}
+          onClick={() => void exportCollection("test", testReferences)}>Exportar referências de teste</Button>
+        {!developmentReferences.length && !testReferences.length && <p>Carregue um plano com os animais e as partições definidos para exportar o conjunto.</p>}
+      </div>}
     </section>
     {recording && <div className="validation-layout">
       <section className="panel">
         <div className="validation-controls">
           <SelectMenu label="Trecho" value={mode} onChange={setMode} options={[{value:"frames",label:`Frames do piloto (${recording.frames.length})`},...recording.clips.map(item=>({value:String(item.clipIndex),label:`Clipe ${item.clipIndex+1} · ${item.startSec.toFixed(1)}–${item.endSec.toFixed(1)} s`}))]}/>
-          <Button variant="secondary" disabled={framePosition === 0} onClick={() => setFramePosition(index => index - 1)}>Frame anterior</Button>
-          <Button variant="secondary" disabled={framePosition >= frames.length - 1} onClick={() => setFramePosition(index => index + 1)}>Próximo frame</Button>
+          <Button variant="secondary" disabled={busy || framePosition === 0} onClick={() => setFramePosition(index => index - 1)}>Frame anterior</Button>
+          <Button variant="secondary" disabled={busy || framePosition >= frames.length - 1} onClick={() => setFramePosition(index => index + 1)}>Próximo frame</Button>
+          {plannedPoints.length > 0 && <Button variant="secondary" disabled={busy || !nextPending} onClick={goToPendingPoint}>Próximo ponto pendente</Button>}
           <span>Frame {current?.frameIndex ?? "—"} · {current?.timestampSec.toFixed(3) ?? "—"} s · {framePosition + 1}/{frames.length}</span>
         </div>
         <div className="validation-video-stage" style={{ aspectRatio: `${recording.width} / ${recording.height}` }}>
           {videoUrl && <video ref={videoRef} src={videoUrl} playsInline muted
-            onLoadedMetadata={event => { event.currentTarget.currentTime = current?.timestampSec ?? 0; }}
-            onLoadedData={confirmPresentedFrame} onSeeked={confirmPresentedFrame} />}
+            onLoadedMetadata={event => { event.currentTarget.currentTime = seekTime ?? 0; }}
+            onLoadedData={confirmPresentedFrame} onSeeked={confirmPresentedFrame}
+            onError={() => { setFrameConfirmed(false); setMessage("Não foi possível reproduzir o original neste dispositivo."); }} />}
           <svg ref={overlayRef} viewBox={`0 0 ${recording.width} ${recording.height}`}
             preserveAspectRatio="xMidYMid meet" onPointerDown={placePoint} aria-label="Marcar ponto de referência humana">
             {point && visibility === "visible" && <circle cx={point.x} cy={point.y} r={Math.max(4, recording.width / 160)} fill="#f5c64d" stroke="#141a17" strokeWidth="2" />}
@@ -224,30 +398,36 @@ export function HumanReferenceEditor({ experimentId }: { experimentId: string })
       </section>
       <aside className="panel validation-form">
         <h2>Anotação independente</h2>
-        <label>Identificador do anotador <input value={annotatorId} onChange={event => setAnnotatorId(event.target.value)} placeholder="observador_1" /></label>
-        <label>Animal <input value={animalId} onChange={event => setAnimalId(event.target.value)} /></label>
-        <SelectMenu label="Ponto" value={customKeypoint || !keypoints.includes(keypoint) ? "custom" : keypoint}
+        <label>Identificador do anotador <input value={annotatorId} disabled={busy} onChange={event => setAnnotatorId(event.target.value)} placeholder="observador_1" /></label>
+        <label>Animal <input value={recording.animalId ?? animalId} readOnly={Boolean(recording.animalId)} disabled={busy}
+          onChange={event => setAnimalId(event.target.value)} /></label>
+        {plannedPoints.length > 0 && <p>{plannedPoints.length - pending.length}/{plannedPoints.length} pontos enviados ou aprovados para este anotador.</p>}
+        <SelectMenu label="Ponto" disabled={busy} value={customKeypoint || !keypoints.includes(keypoint) ? "custom" : keypoint}
           onChange={value=>{setCustomKeypoint(value === "custom");if(value !== "custom")setKeypoint(value);}}
-          options={[...keypoints.map(value=>({value,label:value})),{value:"custom",label:"Outro ponto…"}]}/>
+          options={[...keypoints.map(value=>({value,label:anatomyPlan ? wistarAnatomy[value as keyof typeof wistarAnatomy][0] : value})),{value:"custom",label:"Outro ponto…"}]}/>
         {(customKeypoint || !keypoints.includes(keypoint)) && <label>Nome do ponto <input value={keypoint} onChange={event=>setKeypoint(event.target.value)}/></label>}
-        <small>Use uma definição fixa por protocolo. <code>box_center</code> é o centro geométrico de uma caixa; <code>body_center</code> é anatômico.</small>
-        <SelectMenu label="Visibilidade" value={visibility} onChange={value=>{setVisibility(value as Visibility);setPoint(null);}} options={Object.entries(visibilityLabels).map(([value,label])=>({value,label}))}/>
+        <small>{anatomyPlan ? anatomyPoint?.[1] ?? "Registre a definição do ponto adicional junto com o protocolo." : <>Use uma definição fixa por protocolo. <code>box_center</code> é o centro geométrico de uma caixa e <code>body_center</code> é anatômico.</>}</small>
+        <SelectMenu label="Visibilidade" disabled={busy} value={visibility} onChange={value=>{setVisibility(value as Visibility);setPoint(null);}} options={Object.entries(visibilityLabels).map(([value,label])=>({value,label:anatomyPlan && value === "not_visible" ? "Fora do quadro" : label}))}/>
         {visibility === "visible" ? <p>{point ? `x ${point.x.toFixed(1)} · y ${point.y.toFixed(1)} px` : "Clique no vídeo para marcar o ponto."}</p>
           : <p>Sem coordenada: a visibilidade ficará registrada sem inventar uma posição.</p>}
         <p>Status: <strong>{selected?.status ?? "não anotado"}</strong>{selected && ` · revisão ${selected.revision}`}</p>
-        {rows.some(row => row.frameIndex === current?.frameIndex) && <div className="validation-observers"><strong>Anotações neste frame</strong>
-          {rows.filter(row => row.frameIndex === current?.frameIndex).map(row => <button type="button" key={row.id}
+        {frameRows.length > 0 && <div className="validation-observers"><strong>Anotações neste frame</strong>
+          {frameRows.map(row => <button type="button" key={row.id}
             onClick={() => { setAnnotatorId(row.annotatorId); setAnimalId(row.animalId); setKeypoint(row.keypoint); }}>
             {row.annotatorId} · {row.animalId} · {row.keypoint} · {row.status}
           </button>)}</div>}
-        <div className="validation-actions"><Button disabled={busy || !frameConfirmed || !annotatorId.trim()} onClick={() => void save(false)}>Salvar rascunho</Button>
-          <Button disabled={busy || !frameConfirmed || !annotatorId.trim()} onClick={() => void save(true)}>Enviar para revisão</Button></div>
+        <div className="validation-actions"><Button disabled={busy || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal} onClick={() => void save(false)}>Salvar rascunho</Button>
+          <Button disabled={busy || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal} onClick={() => void save(true)}>
+            {anatomyPoint && mode === "frames" && nextPending ? "Enviar e avançar" : "Enviar para revisão"}
+          </Button></div>
         <label>Identificador do revisor <input value={reviewerId} onChange={event => setReviewerId(event.target.value)} placeholder="revisor_1" /></label>
-        <div className="validation-actions"><Button disabled={busy || !frameConfirmed || !reviewerId.trim() || reviewerId.trim() === selected?.annotatorId || selected?.status !== "submitted"} onClick={() => void review(true)}>Aprovar</Button>
-          <Button variant="secondary" disabled={busy || !frameConfirmed || !reviewerId.trim() || reviewerId.trim() === selected?.annotatorId || selected?.status !== "submitted"} onClick={() => void review(false)}>Rejeitar</Button></div>
+        <div className="validation-actions"><Button disabled={!canReview} onClick={() => void review(true)}>Aprovar</Button>
+          <Button variant="secondary" disabled={!canReview} onClick={() => void review(false)}>Rejeitar</Button></div>
         <p>{rows.length} anotações neste vídeo · {rows.filter(row => row.status === "approved").length} aprovadas. Dois observadores podem anotar o mesmo frame; o comparador exigirá escolha explícita quando houver duplicatas.</p>
         <div className="validation-actions"><Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.csv`, humanReferenceCsv(rows), "text/csv;charset=utf-8")}>Exportar CSV</Button>
-          <Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.json`, JSON.stringify({ schemaVersion: 1, recording, annotations: rows }, null, 2), "application/json")}>Exportar JSON</Button>
+          <Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.json`, JSON.stringify({
+            schemaVersion: 1, anatomySchema: pilot?.anatomySchema, selectionVersion: pilot?.selectionVersion, recording, annotations: rows,
+          }, null, 2), "application/json")}>Exportar JSON</Button>
           <Button variant="secondary" onClick={() => void exportHistory()}>Exportar histórico</Button></div>
       </aside>
     </div>}

@@ -5,7 +5,7 @@ import { SelectMenu } from "../../components/ui/SelectMenu";
 import type { RamDerivedResult } from "../../lib/radial-maze/review";
 import { ramRewardReviewData, type RamRewardAssessment } from "../../lib/radial-maze/rewards";
 import { useAppStore } from "../../store/AppStore";
-import type { ArmId, RadialMazeExperiment, RamRewardRemoval } from "../../types";
+import type { ArmId, PoseSample, RadialMazeExperiment, RamRewardRemoval } from "../../types";
 import { runLabel, useExperimentRuns } from "../results/experiment-runs";
 import { ResultSummary, SummaryDetailCard, type SummaryMetric } from "../results/ResultSummary";
 import { formatRamEventTime, ramRewardReviewStart, RamRewardTimeline } from "./RamRewardVideoReview";
@@ -16,6 +16,7 @@ export type RamSummaryRun = {
   videoSha256: string;
   result: RamDerivedResult | null;
   staleMask: boolean;
+  trackingSamples?: readonly PoseSample[];
   rewardAssessment?: RamRewardAssessment;
   rewardPending?: boolean;
   rewardError?: string;

@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   CheckCircle2,
   ChevronRight,
+  ClipboardCheck,
   Clock3,
   FlaskConical,
   Plus,
@@ -13,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../store/AppStore";
 import { Button } from "../../components/ui/Button";
 import { ExperimentCardContent } from "./ExperimentCardContent";
+import { isTauriRuntime } from "../colab/connection";
 
 export function Dashboard() {
   const { experiments, navigate, openDemo, deleteExperiment, analysisActivity } = useAppStore();
@@ -56,9 +58,13 @@ export function Dashboard() {
           <h1>Seus experimentos</h1>
           <p>Prepare e documente análises de Campo Aberto, Nado Forçado e Labirinto Radial com rastreabilidade.</p>
         </div>
-        <Button size="lg" icon={<Plus size={18} />} onClick={() => navigate({ name: "new-experiment" })}>
-          Novo experimento
-        </Button>
+        <div className="dashboard-heading-actions">
+          {isTauriRuntime() && <Button size="lg" variant="secondary" icon={<ClipboardCheck size={18} />}
+            onClick={() => navigate({ name: "validation-collection" })}>Anotar conjunto de vídeos</Button>}
+          <Button size="lg" icon={<Plus size={18} />} onClick={() => navigate({ name: "new-experiment" })}>
+            Novo experimento
+          </Button>
+        </div>
       </section>
 
       <section className="stats-grid" aria-label="Resumo dos experimentos">

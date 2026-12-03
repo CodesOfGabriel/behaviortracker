@@ -40,9 +40,14 @@ def observed(image,box,background,index=0):
     return row
 
 
-def video_fixture(root,count=40,intervention=None,wall=False):
+def video_fixture(root,count=40,intervention=None,wall=False,camera_shift=False):
     video=root/"input.mp4"; writer=subprocess.Popen([shutil.which("ffmpeg"),"-v","error","-y","-f","rawvideo","-pix_fmt","bgr24","-s","320x240","-r","20","-i","-","-an","-c:v","libx264","-pix_fmt","yuv420p",str(video)],stdin=subprocess.PIPE)
     detections=[]
+    if camera_shift:
+        texture = np.full((240, 320, 3), 40, np.uint8)
+        rng = np.random.default_rng(41)
+        for x, y in rng.integers([24, 22], [296, 219], (220, 2)):
+            cv.circle(texture, (x, y), 2, (82,)*3, -1)
     for i in range(count):
         image,box,_,_=animal(angle=90,tail=False,center=(65+i*5,70)) if wall else animal(center=(100+i*3,120))
         if wall:
@@ -50,6 +55,12 @@ def video_fixture(root,count=40,intervention=None,wall=False):
             box={**box,"y":80,"height":bottom-80} # Historical floor-only box.
         if intervention and intervention[0]<=i<intervention[1]:
             cv.rectangle(image,(0,60),(130,180),(130,160,190),-1)
+        if camera_shift:
+            image[image[:, :, 0] == 40] = texture[image[:, :, 0] == 40]
+            if i >= 10:
+                image = cv.warpAffine(image, np.float32([[1, 0, 16], [0, 1, 3]]), (320, 240))
+            if i == 19:
+                image[:] = 0
         writer.stdin.write(image.tobytes())
         detections.append(dict(frame=i,observed=True,x=box["x"],y=box["y"],w=box["width"],h=box["height"],score=.95))
     writer.stdin.close(); assert writer.wait()==0
@@ -352,6 +363,48 @@ class LayerPipelineTests(unittest.TestCase):
             calls=[]
             cached_detector(output,{"video":digest(video)},lambda:(calls.append(1) or result))
             self.assertEqual(calls,[1])
+
+    def test_moving_floor_is_aligned_before_detection_and_preserved_in_colab_exports(self):
+        from contextlib import nullcontext
+        from hybrid_render import render
+        from test_hybrid_precision_pipeline import load_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video, _, output = video_fixture(root, camera_shift=True)
+            scope = load_pipeline(root)
+            arena = dict(videoWidth=320, videoHeight=240, referenceFrameSec=.20,
+                cornersPx=[dict(x=x, y=y) for x, y in [(18, 18), (300, 18), (300, 222), (18, 222)]])
+            scope.update(__file__=str(Path(__file__).with_name("hybrid_pipeline.py")), VIDEO=str(video), OUTPUT=output,
+                         ARENA=arena, OFT_PRECISION=False, detector=lambda: object(), detector_batch_size=lambda: 4,
+                         to_tensor=lambda image: image, gpu_name=lambda: "simulated")
+            scope["torch"].inference_mode = nullcontext
+
+            def detect(_, batch):
+                output = []
+                for image in batch:
+                    # A spurious box on the obscured floor must also be discarded.
+                    x, y, w, h = cv.boundingRect((image[:, :, 0] > 150).astype(np.uint8))
+                    output.append(np.array([[.98, 1, x, y, x+w, y+h] if w else [.98, 1, 120, 90, 150, 130]]))
+                return output
+
+            scope["detector_predictions"] = detect
+            scope["main"]()
+            samples = [json.loads(row) for row in (output/"samples.jsonl").read_text().splitlines()]
+            self.assertEqual(samples[19]["reason"], "camera_shift")
+            self.assertFalse(samples[19]["trackingAccepted"])
+            self.assertAlmostEqual(samples[22]["arenaToVideo"][2], 16, delta=1)
+            expected, _, _, _ = animal(center=(100+22*3, 120))
+            left, _, box_width, _ = cv.boundingRect((expected[:, :, 0] > 150).astype(np.uint8))
+            self.assertAlmostEqual(samples[22]["xPx"], left+box_width/2, delta=2)
+            with (output/"canonical_pose.csv").open() as stream:
+                row = next(row for row in csv.DictReader(stream) if row["frame_index"] == "22" and row["keypoint"] == "mouse_center")
+            self.assertEqual(json.loads(row["arena_to_video"]), samples[22]["arenaToVideo"])
+            replay = render(video, output, arena)
+            self.assertTrue(replay["available"], replay["error"])
+            scope["run_detector"] = lambda *_: self.fail("registered detections were not cached")
+            scope["main"]()
+            self.assertTrue(json.loads((output/"run_manifest.json").read_text())["geometryCacheReused"])
 
 
 if __name__=="__main__":unittest.main()

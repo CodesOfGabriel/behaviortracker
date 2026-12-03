@@ -1,4 +1,4 @@
-import { AnalysisDetailsLayout, DetailsVideoCard } from "./AnalysisDetailsLayout";
+import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "./AnalysisDetailsLayout";
 import { ResultMotionChart } from "./ResultMotionChart";
 import { PresenceResultChart } from "./PresenceResultChart";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
@@ -198,8 +198,8 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
       <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong><span>{job.state} · {job.report.computeBackend ?? "CPU"}</span></button>)}</div>}
   </section>;
   const detailsPanel = result && <AnalysisDetailsLayout video={<DetailsVideoCard description={`${result.video.frameCount.toLocaleString("pt-BR")} quadros · ${result.video.fps.toFixed(3)} FPS · presença visual`}>
-      {videoUrl ? <div className="fst-local-player"><video ref={videoRef} src={videoUrl} preload="metadata" controls onTimeUpdate={event => setTime(event.currentTarget.currentTime)} />
-        <svg viewBox={`0 0 ${result.video.width} ${result.video.height}`} preserveAspectRatio="none" aria-label="Presença local sincronizada" role="img">
+      {videoUrl ? <DetailsVideoStage className="fst-local-player" canExpand><video ref={videoRef} src={videoUrl} preload="metadata" controls controlsList="nofullscreen" playsInline onTimeUpdate={event => setTime(event.currentTarget.currentTime)} />
+        <svg viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label="Presença local sincronizada" role="img">
           {frameRows.map(row => { const tank = result.tanks.find(item => item.animalId === row.animalId);
             return <g key={row.animalId}>
               {trajectories.get(row.animalId)?.segments.map((segment, i) => segment.points.length === 1
@@ -213,7 +213,7 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
               <LocalBodyOverlay sample={boxSamples.get(row.animalId)?.[frame]} samples={boxSamples.get(row.animalId)} width={result.video.width} height={result.video.height} />
               <text x={tank?.roiPx.x ?? 0} y={(tank?.roiPx.y ?? 0) + 24} fill={row.presence === "UNCERTAIN" ? "#e9b85c" : "#51ddce"} stroke="#111" strokeWidth="3" paintOrder="stroke" fontSize={Math.max(15, result.video.width / 75)}>{row.animalId}: {row.presence}</text></g>; })}
           <LocalMotionOverlay tracks={boxSamples} width={result.video.width} height={result.video.height} time={time} />
-        </svg></div> : <div className="details-video-empty">O vídeo original não está disponível neste dispositivo.</div>}
+        </svg></DetailsVideoStage> : <div className="details-video-empty">O vídeo original não está disponível neste dispositivo.</div>}
       {!result.frames.some(row=>row.contour?.length)&&<p className="details-chart-note">Esta execução não contém silhuetas. Refaça a análise para exibir a linha corporal estimada.</p>}
       <div className="details-video-actions"><Button variant="secondary" icon={<Download size={15}/>} onClick={()=>downloadText(`fst-local-${result.runId}.json`,JSON.stringify(result,null,2),"application/json")}>Exportar dados</Button></div>
     </DetailsVideoCard>}>

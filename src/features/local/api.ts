@@ -32,7 +32,9 @@ export type LocalJob = {
     kalmanUpdateCount?: number; reasonCounts?: Record<string, number>; qualityReasonCounts?: Record<string, number>;
     backgroundReference?: { method: string; sampledFrames: number; frozen: boolean } | null;
     segmentationSelection?: { mode: "dark" | "light"; threshold: number; sampledFrames: number; inspectedFrames?: number; validFrames?: number; method: string } | null;
-    cameraMotionState?: "stable" | "drift" | "unavailable"; cameraUncertainFrames?: number; cameraMotionPx?: number | null;
+    cameraMotionState?: "stable" | "compensated" | "drift" | "unavailable"; cameraUncertainFrames?: number;
+    cameraMotionPx?: number | null; cameraCorrectedFrames?: number; cameraMaxMotionPx?: number | null;
+    cameraRegistration?: "floor_affine_v1";
     trackingTermination?: { reason: string; timestampSec?: number } | null;
     rewardAssessment?: RamRewardAssessment };
 };

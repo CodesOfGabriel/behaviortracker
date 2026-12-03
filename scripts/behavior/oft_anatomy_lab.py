@@ -1,10 +1,12 @@
 """Optional OFT research trainer and runner for a native DLC crop contract."""
 
 import argparse
+from importlib.metadata import version
 import json
 import math
 from pathlib import Path
 import random
+import sys
 from time import perf_counter
 
 import cv2 as cv
@@ -195,7 +197,11 @@ def fit(args, model, columns, loader, provenance):
     history = []
     for _ in range(args.epochs):
         losses = []
+        visible_targets = 0
+        frames_with_visible_targets = 0
         for batch in loader:
+            visible_targets += int(batch[2].sum())
+            frames_with_visible_targets += int(batch[2].any(dim=1).sum())
             loss = compute_loss(args.model,model,columns,*(value.to(args.device) for value in batch[:5]))
             if loss is None:
                 continue
@@ -205,7 +211,8 @@ def fit(args, model, columns, loader, provenance):
             losses.append(loss.item())
         if not losses:
             raise ValueError("Sem alvos elegíveis para o treinamento deste modelo")
-        history.append(dict(steps=len(losses),mean_train_loss=float(np.mean(losses))))
+        history.append(dict(steps=len(losses),mean_train_loss=float(np.mean(losses)),
+                            visibleLandmarksInModelInput=visible_targets, framesWithVisibleLandmarks=frames_with_visible_targets))
     args.output.mkdir(parents=True)
     output_checkpoint = args.output/"model.pt"
     torch.save({"model":model.cpu().state_dict(),"provenance":provenance},output_checkpoint)
@@ -214,7 +221,7 @@ def fit(args, model, columns, loader, provenance):
 
 
 @torch.inference_mode()
-def infer(args, model, columns, loader, dataset, manifest):
+def infer(args, model, columns, loader, dataset, manifest, *, all_frames=None, output=None):
     model.eval()
     if args.device=="cuda":
         torch.cuda.reset_peak_memory_stats()
@@ -225,11 +232,11 @@ def infer(args, model, columns, loader, dataset, manifest):
         if args.device=="cuda":
             torch.cuda.synchronize()
         began = perf_counter()
-        output, directions, orientation_scores = predict(args.model,model,columns,*inputs)
+        predictions, directions, orientation_scores = predict(args.model,model,columns,*inputs)
         if args.device=="cuda":
             torch.cuda.synchronize()
         times.append(perf_counter()-began)
-        for j, predicted in enumerate(output.cpu().numpy()):
+        for j, predicted in enumerate(predictions.cpu().numpy()):
             row = dataset.frames[start*args.batch_size+j]
             info = dict(frame_index=row["frameIndex"],timestamp_sec=row["timestampSec"])
             box = row["cropBox"]
@@ -254,23 +261,41 @@ def infer(args, model, columns, loader, dataset, manifest):
                 pose.append(dict(info,keypoint=p,state=status if accepted else "unknown",
                                  x_px=xyz[0] if accepted else None,y_px=xyz[1] if accepted else None,
                                  score=xyz[2] if accepted else None))
-    args.output.mkdir(parents=True)
+    if all_frames is not None:
+        existing = {row["frame_index"] for row in crops}
+        for row in all_frames:
+            if row["frameIndex"] in existing:
+                continue
+            info = dict(frame_index=row["frameIndex"], timestamp_sec=row["timestampSec"])
+            crops.append(dict(info, input_x=None, input_y=None, input_w=None, input_h=None))
+            for point in POINTS:
+                unknown = dict(info, keypoint=point, x_px=None, y_px=None, score=None)
+                raw.append(dict(unknown, accepted=False))
+                pose.append(dict(unknown, state="unknown"))
+        for rows in (raw, pose, crops):
+            rows.sort(key=lambda row: row["frame_index"])
+    output = output or args.output
+    output.mkdir(parents=True)
     for name, rows in (("candidates.csv",raw),("pose.csv",pose),("crops.csv",crops),("orientation.csv",orientation)):
         if not rows:
             continue
-        write_csv(args.output/name,rows,list(rows[0]))
+        write_csv(output/name,rows,list(rows[0]))
     return dict(videoSha256=manifest["videoSha256"],dimensions=manifest["dimensions"],frames=len(dataset),
                 forwardSeconds=sum(times),trialKind=manifest["partition"],confidenceThreshold=args.threshold,
                 peakGpuAllocatedBytes=torch.cuda.max_memory_allocated() if args.device=="cuda" else None)
 
 
 def main():
-    from deeplabcut.pose_estimation_pytorch.config import PoseConfig
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("command",choices=("fit","predict"))
     cli.add_argument("--model",choices=MODELS,required=True)
-    for name in ("manifest","config","initial","checkpoint","reference","output"):
-        cli.add_argument(f"--{name}",type=Path,required=name in {"manifest","config","output"})
+    source = cli.add_mutually_exclusive_group(required=True)
+    source.add_argument("--manifest", type=Path)
+    source.add_argument("--dataset", type=Path)
+    for name in ("config","initial","checkpoint","reference","output","catalog","splits"):
+        cli.add_argument(f"--{name}",type=Path,required=name in {"config","output"})
+    cli.add_argument("--partition", choices=("validation", "test"))
+    cli.add_argument("--tracking-run", action="append", default=[], metavar="VIDEO_ID=DIRECTORY")
     cli.add_argument("--annotator")
     cli.add_argument("--device",choices=("cpu","cuda"),default="cpu")
     cli.add_argument("--epochs",type=int,default=5)
@@ -284,52 +309,72 @@ def main():
         cli.error("CUDA indisponível neste ambiente")
     if min(args.batch_size,args.threads,args.epochs)<1 or not (0<args.lr and 0<=args.threshold<=1):
         cli.error("Hiperparâmetros inválidos")
-    if args.command=="fit" and (args.reference is None or args.checkpoint is not None):
-        cli.error("Treino requer referência humana aprovada e uma inicialização explícita")
+    if args.dataset:
+        if not (args.catalog and args.splits and args.tracking_run) or args.reference or args.annotator:
+            cli.error("O dataset requer o catálogo, as partições e as execuções locais. Use as referências exportadas.")
+        if (args.command == "predict") != bool(args.partition):
+            cli.error("Informe --partition validation ou test apenas ao predizer")
+        if args.model == "orientation-ab":
+            cli.error("O dataset de cinco pontos não fornece os eixos independentes de orientation-ab")
+    elif args.catalog or args.splits or args.partition or args.tracking_run:
+        cli.error("Catálogo, partição e execuções locais só se aplicam a --dataset")
+    if args.command=="fit" and (args.checkpoint or (not args.dataset and not args.reference)):
+        cli.error("Treino requer referência humana aprovada. Use --checkpoint para predizer.")
     if args.command=="predict" and args.model!="hrnet" and args.checkpoint is None:
         cli.error("O candidato leve requer pesos treinados")
     if args.model!="hrnet" and args.initial:
         cli.error("Os candidatos leves usam inicialização aleatória durante o treino")
     if args.output.exists():
         raise FileExistsError(args.output)
+    from deeplabcut.pose_estimation_pytorch.config import PoseConfig
     started=perf_counter()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     random.seed(args.seed)
     config = PoseConfig.from_any(str(args.config))
-    manifest=json.loads(args.manifest.read_text(encoding="utf-8"))
-    if manifest["schemaVersion"]!=1 or manifest["landmarks"]!=list(POINTS):
-        raise ValueError("Manifesto incompatível com o protocolo de cinco landmarks")
-    frames=[frame for frame in manifest["frames"] if args.command=="predict" or frame["split"]=="train"]
-    targets={frame["frameIndex"]:frame["timestampSec"] for frame in frames}
-    if not frames or len(targets)!=len(frames) or (args.command=="fit" and manifest["partition"]!="development"):
-        raise ValueError("Treino restrito a quadros de desenvolvimento únicos e autorizados")
-    labels=development_labels(manifest,args.reference,targets,args.annotator) if args.command=="fit" else {}
-    dataset=Dataset(args.manifest,manifest,NativeCrop(config),frames,labels)
-    loader=torch.utils.data.DataLoader(dataset,batch_size=args.batch_size,shuffle=args.command=="fit")
     model, columns=build_model(args.model,config,args.initial)
     training = None
+    config_hash = digest(args.config)
     if args.checkpoint:
         checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=True)
         training = checkpoint["provenance"]
-        if training["architecture"]!=args.model or training["configSha256"]!=digest(args.config):
+        if training["architecture"]!=args.model or training["configSha256"]!=config_hash:
             raise ValueError("O modelo ou pré-processamento diverge do checkpoint")
         model.load_state_dict(checkpoint["model"],strict=True)
     model.to(args.device)
-    provenance=dict(architecture=args.model,configSha256=digest(args.config),
+    provenance=dict(architecture=args.model,configSha256=config_hash,
                     initializationSha256=digest(args.initial) if args.initial else None,
-                    manifestSha256=digest(args.manifest), checkpointSha256=digest(args.checkpoint) if args.checkpoint else None,
-                    referenceSha256=digest(args.reference) if args.reference else None, videoSha256=manifest["videoSha256"],
-                    groupId=manifest["groupId"], trainingGroupId=training.get("groupId") if training else None,
+                    checkpointSha256=digest(args.checkpoint) if args.checkpoint else None,
                     torch=str(torch.__version__),hardware=torch.cuda.get_device_name() if args.device=="cuda" else "CPU",
+                    python=sys.version.split()[0], deeplabcut=version("deeplabcut"), numpy=np.__version__, opencv=cv.__version__,
                     device=args.device, seed=args.seed, epochs=args.epochs, lr=args.lr,batchSize=args.batch_size,
                     parameters=sum(p.numel() for p in model.parameters()),threads=args.threads,
-                    trainerSha256=digest(__file__), approvedLandmarks=len(labels))
-    result=fit(args,model,columns,loader,provenance) if args.command=="fit" else infer(args,model,columns,loader,dataset,manifest)
-    if args.command=="predict" and training:
-        same_group = training["videoSha256"]==manifest["videoSha256"] or training.get("groupId")==manifest["groupId"]
-        result["trainingRelation"] = "development_replay" if same_group else "different_declared_group"
+                    trainerSha256=digest(__file__))
+    if args.dataset:
+        import oft_pose_cohort
+        provenance["cohortCodeSha256"] = digest(oft_pose_cohort.__file__)
+        result = oft_pose_cohort.run(args, config, model, columns, training, provenance, sys.modules[__name__])
+    else:
+        if training and "videoSha256" not in training:
+            raise ValueError("Checkpoint de várias gravações requer --dataset e partições congeladas")
+        manifest=json.loads(args.manifest.read_text(encoding="utf-8"))
+        if manifest["schemaVersion"]!=1 or manifest["landmarks"]!=list(POINTS):
+            raise ValueError("Manifesto incompatível com o protocolo de cinco landmarks")
+        frames=[frame for frame in manifest["frames"] if args.command=="predict" or frame["split"]=="train"]
+        targets={frame["frameIndex"]:frame["timestampSec"] for frame in frames}
+        if not frames or len(targets)!=len(frames) or (args.command=="fit" and manifest["partition"]!="development"):
+            raise ValueError("Treino restrito a quadros de desenvolvimento únicos e autorizados")
+        labels=development_labels(manifest,args.reference,targets,args.annotator) if args.command=="fit" else {}
+        dataset=Dataset(args.manifest,manifest,NativeCrop(config),frames,labels)
+        loader=torch.utils.data.DataLoader(dataset,batch_size=args.batch_size,shuffle=args.command=="fit")
+        provenance.update(manifestSha256=digest(args.manifest), referenceSha256=digest(args.reference) if args.reference else None,
+                          videoSha256=manifest["videoSha256"], groupId=manifest["groupId"],
+                          trainingGroupId=training.get("groupId") if training else None, approvedLandmarks=len(labels))
+        result=fit(args,model,columns,loader,provenance) if args.command=="fit" else infer(args,model,columns,loader,dataset,manifest)
+        if args.command=="predict" and training:
+            same_group = training["videoSha256"]==manifest["videoSha256"] or training.get("groupId")==manifest["groupId"]
+            result["trainingRelation"] = "development_replay" if same_group else "different_declared_group"
     (args.output/"report.json").write_text(json.dumps({**provenance,**result,"wallSeconds":perf_counter()-started},
                                                   indent=2)+"\n",encoding="utf-8")
 

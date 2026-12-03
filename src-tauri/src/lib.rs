@@ -46,6 +46,7 @@ fn app_info() -> AppInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(validation::ValidationVideoHash::default())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             colab::recover_interrupted_jobs(&app.handle()).map_err(std::io::Error::other)?;
@@ -99,7 +100,10 @@ pub fn run() {
             validation::save_validation_annotation,
             validation::review_validation_annotation,
             validation::list_validation_annotations,
+            validation::list_approved_validation_collection,
             validation::list_validation_annotation_history,
+            validation::hash_validation_video_block,
+            validation::cancel_validation_video_hash,
             oauth::get_google_oauth_config,
             oauth::save_google_oauth_config,
             oauth::start_google_auth,
@@ -117,6 +121,7 @@ pub fn run() {
             video::get_colab_job_preparation,
             video::check_video_staging,
             video::get_staged_analysis_video,
+            video::get_verified_validation_video,
             video::get_result_video_thumbnail,
             video::reveal_result_video,
             colab::start_colab_analysis,

@@ -361,6 +361,9 @@ def native_frames(request, size, selected, samples, reader, cancelled):
                     if not ok or frame.shape[:2] != (height, width) or abs(pts - samples[index]['timestampSec']) > .002:
                         break
                     last = index
+                    if samples[index].get('arenaToVideo'):
+                        from arena_motion import align_frame
+                        frame = align_frame(frame, samples[index]['arenaToVideo'], size)
                     yield index, frame
             else:
                 return
@@ -377,6 +380,9 @@ def native_frames(request, size, selected, samples, reader, cancelled):
             if frame is None:
                 raise ValueError('Vídeo interrompido na recuperação anatômica.')
             if index > last and index in selected:
+                if samples[index].get('arenaToVideo'):
+                    from arena_motion import align_frame
+                    frame = align_frame(frame, samples[index]['arenaToVideo'], size)
                 yield index, frame
     finally:
         stream.close()

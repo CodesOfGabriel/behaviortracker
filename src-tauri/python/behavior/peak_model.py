@@ -102,6 +102,11 @@ def visual_features(request, samples):
             frame = next(capture, None)
             if frame is None:
                 raise ValueError("Frames e tracking divergiram")
+            if row.get("reason") == "camera_shift":
+                continue
+            if row.get("arenaToVideo"):
+                from arena_motion import align_frame
+                frame = align_frame(frame, row["arenaToVideo"], (config["width"], config["height"]))
             guard.update(frame, row["timestampSec"], row)
             if guard.pending is not None or guard.stopped is not None:
                 continue

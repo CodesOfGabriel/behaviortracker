@@ -22,6 +22,100 @@ consultar as predições. Registre discordâncias antes da adjudicação e prese
 as exportações CSV/JSON e o histórico. O fluxo e os controles disponíveis dependem
 da interface do protocolo; veja [o estado da implementação](IMPLEMENTATION_STATUS.md).
 
+### Conjunto de Campo Aberto por animal e sessão
+
+Crie um catálogo em diretório privado com `scripts/behavior/oft_dataset_registry.py inspect PASTA_DE_VIDEOS DIRETORIO_NOVO --ffprobe FFPROBE`.
+O catálogo registra o SHA-256 do original, a orientação de exibição, os metadados técnicos e os PTS. Importe `annotation-plan.json` em **Arquivos › Referência humana** do experimento correspondente para anotar os quadros selecionados por tempo. O plano inicia com a partição pendente. Os cinco pontos são focinho, centro da cabeça, nuca, meio do dorso e base da cauda. Registre a visibilidade sem coordenadas quando o ponto não puder ser reconhecido diretamente. Preserve as definições das referências históricas.
+
+Quando há mais de um experimento correspondente, use **Gravação do plano** para trocar de vídeo. O plano permanece carregado durante a sessão. O aplicativo reabre o original em cache após conferir o SHA-256 dos bytes. Se ele estiver indisponível, selecione o original manualmente. **Enviar e avançar** passa para o próximo ponto planejado que aquele anotador ainda precisa enviar. Pontos enviados ou aprovados entram na contagem de progresso, e rascunhos continuam pendentes.
+
+Para anotar uma coleção de Campo Aberto, selecione **Anotar conjunto de vídeos** na tela de experimentos. Abra o plano e a pasta dos originais uma vez. **Gravação do plano** troca de vídeo mantendo o anotador e o revisor. O aplicativo usa o nome do arquivo para localizar o candidato e confere seu SHA-256 antes de abrir o editor. A verificação lê apenas o vídeo selecionado, em blocos, e usa o original no local em que foi selecionado. Cada gravação salva as anotações pelo hash e exporta o mesmo JSON de referência humana. Referências anteriormente armazenadas em um experimento continuam acessíveis em **Arquivos › Referência humana** daquele experimento.
+
+Revise `review.csv` com o registro de laboratório. Use IDs consistentes de animal e sessão, informe a condição e registre a fonte da confirmação em `evidence`. Use `origin_group` para versões da mesma gravação que têm hashes diferentes. Em `prior_use`, `development` identifica material já usado para treino ou ajuste, `independent` exige independência confirmada dos modelos e critérios em avaliação e `unknown` mantém a gravação fora da seleção de teste. A opção `--development-evidence` carrega evidências já conhecidas por SHA-256.
+
+Execute `scripts/behavior/oft_dataset_registry.py freeze CATALOGO_JSON REVISAO_CSV DIRETORIO_NOVO` para gravar `splits.json` e o plano com as partições definidas. A divisão aproximada 60/20/20 se aplica a grupos ligados por animal, sessão, hash ou origem. A quantidade de vídeos por partição pode variar. Use o mesmo arquivo como `--splits` em `scripts/behavior/build_oft_dataset.py` para manter a partição dos intervalos comportamentais. Reserve as referências de teste para a avaliação final. Anote também intervalos contínuos em um protocolo próprio para avaliar eventos e duração do rearing.
+
+Para acrescentar exemplos de treino difíceis, use a execução local concluída e congelada para aquela gravação. O seletor procura quadros com caixa utilizável, alterna entre sinais de dificuldade e exige distância mínima dos quadros já planejados. Quando existe um artefato Wistar Lab verificável, também considera baixa confiança anatômica e possíveis discordâncias de orientação com a silhueta. O comando usa 10 quadros adicionais por gravação de treino e 0,75 s de separação por padrão.
+
+```sh
+python scripts/behavior/select_oft_annotation_frames.py \
+  --catalog CATALOGO_JSON --splits SPLITS_JSON --tracking-run VIDEO_TREINO=EXECUCAO_LOCAL \
+  --output DIRETORIO_PRIVADO_DA_RODADA
+```
+
+Importe o novo `annotation-plan.json` em **Anotar conjunto de vídeos**. Na próxima rodada, passe o plano anterior por `--previous`. Os quadros de validação e teste permanecem iguais aos do plano congelado, e a seleção por rastreamento aceita apenas vídeos da partição de treino. `selection-audit.json` registra os sinais e a procedência para o curador. O editor recebe somente os dados de localização do quadro, para o observador marcar os pontos sem conhecer as previsões.
+
+Após congelar a divisão, importe o novo plano no editor para carregar o ID de animal revisado. Em **Anotar conjunto de vídeos**, use **Exportar referências de desenvolvimento** para reunir as aprovações de treino e validação. **Exportar referências de teste** gera outro arquivo quando os cinco pontos de todos os quadros de teste estiverem aprovados. As duas opções podem ser usadas com os originais fechados. O exportador de pose confere cada referência com o catálogo e extrai os PNGs dos originais.
+
+```sh
+python scripts/behavior/build_oft_pose_dataset.py \
+  --catalog CATALOGO_JSON --splits SPLITS_JSON --video-folder ORIGINAIS \
+  --reference oft-referencias-development.json --output DIRETORIO_PRIVADO_NOVO
+```
+
+**Exportar JSON** continua disponível por gravação. Passe cada arquivo individual com `--reference` se trabalhar nesse formato. O modo padrão exporta treino e validação, identifica a partição de cada imagem e registra a origem do rótulo, o PTS e o hash da imagem. Pontos oclusos, fora do quadro, incertos ou sem anotação permanecem sem coordenadas. Para o teste final, use `--partition test` em outro diretório com `oft-referencias-test.json`. O exportador verifica o SHA-256 do original e o PTS usado na extração.
+
+### Treino e avaliação de pose em várias gravações
+
+Use o ambiente Python de pesquisa Wistar, com PyTorch e DeepLabCut. Para cada gravação, use uma execução concluída de Campo Aberto pelo modo **Máquina local**, com o original na orientação exibida. Informe a pasta com `request.json`, `status.json` e `samples.jsonl` (no Windows, fica em `%APPDATA%\com.behavetracker.desktop\local-tracking\ID_DA_EXECUCAO`). O treinador confere o SHA-256 dos bytes processados e o PTS dos quadros. Se o trabalho usou uma cópia otimizada, execute o rastreamento no original para montar os recortes desta avaliação.
+
+```sh
+python scripts/behavior/oft_anatomy_lab.py fit --model cnn5 \
+  --dataset DESENVOLVIMENTO/pose-dataset.json --catalog CATALOGO_JSON --splits SPLITS_JSON \
+  --config models/wistar_df_v2/pytorch_config.yaml \
+  --tracking-run VIDEO_TREINO_A=EXECUCAO_A --tracking-run VIDEO_TREINO_B=EXECUCAO_B \
+  --output DIRETORIO_PRIVADO_DE_PESOS
+```
+
+Repita `--tracking-run` para cada gravação presente na partição de treino exportada. Apenas a partição `train` entra no ajuste. O relatório identifica as gravações, os hashes de entrada, os recortes disponíveis e os alvos visíveis que chegam à rede. Em vídeos com compensação de câmera, a caixa que o rastreador expressa em coordenadas do piso é projetada no quadro original antes do recorte. O `cnn5` serve como candidato de referência simples. Para a comparação HRNet, use `--model hrnet --initial SNAPSHOT_WISTAR_VERIFICADO`. Em predição, esse comando sem `--checkpoint` roda o HRNet original.
+
+Rode o mesmo script com `predict --partition validation`, `--checkpoint DIRETORIO_PRIVADO_DE_PESOS/model.pt` e uma execução local por gravação congelada da validação. Use os relatórios de validação para escolher modelo e limiar. Depois, com essas escolhas fixadas, repita com `--partition test`, o dataset de teste exportado à parte e suas execuções locais. A predição gera saídas por gravação sem ler os rótulos CSV. O comando a seguir avalia uma subpasta de cada vez com a referência correspondente.
+
+```sh
+python scripts/behavior/evaluate_oft_pose.py PREDICOES/VIDEO_ID METRICAS/VIDEO_ID \
+  --reference DATASET/PARTICAO/VIDEO_ID/human-reference.csv \
+  --thresholds LIMIAR_PREDEFINIDO
+```
+
+Quadros sem caixa observada continuam no denominador de cobertura e de PCK. Reporte a cobertura junto do erro e das inversões. Compare os candidatos sobre as mesmas execuções locais para medir o efeito da pose com recortes iguais. Mantenha pesos, relatórios e dados experimentais na pasta privada.
+
+Para incluir o Wistar Lab ResNet-50 já disponibilizado pelo aplicativo, rode `scripts/behavior/predict_oft_wistar_baseline.py` no ambiente Python local do app, com o ONNX Runtime da versão do manifesto. Passe os mesmos `--dataset`, `--catalog`, `--splits`, `--partition` e `--tracking-run` da predição, mais `--model-dir` para a pasta `wistar-lab-v1` e um `--output` próprio. A comparação usa a mesma caixa original por quadro. Cada modelo aplica sua própria transformação de entrada. O Wistar Lab oferece quatro dos cinco pontos canônicos. O ponto ausente entra como não emitido na medida de cobertura. Informe a segunda predição com `--compare-to` no avaliador e use `--pair-thresholds` para indicar os limiares previamente escolhidos.
+
+Para comparar as execuções completas, passe a pasta de saída de cada predição e o limiar selecionado na validação.
+
+```sh
+python scripts/behavior/benchmark_oft_pose_cohort.py \
+  --dataset DATASET/pose-dataset.json --catalog CATALOGO_JSON --splits SPLITS_JSON --partition validation \
+  --candidate WistarLab PREDICAO_WISTAR LIMIAR_WISTAR \
+  --candidate HRNet PREDICAO_HRNET LIMIAR_HRNET --output BENCHMARK_PRIVADO
+```
+
+O relatório agrupa gravações repetidas pelo ID congelado de animal e dá o mesmo peso a cada animal na média final. O PCK considera todos os pontos humanos visíveis, inclusive aqueles sem predição. O relatório inclui PCK até 10 px e até 10% da diagonal da caixa observada, emissão sobre pontos oclusos ou fora de vista e inversões de cabeça e cauda. O erro pareado usa os pontos visíveis emitidos por ambos os candidatos e mostra a cobertura desse subconjunto. A tabela de tempo mede apenas a etapa de inferência. Compare o tempo com a mesma máquina, dispositivo, número de threads e tamanho de lote.
+
+Depois de escolher os finalistas na validação, registre a escolha antes de avaliar o teste.
+
+```sh
+python scripts/behavior/freeze_oft_pose_test.py \
+  --validation-report BENCHMARK_VALIDACAO/report.json \
+  --candidate WistarLab --candidate HRNet --output PLANO_TESTE_PRIVADO.json
+```
+
+Use `--partition test --test-plan PLANO_TESTE_PRIVADO.json` no benchmark final. Passe as predições do teste com os mesmos nomes e limiares dos candidatos escolhidos. O benchmark verifica os pesos, a configuração, o runtime e o código de avaliação antes de pontuar. O novo relatório registra os hashes do plano de teste e do relatório de validação.
+
+### Verificação do candidato em ONNX
+
+Use o ambiente de pesquisa com PyTorch, DeepLabCut e ONNX para gerar o grafo. Passe em `--runtime-python` o Python local do aplicativo com a versão de ONNX Runtime indicada no manifesto Wistar Lab. Informe os recortes usados na validação e o limiar escolhido nessa partição. Para um candidato HRNet, informe também o snapshot de inicialização com `--initial`.
+
+```sh
+python scripts/behavior/export_oft_pose_onnx.py \
+  --dataset DESENVOLVIMENTO/pose-dataset.json --catalog CATALOGO_JSON --splits SPLITS_JSON \
+  --checkpoint PESOS_PRIVADOS/model.pt --config models/wistar_df_v2/pytorch_config.yaml \
+  --runtime-python PYTHON_LOCAL_DO_APLICATIVO --tracking-run VIDEO_VALIDACAO=EXECUCAO_LOCAL \
+  --threshold LIMIAR_FIXADO --output CANDIDATO_ONNX_PRIVADO
+```
+
+O script compara lotes de um e de vários quadros, mede a diferença nas coordenadas originais e confere as decisões de confiança e de aceitação espacial. O diretório de saída só é gravado após a paridade. Ele contém o grafo `pose.onnx`, a configuração do recorte e o relatório com os hashes. O candidato usa tensores RGB preparados pelo mesmo recorte do treinador, no formato NCHW float32. A paridade verifica a conversão do modelo. A precisão em animais independentes continua sendo medida no benchmark de teste.
+
 ## Comparação de filtros de pose
 
 ```sh

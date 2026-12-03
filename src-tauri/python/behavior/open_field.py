@@ -157,6 +157,9 @@ def extract(request, output, cancelled=lambda: False, progress=lambda phase, cou
                     stream.write(json.dumps(gap)+"\n")
                     next_tick += 1
                 start = time.perf_counter()
+                if row.get("arenaToVideo"):
+                    from arena_motion import align_frame
+                    frame = align_frame(frame, row["arenaToVideo"], (config["width"], config["height"]))
                 crop, crop_info = cropper.extract(frame, row, observation)
                 timings["crop_extraction_time_sec"] += time.perf_counter()-start
                 start = time.perf_counter()

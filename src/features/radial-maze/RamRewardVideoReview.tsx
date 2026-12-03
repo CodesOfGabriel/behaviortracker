@@ -5,8 +5,10 @@ import { SelectMenu } from "../../components/ui/SelectMenu";
 import { formatElapsedClock } from "../../lib/format";
 import type { RamRewardMoment } from "../../lib/radial-maze/rewards";
 import { useVideoFrameTime } from "../../lib/useVideoFrameTime";
+import { trackingFrameAt } from "../../lib/video-frame";
+import { arenaVideoTransform } from "../../lib/arena-motion";
 import { useAppStore } from "../../store/AppStore";
-import type { ArmId, RadialMazeExperiment, RamRewardRemoval } from "../../types";
+import type { ArmId, PoseSample, RadialMazeExperiment, RamRewardRemoval } from "../../types";
 import { loadStagedVideo } from "../colab/analysis";
 import { stageLocalOriginal } from "../local/api";
 import { EventTimeline, timelinePercent } from "../results/EventTimeline";
@@ -47,10 +49,11 @@ export function RamRewardTimeline({ duration, moments, time, onSeek, selectedPot
 
 export const ramRewardReviewStart = (moment: RamRewardMoment) => moment.confirmed ? moment.startSec : Math.max(0, moment.startSec - .5);
 
-export function RamRewardVideoReview({ experiment, jobId, videoSha256, initialPot, startSec, moments, pending, assessmentError }: {
+export function RamRewardVideoReview({ experiment, jobId, videoSha256, samples, initialPot, startSec, moments, pending, assessmentError }: {
   experiment: RadialMazeExperiment;
   jobId: string;
   videoSha256: string;
+  samples?: readonly PoseSample[];
   initialPot?: ArmId;
   startSec: number;
   moments: RamRewardMoment[];
@@ -68,6 +71,7 @@ export function RamRewardVideoReview({ experiment, jobId, videoSha256, initialPo
   const [paused, setPaused] = useState(true);
   const [seekTime, setSeekTime] = useState(startSec);
   const { time, readPresentedTime } = useVideoFrameTime(playerRef, videoUrl);
+  const sample = samples && trackingFrameAt(samples, time, experiment.video.fps ?? 25);
   const baited = experiment.geometry.arms.filter(arm => arm.baited);
   const selectedPot = baited.find(arm => String(arm.id) === pot);
   const confirmed = moments.find(moment => moment.confirmed && moment.potId === selectedPot?.id);
@@ -137,10 +141,12 @@ export function RamRewardVideoReview({ experiment, jobId, videoSha256, initialPo
           onLoadedMetadata={() => seek(requestedTime.current)} onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
           onError={() => { setError("Não foi possível reproduzir o vídeo original."); setVideoUrl(null); }}/>
         <svg viewBox={`0 0 ${experiment.video.width} ${experiment.video.height}`} aria-hidden="true">
+          <g transform={arenaVideoTransform(sample)}>
           {baited.map(arm => <g key={arm.id}>
             <polygon points={arm.cupPolygonPx.map(point => `${point.x},${point.y}`).join(" ")} className={`ram-cup-polygon${arm.id === selectedPot?.id ? " baited" : ""}`}/>
             {arm.cupPolygonPx[0] && <text x={arm.cupPolygonPx[0].x} y={Math.max(19, arm.cupPolygonPx[0].y - 5)} className="ram-cup-label">P{arm.id}</text>}
           </g>)}
+          </g>
         </svg>
       </div>
     </>}

@@ -441,6 +441,32 @@ pub async fn get_staged_analysis_video(
 }
 
 #[tauri::command]
+pub async fn get_verified_validation_video(
+    app: AppHandle,
+    experiment_id: String,
+    filename: String,
+    size: u64,
+    expected_sha256: String,
+) -> CommandResult<Option<String>> {
+    validate_local_id(&experiment_id, "Experimento")?;
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("SHA-256 do vídeo inválido".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let expected = expected_sha256.to_ascii_lowercase();
+        let connection = open_database(&app)?;
+        let staged = find_staged_analysis_video(&connection, &experiment_id, &filename, size,
+            Some(&expected), None, false)?;
+        let Some(upload_id) = staged.and_then(|video| video.original_upload_id) else { return Ok(None); };
+        let path = crate::colab::get_staged_video_path(app, experiment_id, upload_id)?;
+        if sha256(Path::new(&path))? != expected {
+            return Err("O vídeo do cache local foi alterado. Selecione o original.".into());
+        }
+        Ok(Some(path))
+    }).await.map_err(|_| "Verificação do vídeo original interrompida".to_string())?
+}
+
+#[tauri::command]
 pub fn check_video_staging(
     app: AppHandle,
     experiment_id: String,

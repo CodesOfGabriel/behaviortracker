@@ -50,6 +50,7 @@ export function RadialMazeResults({ experimentId }: { experimentId: string }) {
     <ResultPanel id="ram-view" view="behavior" active={view}>
       {view === "behavior" && (activeRun && /^[a-f0-9]{64}$/i.test(activeRun.videoSha256) && geometry.arms.some(arm => arm.baited)
         ? <RamRewardVideoReview key={activeRun.jobId} experiment={experiment} jobId={activeRun.jobId} videoSha256={activeRun.videoSha256}
+          samples={activeRun.trackingSamples}
           initialPot={rewardTarget?.potId} startSec={rewardTarget?.startSec ?? 0} moments={ramRewardReviewData(experiment, activeRun).moments}
           pending={activeRun.rewardPending} assessmentError={activeRun.rewardError ?? (activeRun.rewardAssessment?.status === "unavailable"
             ? "A observação automática dos potes ficou indisponível nesta execução." : undefined)}/>

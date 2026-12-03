@@ -80,6 +80,7 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
       const job = await startLocalJob(experiment.id, media.uploadId, {
         protocol: "open_field", strategy: "classical_roi_v1", width: experiment.video.width, height: experiment.video.height,
         arena: experiment.arena, mode: "auto", threshold: 25, minAreaFraction: .001,
+        referenceFrameSec: experiment.arena.referenceFrameSec ?? experiment.video.calibrationFrameSec ?? 0,
         maxAreaFraction: .12, maxWidth: 640, maxPredictionSec: .25,
         referenceApproved: false, useOpenCL: false, autorotate: true,
         ...(wistar.enabled ? { anatomyMode: "wistar_lab_v1" } : {}),
@@ -162,7 +163,8 @@ export function LocalAnalysisPanel({ experiment, selectSource, colabBusy, childr
               : job.report.observationCoveragePct == null ? "" : ` · ${job.report.observationCoveragePct.toFixed(1)}% de cobertura`}</span>
         </button>)}</div>}
       {selectedWarning && <div className="validation-box invalid" role="status"><Info size={16} />{selectedWarning.message}</div>}
-      {selected?.report.cameraMotionState === "unavailable" && <div className="validation-box" role="status"><Info size={16} />
+      {(selected?.report.cameraCorrectedFrames ?? 0) > 0 && <p role="status">Movimento da câmera compensado em {selected?.report.cameraCorrectedFrames?.toLocaleString("pt-BR")} quadros.</p>}
+      {selected?.report.cameraMotionState === "unavailable" && !selected.report.cameraUncertainFrames && <div className="validation-box" role="status"><Info size={16} />
         Não foi possível verificar a estabilidade da câmera com pontos estáticos na arena. Confira visualmente a calibração ao longo do vídeo.
       </div>}
       {selected?.config.referenceApproved === false && <p className="local-environment">Centro da caixa e silhueta disponíveis para revisão. Observações incertas e previsões ficam fora das métricas; o centro da caixa não é um ponto anatômico.</p>}

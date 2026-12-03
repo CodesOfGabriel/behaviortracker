@@ -22,6 +22,7 @@ import { Results } from "./features/results/Results";
 import { ForcedSwimResults } from "./features/results/ForcedSwimResults";
 import { RadialMazeResults } from "./features/radial-maze/RadialMazeResults";
 import { TrackingEditor } from "./features/tracking/TrackingEditor";
+import { HumanReferenceEditor } from "./features/tracking/HumanReferenceEditor";
 import { useAppStore } from "./store/AppStore";
 import { preloadRearing, rearingSourceKey } from "./features/behavior/preload";
 import { clearAnalysisCache, currentAnalysisCacheGeneration } from "./lib/session-cache";
@@ -173,6 +174,9 @@ export default function App({ onInitialSessionResolved }: { onInitialSessionReso
       break;
     case "validation":
       content = <TrackingEditor experimentId={route.experimentId} mode="reference" />;
+      break;
+    case "validation-collection":
+      content = <HumanReferenceEditor />;
       break;
     case "edit-ram": {
       const existing = getExperiment(route.experimentId);

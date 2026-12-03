@@ -20,7 +20,7 @@ export function BoxOverlay({ box, width, height, drawing, editable, predicted, m
     return () => window.removeEventListener("keydown", escape);
   });
   const position = (event: PointerEvent<SVGElement>): Point => {
-    const matrix = group.current?.ownerSVGElement?.getScreenCTM();
+    const matrix = group.current?.getScreenCTM();
     if (!matrix) throw new Error("Vídeo ainda não disponível");
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     return { x: Math.max(0, Math.min(width, point.x)), y: Math.max(0, Math.min(height, point.y)) };

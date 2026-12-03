@@ -1,4 +1,4 @@
-import { AnalysisDetailsLayout, DetailsVideoCard } from "../results/AnalysisDetailsLayout";
+import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "../results/AnalysisDetailsLayout";
 import { ResultMotionChart } from "../results/ResultMotionChart";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
 import { SelectMenu } from "../../components/ui/SelectMenu";
@@ -6,6 +6,7 @@ import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { downloadText } from "../../lib/csv";
 import { boxCenterTrajectory, boxTrajectoryStyle } from "../../lib/boxes";
+import { arenaVideoTransform } from "../../lib/arena-motion";
 import { LocalMotionOverlay } from "../local/LocalMotionOverlay";
 import { LocalBodyOverlay } from "../local/LocalBodyOverlay";
 import type { RamDerivedResult } from "../../lib/radial-maze/review";
@@ -28,6 +29,7 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   const [boxDraft, setBoxDraft] = useState<{ frameIndex: number; box: BoundingBox } | null>(null);
   const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const arenaOverlayRef = useRef<SVGGElement>(null);
   const { time: presentedTime } = useVideoFrameTime(videoRef, videoUrl);
   const fps = experiment.video.fps ?? 25;
   const indices = useMemo(() => new Map(samples.map((row, i) => [row.frameIndex, i])), [samples]);
@@ -44,6 +46,7 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   const issueOptions = useMemo(() => issues.slice(0,300).map(({s,i}) => ({value:String(i),label:`${s.frameIndex} · ${s.reason??"Incerto"}`})), [issues]);
   const width = experiment.video.width, height = experiment.video.height;
   const staleMask = job.config.walkableMaskVersion !== experiment.geometry.walkableMaskVersion;
+  const walkableFloor = experiment.geometry.walkablePolygonPx;
   function seek(next: number) {
     const bounded = Math.max(0, Math.min(samples.length-1, next)); setRequestedIndex(bounded);
     setBoxDraft(null);
@@ -62,7 +65,7 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   }
   function move(event: MouseEvent<SVGSVGElement>) {
     if (!editPosition || !sample || !videoUrl) return;
-    const matrix = event.currentTarget.getScreenCTM(); if (!matrix) return;
+    const matrix = arenaOverlayRef.current?.getScreenCTM(); if (!matrix) return;
     const cursor = event.currentTarget.createSVGPoint(); cursor.x = event.clientX; cursor.y = event.clientY;
     const p = cursor.matrixTransform(matrix.inverse());
     void save("MOVE_POINT", { after: { x: p.x, y: p.y } }); setEditPosition(false);
@@ -97,11 +100,15 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   return <AnalysisDetailsLayout className="ram-review-panel" video={<DetailsVideoCard description="Caixa corporal, trajetória e revisão por quadro.">
     {!videoUrl&&<p className="details-chart-note">Abra o vídeo original para sincronizar a revisão visual.</p>}
     {sample && <>
-      <div className="ram-review-video">
-        {videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" controls playsInline />
+      <DetailsVideoStage className="ram-review-video" canExpand={Boolean(videoUrl)}>
+        {videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" controls controlsList="nofullscreen" playsInline />
           : <div style={{ aspectRatio: `${width}/${height}` }} />}
         <svg viewBox={`0 0 ${width} ${height}`} onClick={move} style={{ pointerEvents: synchronized && editPosition ? "auto" : "none" }} aria-label="Caixa corporal e trajetória no frame atual">
           {synchronized && <>
+          <g ref={arenaOverlayRef} transform={videoUrl ? arenaVideoTransform(sample) : undefined}>
+          {!staleMask && walkableFloor && job.report.cameraRegistration && sample.reason !== "camera_shift" &&
+            <polygon points={walkableFloor.map(({x,y}) => `${x},${y}`).join(" ")}
+              fill="none" stroke="#a6c7df" strokeWidth={2} />}
           {trajectory.segments.map((segment, i) => <polyline key={i} points={segment.points.map(p => `${p.x},${p.y}`).join(" ")}
             fill="none" stroke={boxTrajectoryStyle[segment.state].color} strokeDasharray={boxTrajectoryStyle[segment.state].dash}
             strokeWidth={3} strokeLinejoin="round" strokeLinecap="round" />)}
@@ -113,10 +120,11 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
           {sample.wistarLab ? videoUrl && sample.source!=="manual" && <WistarLabOverlay pose={sample.wistarLab}
             layers={anatomyLayers} contour={sample.bodyAxisContour ?? sample.contour} width={width}/>
             : <LocalBodyOverlay sample={sample} samples={samples} width={width} height={height} />}
+          </g>
           <LocalMotionOverlay samples={samples} width={width} height={height} time={sample.timestampSec} />
           </>}
         </svg>
-      </div>
+      </DetailsVideoStage>
       {job.report.wistarLab && <WistarLabCoverage summary={job.report.wistarLab} />}
       {videoUrl && job.report.wistarLab && <WistarLabLayerControls layers={anatomyLayers} onChange={setAnatomyLayers}/>}
       {videoUrl && (hasAnatomy || job.report.wistarLab) && <div className="ram-frame-note">

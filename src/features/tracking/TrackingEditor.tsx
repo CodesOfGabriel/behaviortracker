@@ -1,3 +1,4 @@
+import { arenaVideoTransform } from "../../lib/arena-motion";
 import {
   AlertCircle,
   ArrowLeft,
@@ -130,7 +131,7 @@ function jobStatusLabel(job: ColabJob) {
 }
 
 export function TrackingEditor({ experimentId, mode = "review" }: { experimentId: string; mode?: "review" | "reference" }) {
-  return mode === "reference" ? <HumanReferenceEditor experimentId={experimentId} /> : <TrackingReviewEditor experimentId={experimentId} />;
+  return mode === "reference" ? <HumanReferenceEditor key={experimentId} experimentId={experimentId} /> : <TrackingReviewEditor experimentId={experimentId} />;
 }
 
 function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
@@ -150,6 +151,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const videoFileRef = useRef<HTMLInputElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const arenaOverlayRef = useRef<SVGGElement>(null);
   const sourceRequestRef = useRef(0);
   useEffect(()=>()=>{++sourceRequestRef.current;},[experimentId]);
   const analysisRequestedRef = useRef(false);
@@ -306,6 +308,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     return [...baseCurrentPoints.filter((sample)=>sample.keypoint!==drag.keypoint),preview];
   },[baseCurrentPoints,drag,viewMode,currentFrame]);
   const currentReference = currentPoints.find((sample)=>sample.keypoint===referenceKeypoint)??referenceSamples.find((sample)=>sample.frameIndex===currentFrame);
+  const arenaOverlayTransform = asset?.objectUrl ? arenaVideoTransform(currentReference) : undefined;
   const rawCurrentPoints = useMemo(() => rawSamples.filter((sample) => sample.frameIndex === currentFrame),[rawSamples,currentFrame]);
   const selectedPoint = currentPoints.find((sample) => sample.keypoint === selectedKeypoint);
   const visiblePointCount = currentPoints.filter(drawablePose).length;
@@ -458,8 +461,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
   };
 
   const pointFromPointer = (event: ReactPointerEvent<SVGSVGElement | SVGGElement>): Point => {
-    const svg = svgRef.current!;
-    const matrix = svg.getScreenCTM();
+    const matrix = arenaOverlayRef.current?.getScreenCTM();
     if (!matrix) throw new Error("O vídeo ainda não está pronto para posicionar pontos.");
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     return {
@@ -797,6 +799,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                     <polygon points={pointsToSvg(experiment.arena.cornersPx)} fill="url(#stage-floor)" stroke="#59645f" strokeWidth="10" />
                   </>
                 )}
+                <g ref={arenaOverlayRef} transform={arenaOverlayTransform}>
                 <polygon points={pointsToSvg(experiment.arena.cornersPx)} fill="none" stroke="#a7adb2" strokeOpacity=".75" strokeWidth="3" />
                 {experiment.arena.rimCornersPx && <polygon points={pointsToSvg(experiment.arena.rimCornersPx)} fill="none" stroke="#f0f0ed" strokeOpacity=".65" strokeWidth="3" strokeDasharray="12 8" />}
                 <polygon points={pointsToSvg(centerPolygon)} fill="#85ae98" fillOpacity=".07" stroke="#85ae98" strokeOpacity=".55" strokeWidth="2" strokeDasharray="10 8" />
@@ -851,6 +854,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                   predicted={currentReference?.source==="predicted"} manual={currentReference?.source==="manual"}
                   onStart={()=>{videoRef.current?.pause();setPlaying(false);setCorrectionMessage("");}} onCancel={()=>setDrawingBox(false)} onCommit={saveBox}/>}
                 {(localTracking && macroMode || currentReference?.oftLayers) && <LocalBodyOverlay sample={currentReference} samples={referenceSamples} width={experiment.video.width} height={experiment.video.height} />}
+                </g>
                 {localTracking && <LocalMotionOverlay samples={displayedSamples} width={experiment.video.width} height={experiment.video.height} time={currentTime} />}
               </svg>
               <div className="stage-badges"><Badge tone="neutral">Frame {currentFrame}</Badge><Badge tone={qualityInfo.tone}>{qualityInfo.label}</Badge>{estimatedPointCount > 0 && <Badge tone="warning">{estimatedPointCount} estimativas · revisar · fora das métricas</Badge>}{currentReference?.source && currentReference.source !== "detected" && currentReference.source !== "recovered" && <Badge tone="warning">{poseSourceLabel(currentReference)}</Badge>}</div>

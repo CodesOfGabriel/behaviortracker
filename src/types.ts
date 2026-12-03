@@ -18,6 +18,7 @@ export type AppRoute =
   | { name: "new-experiment"; resumePreparation?: boolean }
   | { name: "edit-ram"; experimentId: string }
   | { name: "validation"; experimentId: string }
+  | { name: "validation-collection" }
   | { name: "results"; experimentId: string }
   | { name: "colab" }
   | { name: "about" };
@@ -245,6 +246,8 @@ export interface WistarLabObservation {
 }
 
 export interface PoseSample {
+  /** Row-major affine transform from the calibration frame to this video frame. */
+  arenaToVideo?: [number, number, number, number, number, number];
   wistarLab?: WistarLabObservation;
   ramBodyLengthPx?: number;
   oftLayers?: {

@@ -184,17 +184,21 @@ def scan_video(video, observations, scan):
     capture = cv2.VideoCapture(str(video))
     previous_second = -1.
     try:
-        for expected_frame, (frame_index, second, animal) in enumerate(observations):
+        for expected_frame, (frame_index, second, animal, *registration) in enumerate(observations):
             if frame_index != expected_frame or not math.isfinite(second) or second < 0 or second <= previous_second or not capture.grab():
                 scan.error = True
                 break
             previous_second = second
             snapshot = None
-            if scan.wants_frame(second):
+            motion, registration_lost = registration or (None, False)
+            if not registration_lost and scan.wants_frame(second):
                 ok, frame = capture.retrieve()
                 if not ok:
                     scan.error = True
                     break
+                if motion:
+                    from arena_motion import align_frame
+                    frame = align_frame(frame, motion, scan.source_size)
                 snapshot = scan.capture(frame, second)
             scan.observe(snapshot, frame_index, second, animal)
         if previous_second < 0 or (not scan.error and capture.grab()):
@@ -215,5 +219,6 @@ if __name__ == "__main__":
     with Path(samples_path).open(encoding="utf-8") as samples:
         rows = map(json.loads, samples)
         observations = ((row["frameIndex"], row["timestampSec"], row.get("bbox")
-                         if row["status"] == "valid" and row["source"] == "segmented" else None) for row in rows)
+                         if row["status"] == "valid" and row["source"] == "segmented" else None,
+                         row.get("arenaToVideo"), row.get("reason") == "camera_shift") for row in rows)
         print(json.dumps(scan_video(video_path, observations, detector), allow_nan=False))

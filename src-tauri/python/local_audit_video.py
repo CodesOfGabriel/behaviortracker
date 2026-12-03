@@ -205,16 +205,25 @@ def event(start, end, text, layer=0):
     return f"Dialogue: {layer},{ass_time(start)},{ass_time(end)},Audit,,0,0,0,,{text}\n"
 
 
-def outline(points, color, stroke, scale):
+def video_point(point, motion):
+    if not motion:
+        return point
+    a, b, c, d, e, f = motion
+    x, y = point
+    return a*x+b*y+c, d*x+e*y+f
+
+
+def outline(points, color, stroke, scale, motion=None):
+    points = (video_point(point, motion) for point in points)
     coordinates = " l ".join(f"{round(x * scale[0])} {round(y * scale[1])}" for x, y in points)
     return (rf"{{\an7\pos(0,0)\p1\bord{stroke}\1a&HFF&\3c&H{color}&}}"
             rf"m {coordinates}{{\p0}}")
 
 
-def rectangle(box, color, stroke, scale):
+def rectangle(box, color, stroke, scale, motion=None):
     left, top = box["x"], box["y"]
     right, bottom = left + box["width"], top + box["height"]
-    return outline([(left, top), (right, top), (right, bottom), (left, bottom)], color, stroke, scale)
+    return outline([(left, top), (right, top), (right, bottom), (left, bottom)], color, stroke, scale, motion)
 
 
 def filled_rectangle(x, y, width, height, color, alpha="00"):
@@ -263,7 +272,7 @@ def observations(root, is_fst):
             yield row["frameIndex"], row["timestampSec"], [(label, color, box, row)]
 
 
-def wistar_drawings(pose, stroke, scale, height):
+def wistar_drawings(pose, stroke, scale, height, motion=None):
     colors={"nose":"64D1FF","head_midpoint":"EFD865","neck":"8EE48C","tail_base":"F7A4E7"}
     names={"nose":"focinho","head_midpoint":"cabeça","neck":"nuca","tail_base":"cauda"}
     skeleton=pose.get("skeleton")
@@ -272,15 +281,16 @@ def wistar_drawings(pose, stroke, scale, height):
         estimated=skeleton["state"]=="estimated"
         color="5FD8FF" if estimated else "BDB3AB" if skeleton["state"]=="geometry" else "EDF4E7"
         for section in anatomical_outline(path,estimated):
-            yield outline(section,color,stroke,scale)
+            yield outline(section,color,stroke,scale,motion)
     for part,state in pose["landmarks"].items():
         p=state["point"]
         if p and state["state"]!="unknown":
             radius=max(3,2*stroke)/max(scale)
             loop=[(p["x"]+radius*math.cos(i*math.tau/16),p["y"]+radius*math.sin(i*math.tau/16)) for i in range(17)]
-            yield outline(loop,colors[part],stroke,scale)
+            yield outline(loop,colors[part],stroke,scale,motion)
             if state["state"]=="observed":
-                yield filled_rectangle(p["x"]*scale[0]-stroke,p["y"]*scale[1]-stroke,2*stroke,2*stroke,colors[part])
+                x, y = video_point((p["x"], p["y"]), motion)
+                yield filled_rectangle(x*scale[0]-stroke,y*scale[1]-stroke,2*stroke,2*stroke,colors[part])
     angle=pose["orientation"]
     labels={"observed":"Duas âncoras aceitas","estimated":"Orientação estimada","unoriented":"Eixo sem direção","unknown":"Orientação desconhecida"}
     orientation_label = labels[angle["state"]]
@@ -301,6 +311,10 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
     stroke = max(1, round(height * .003))
     is_fst = config.get("protocol") == "forced_swim"
     is_open_field = config.get("protocol", "open_field") == "open_field"
+    polygon = config.get("walkablePolygonPx") or (config.get("arena") or {}).get("cornersPx", [])
+    floor_points = [(p["x"], p["y"]) for p in polygon]
+    status_file = root/"status.json"
+    registered = not is_fst and status_file.is_file() and bool(json.loads(status_file.read_text(encoding="utf-8")).get("cameraRegistration"))
     wistar_lab=config.get("anatomyMode")=="wistar_lab_v1"
     if config.get("protocol") == "radial_arm_maze" and not (root / "wistar-lab.jsonl").is_file():
         wistar_lab = False
@@ -384,17 +398,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if not is_open_field or wistar_lab:
                 out.write(event(start, end, rf"AUDITORIA LOCAL  |  Frame {index + 1}  |  {timestamp:.3f} s\N{labels}", 2))
             for _, color, box, sample in items:
+                motion = sample.get("arenaToVideo")
+                if registered and floor_points and sample.get("reason") != "camera_shift":
+                    out.write(event(start, end, outline(floor_points, REGION, stroke, scale, motion)))
                 if wistar_lab:
                     pose=anatomy.get(index)
                     if pose is None or pose["timestampSec"]!=timestamp:
                         raise ValueError("Série anatômica incompatível com o relógio do vídeo de auditoria")
                     if box:
-                        out.write(event(start,end,rectangle(box,color,stroke,scale),1))
+                        out.write(event(start,end,rectangle(box,color,stroke,scale,motion),1))
                         if not pose.get("skeleton"):
-                            cx=(box["x"]+box["width"]/2)*scale[0]
-                            cy=(box["y"]+box["height"]/2)*scale[1]
-                            out.write(event(start,end,filled_rectangle(cx-stroke,cy-stroke,2*stroke,2*stroke,color),1))
-                    for drawing in wistar_drawings(pose,stroke,scale,height):
+                            x, y = video_point((box["x"]+box["width"]/2, box["y"]+box["height"]/2), motion)
+                            out.write(event(start,end,filled_rectangle(x*scale[0]-stroke,y*scale[1]-stroke,2*stroke,2*stroke,color),1))
+                    for drawing in wistar_drawings(pose,stroke,scale,height,motion):
                         out.write(event(start,end,drawing,2))
                     skeleton_frames+=pose.get("skeleton") is not None
                     inferred_skeletons+=bool(pose.get("skeleton") and pose["skeleton"]["state"]=="estimated")
@@ -403,7 +419,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if visual:
                     box = (visual.get("box") or box) if visual.get("state") not in {"stopped", "suspended"} else None
                 if box:
-                    out.write(event(start, end, rectangle(box, color, stroke, scale), 1))
+                    out.write(event(start, end, rectangle(box, color, stroke, scale, motion), 1))
                 subject = sample.get("animalId", "body")
                 observation = axis_filters.setdefault(subject, BodyAxisFilter()).update({**sample, "frameIndex":index, "timestampSec":timestamp})
                 axis_reasons[observation["reason"]] = axis_reasons.get(observation["reason"], 0)+1
@@ -416,8 +432,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     skeleton_frames += 1
                     inferred_skeletons += bool(visual and visual.get("source")!="observed_geometry")
                     for a, b in zip(path, path[1:]):
-                        out.write(event(start, end, outline([a, b], axis_color, stroke, scale), 1))
-                    for x, y in path:
+                        out.write(event(start, end, outline([a, b], axis_color, stroke, scale, motion), 1))
+                    for x, y in (video_point(point, motion) for point in path):
                         radius = max(2, round(height*.003))
                         out.write(event(start, end, filled_rectangle(x*scale[0]-radius, y*scale[1]-radius,
                                                                     radius*2, radius*2, axis_color), 1))
@@ -440,8 +456,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                                                   (circle,tail,tail_radius/max(scale),False)):
                             color, border = marker_colors(background, point, background_scale, radius, head=is_head)
                             for segment in anatomical_outline(points, estimated):
-                                out.write(event(start,end,outline(segment,border,marker_stroke+1,scale),2))
-                                out.write(event(start,end,outline(segment,color,marker_stroke,scale),2))
+                                out.write(event(start,end,outline(segment,border,marker_stroke+1,scale,motion),2))
+                                out.write(event(start,end,outline(segment,color,marker_stroke,scale,motion),2))
                 candidate = layer_predictions.get(index)
                 if not is_open_field and candidate and candidate.get("classification", "").startswith("REARING_"):
                     out.write(event(start,end,rf"{{\an1\pos(8,{height-35})\fs{max(11,font*.7):.1f}}}REARING - proposta para revisao",2))
@@ -469,10 +485,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if is_fst:
             for tank in config["tanks"]:
                 out.write(event(0, last_end, rectangle(tank["roiPx"], REGION, stroke, scale)))
-        else:
-            polygon = config.get("walkablePolygonPx") or (config.get("arena") or {}).get("cornersPx", [])
-            if polygon:
-                out.write(event(0, last_end, outline([(p["x"], p["y"]) for p in polygon], REGION, stroke, scale)))
+        elif floor_points and not registered:
+            out.write(event(0, last_end, outline(floor_points, REGION, stroke, scale)))
     return {"version": WISTAR_VISUALIZATION_VERSION if wistar_lab else VISUALIZATION_VERSION,
             "skeletonMethod": "wistar-lab-anatomy-1" if wistar_lab else "body-axis-2", "axisQualityReasons":axis_reasons,
             "anatomicalPose": wistar_lab, "skeletonFrames": skeleton_frames,
@@ -480,7 +494,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             "textOverlay": not is_open_field, "headMarker": "none" if wistar_lab else "hollow_triangle", "headTailMarkerFrames": marker_frames,
             "uncertainSkeletonObservations": uncertain_skeletons, "skeletonVisibility": "body_core_and_temporal_outlier_gate",
             "displacementChart": {"visible":True,"position": "top_right", "units": "px/s", "reference": "box_center",
-                                  "coordinateSpace": "source_image", "windowSec": 10, "maxPairGapSec": .5,
+                                  "coordinateSpace": "arena_reference_image" if registered else "source_image",
+                                  "windowSec": 10, "maxPairGapSec": .5,
                                   "validPairs": chart.pairs, "scientificMetric": False}}
 
 

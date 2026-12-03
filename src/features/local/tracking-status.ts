@@ -19,7 +19,7 @@ export function localTrackingWarning(job?: LocalJob | null) {
   }
   const affected = Math.max(cameraUncertainFrames ?? 0, reasonCounts?.camera_shift ?? 0);
   if (affected > 0 || cameraMotionState === "drift") return { label: "Movimento da câmera", heading: "Rastreamento parcial",
-    message: affected > 0 ? `O movimento da câmera deixou ${affected.toLocaleString("pt-BR")} quadros incertos e fora das métricas.`
+    message: affected > 0 ? `A posição da arena ficou incerta em ${affected.toLocaleString("pt-BR")} quadros, que ficaram fora das métricas.`
       : "O detector registrou movimento da câmera em relação à calibração." };
   return null;
 }

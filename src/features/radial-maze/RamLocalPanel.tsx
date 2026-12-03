@@ -149,6 +149,7 @@ export function RamLocalPanel({ experiment, children }: {
       const job = await startLocalJob(experiment.id, uploadId, {
         protocol: "radial_arm_maze", width: experiment.video.width, height: experiment.video.height,
         arena, walkablePolygonPx: polygon, geometryRevision: experiment.geometry.revision,
+        referenceFrameSec: experiment.geometry.referenceFrameSec,
         walkableMaskVersion: experiment.geometry.walkableMaskVersion,
         rewardCups: experiment.geometry.arms.filter(arm => arm.baited).map(arm => ({ id: arm.id, polygonPx: arm.cupPolygonPx })),
         mode: "auto", threshold: localStrategy === "classical_roi_v1" ? 25 : 110, minAreaFraction: 0.0001, maxAreaFraction: 0.2,
@@ -240,8 +241,9 @@ export function RamLocalPanel({ experiment, children }: {
     {error && <div role="alert" className="validation-box invalid"><Info size={16} />{error}</div>}
     {anatomyNotice && <p role="status">{anatomyNotice}</p>}
     {selected?.report.anatomyError && <p role="status">Escala corporal indisponível nesta execução. {selected.report.anatomyError}</p>}
+    {(selected?.report.cameraCorrectedFrames ?? 0) > 0 && <p role="status">Movimento da câmera compensado em {selected?.report.cameraCorrectedFrames?.toLocaleString("pt-BR")} quadros.</p>}
     {selected && (selected.report.cameraUncertainFrames ?? 0) > 0 && <div role="status" className="validation-box invalid"><Info size={16} />
-      Foi detectado deslocamento visual em relação à geometria; {selected.report.cameraUncertainFrames} frames ficaram incertos. Os centros continuam no vídeo para revisão.
+      A posição da arena ficou incerta em {selected.report.cameraUncertainFrames} quadros, que ficaram fora das métricas.
     </div>}
     {selected?.report.cameraMotionState === "unavailable" && <div role="status" className="validation-box"><Info size={16} />
       Não foi possível verificar a estabilidade da câmera com pontos estáticos na área marcada. Confira visualmente a geometria ao longo do vídeo.
@@ -272,6 +274,7 @@ export function RamLocalPanel({ experiment, children }: {
   </>;
   const summaryRun = readyResult && selected.jobId === resultJobId ? {
     jobId: selected.jobId, videoSha256: selected.videoSha256, result: selectedReview ? derived : null,
+    trackingSamples: samples,
     rewardAssessment: selected.report.rewardAssessment ?? currentRewards?.assessment,
     rewardPending: Boolean(rewardKey && !currentRewards), rewardError: currentRewards?.error,
     staleMask,

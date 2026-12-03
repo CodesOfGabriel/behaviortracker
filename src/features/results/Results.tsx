@@ -164,6 +164,7 @@ export function Results({ experimentId }: { experimentId: string }) {
         }} />}
     </LocalAnalysisPanel>
   </div>;
+  const openHumanReference = () => navigate({ name: "validation", experimentId: experiment.id });
   if (!metrics) {
     return (
       <div className="page results-page">
@@ -177,7 +178,10 @@ export function Results({ experimentId }: { experimentId: string }) {
         </div>}
         {resultView === "summary" && <div role="tabpanel" id="oft-result-summary-panel" aria-labelledby="oft-result-summary-tab">{summary}</div>}
         {resultView === "video" && <ExperimentVideos experiment={experiment}/>}
-        {resultView !== "behavior" && resultView !== "runs" && resultView !== "trajectory" && resultView !== "summary" && resultView !== "video" && <section className="panel results-empty-state"><p>Selecione uma execução concluída na aba Análise ou em Ocupação por zona, na aba Trajetória.</p><Button onClick={()=>setResultView("runs")}>Abrir análise</Button></section>}
+        {resultView === "exports" && <div role="tabpanel" id="oft-result-exports-panel" aria-labelledby="oft-result-exports-tab">
+          <section className="panel results-empty-state"><Button variant="secondary" onClick={openHumanReference}>Referência humana</Button></section>
+        </div>}
+        {resultView === "details" && <section className="panel results-empty-state"><p>Selecione uma execução concluída na aba Análise ou em Ocupação por zona, na aba Trajetória.</p><Button onClick={()=>setResultView("runs")}>Abrir análise</Button></section>}
         {analysis.loadingResult && <p role="status">Carregando resultado salvo…</p>}
       </div>
     );
@@ -250,7 +254,7 @@ export function Results({ experimentId }: { experimentId: string }) {
             {rawSamples.some(sample=>sample.wistarLab) && <Button size="sm" variant="secondary" onClick={()=>downloadText("wistar_lab_anatomia.jsonl",
               rawSamples.flatMap(sample=>sample.wistarLab ? [JSON.stringify({...sample.wistarLab,
                 runId:experiment.trackingSelection?.jobId,videoSha256:experiment.video.sha256})] : []).join("\n")+"\n", "application/x-ndjson")}>Anatomia Wistar Lab</Button>}
-            <Button size="sm" variant="secondary" onClick={() => navigate({ name: "validation", experimentId: experiment.id })}>Referência humana</Button>
+            <Button size="sm" variant="secondary" onClick={openHumanReference}>Referência humana</Button>
             {rawSamples.some(sample => sample.features) && <Button size="sm" variant="secondary" onClick={() => downloadText("motion_features.jsonl",
               rawSamples.map(sample => JSON.stringify({ frameIndex: sample.frameIndex, timestampSec: sample.timestampSec,
                 source: sample.source, status: sample.status, reason: sample.reason, features: sample.features ?? null,
