@@ -7,8 +7,10 @@ const authors = [
   { name: "Fermina Francesca Alves Vargas", role: "Coautora, contribuição com dados de pesquisa" },
 ];
 
-export function ProjectCredits({ children }: {
+export function ProjectCredits({ children, showAuthorRoles = true, showYuriAcknowledgment = true }: {
   children?: ReactNode;
+  showAuthorRoles?: boolean;
+  showYuriAcknowledgment?: boolean;
 }) {
   return <div className="project-credits">
     <section className="project-authorship" aria-labelledby="project-authors-title">
@@ -16,7 +18,7 @@ export function ProjectCredits({ children }: {
       <ol className="project-credit-list" role="list">
         {authors.map(({ name, role }) => <li key={name}>
           <p>{name}</p>
-          <span>{t(role)}</span>
+          {showAuthorRoles && <span>{t(role)}</span>}
         </li>)}
       </ol>
     </section>
@@ -33,12 +35,12 @@ export function ProjectCredits({ children }: {
             <p>Neurocell</p>
             <span>{t("Coordenado pela Profa. Izabel Cristina Custodio de Souza.")}</span>
           </li>
-          <li className="project-credit-contribution">
+          {showYuriAcknowledgment && <li className="project-credit-contribution">
             <p>Yuri Beno, PhD{" · "}
               <a className="project-credit-affiliation" href="https://www.linkedin.com/school/11894/" target="_blank" rel="noopener noreferrer">La Trobe University</a>
             </p>
             <span>{t("Por explorar a fundo a análise comportamental em vídeo e compartilhar os fundamentos matemáticos que ajudaram a desenvolver este aplicativo.")}</span>
-          </li>
+          </li>}
         </ul>
         {children}
       </div>

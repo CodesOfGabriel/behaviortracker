@@ -13,12 +13,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(page.getByRole("heading", { name: "Software para pesquisa" })).toBeVisible();
     await expect(page.locator(".download-release")).toContainText("Versão para download 9.8.7");
     const authors = page.getByRole("region", { name: "Autoria" }).getByRole("listitem");
-    await expect(authors).toContainText(["Gabriel Silva Santos", "Thiago Alves Vargas", "Fermina Francesca Alves Vargas"]);
+    await expect(authors).toHaveText(["Gabriel Silva Santos", "Thiago Alves Vargas", "Fermina Francesca Alves Vargas"]);
     const acknowledgements = page.getByRole("region", { name: "Agradecimentos" });
-    await expect(acknowledgements.getByRole("listitem")).toContainText(["Bruna Ferrari Deniz", "Izabel Cristina Custodio de Souza", "Yuri Beno, PhD"]);
+    await expect(acknowledgements.getByRole("listitem")).toHaveText([/Bruna Ferrari Deniz/, /Izabel Cristina Custodio de Souza/]);
     const citation = page.getByRole("region", { name: "Publicação científica" });
     await expect(citation).toContainText("Versão científica arquivada: 0.1.7");
-    await expect(citation).toContainText("Santos, Gabriel Silva; Vargas, Thiago Alves. (2026).");
+    await expect(citation).toContainText("Santos, Gabriel Silva; Vargas, Thiago Alves; Alves Vargas, Fermina Francesca. (2026).");
     await expect(citation.getByRole("link", { name: "https://doi.org/10.5281/zenodo.24612625" })).toHaveAttribute("href", "https://doi.org/10.5281/zenodo.24612625");
     await expect(citation).not.toContainText("validação científica independente");
     await expect(citation.locator("time")).toHaveAttribute("datetime", "2026-11-27");

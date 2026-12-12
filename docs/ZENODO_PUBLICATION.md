@@ -11,7 +11,7 @@ Published edition: **0.1.7 software source release**, **2026-11-27**.
 
 Final scientific reference:
 
-> Santos, Gabriel Silva; Vargas, Thiago Alves. (2026). *Behavior Tracker: An Open-Source Computational Platform for Automated Behavioral Analysis in Rodent Experiments* (Version 0.1.7) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24612625
+> Santos, Gabriel Silva; Vargas, Thiago Alves; Alves Vargas, Fermina Francesca. (2026). *Behavior Tracker: An Open-Source Computational Platform for Automated Behavioral Analysis in Rodent Experiments* (Version 0.1.7) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24612625
 
 The public DOI resolves to the deposited source. The version DOI identifies this
 edition, not a dataset, pretrained model or journal article. The GitHub–Zenodo

@@ -114,7 +114,7 @@ export function DownloadPage() {
         </Card>
       </div>
       <p className="download-release"><span>{t("Versão para download ")}{release.version}</span><span aria-hidden="true">·</span><a href={release.releaseUrl} target="_blank" rel="noopener noreferrer">{t("Notas da versão")}</a></p>
-      <ProjectCredits>
+      <ProjectCredits showAuthorRoles={false} showYuriAcknowledgment={false}>
         <div className="download-institutions" role="group" aria-label={t("Instituições")}>
           <span className="download-institution download-institution-ufpel"><img src="/ufpel.png" alt="Universidade Federal de Pelotas (UFPel)" width="72" height="72" /></span>
           <span className="download-institution"><img src="/neurocell.png" alt="NeuroCell" width="168" height="56" /></span>

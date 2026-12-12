@@ -859,7 +859,7 @@ A documentação modular está em [MODEL_CARD.md](docs/research/MODEL_CARD.md), 
 
 Referência científica definitiva da versão arquivada, publicada em **27 de novembro de 2026**:
 
-> Santos, Gabriel Silva; Vargas, Thiago Alves. (2026). *Behavior Tracker: An Open-Source Computational Platform for Automated Behavioral Analysis in Rodent Experiments* (Version 0.1.7) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24612625
+> Santos, Gabriel Silva; Vargas, Thiago Alves; Alves Vargas, Fermina Francesca. (2026). *Behavior Tracker: An Open-Source Computational Platform for Automated Behavioral Analysis in Rodent Experiments* (Version 0.1.7) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24612625
 
 A data acima corresponde à release no GitHub em 27/11/2026. O campo `publication_date` do registro Zenodo informa 28/11/2026. Veja a [documentação de publicação](docs/ZENODO_PUBLICATION.md).
 

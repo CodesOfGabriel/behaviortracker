@@ -1132,17 +1132,16 @@ body, .tracking-page { background: #090a0b; }
 .download-page .project-credit-list { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .download-page .project-credit-list li { color: #a5afba; font-size: 13px; line-height: 1.5; }
 .download-page .project-credit-list p { display: inline; margin: 0; color: #e0e5eb; font: inherit; font-weight: 600; }
-.download-page .project-credit-list p::after { content: " · "; color: #a5afba; white-space: pre; }
+.download-page .project-acknowledgements .project-credit-list p::after { content: " · "; color: #a5afba; white-space: pre; }
 .download-page .project-credit-list span { display: inline; color: inherit; font: inherit; }
-.download-page .project-credit-affiliation { text-decoration: underline; }
 .download-release { flex-wrap: wrap; }
-.download-institutions { display: flex; align-items: center; justify-content: space-between; gap: 14px; max-width: 260px; margin-top: 14px; }
-.download-institution { display: grid; place-items: center; width: 88px; height: 42px; overflow: hidden; opacity: .72; }
+.download-institutions { display: flex; align-items: center; justify-content: space-between; gap: 14px; max-width: 388px; margin-top: 14px; }
+.download-institution { display: grid; place-items: center; width: 148px; height: 64px; overflow: hidden; opacity: .86; }
 .download-institution img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-.download-institution-ufpel { width: 42px; }
+.download-institution-ufpel { width: 64px; }
 /* The NeuroLab source has generous transparent margins around the wordmark. */
 .download-institution-neurolab { position: relative; }
-.download-institution-neurolab img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 112px; height: 112px; max-width: none; max-height: none; filter: grayscale(1); }
+.download-institution-neurolab img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 122%; height: auto; max-width: none; max-height: none; filter: grayscale(1); }
 .download-footer { min-height: 76px; border-top: 1px solid #ffffff10; color: #a0aab5; font-size: 12px; }
 .download-footer nav { display: flex; gap: 24px; }
 .download-skip { position: fixed; left: 20px; top: 16px; z-index: 10; padding: 10px 16px; border-radius: 8px; background: #303b48; transform: translateY(-150%); }

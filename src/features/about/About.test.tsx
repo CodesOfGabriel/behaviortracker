@@ -29,7 +29,7 @@ it("shows the running version, project credits and archived software citation on
   expect(within(acknowledgements).queryByText(/Laboratório colaborador de/)).toBeNull();
   const citation = screen.getByRole("region", { name: "Publicação científica" });
   expect(citation.textContent).toContain("Versão científica arquivada: 0.1.7");
-  expect(citation.textContent).toContain("Santos, Gabriel Silva; Vargas, Thiago Alves. (2026).");
+  expect(citation.textContent).toContain("Santos, Gabriel Silva; Vargas, Thiago Alves; Alves Vargas, Fermina Francesca. (2026).");
   expect(citation.querySelector("time")?.dateTime).toBe("2026-11-27");
   expect(within(citation).getByRole("link", { name: "https://doi.org/10.5281/zenodo.24612625" }).getAttribute("href"))
     .toBe("https://doi.org/10.5281/zenodo.24612625");
