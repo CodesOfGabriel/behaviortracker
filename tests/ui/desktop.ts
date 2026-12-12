@@ -136,7 +136,7 @@ export async function prepareDesktop(page: Page, scenario: Scenario | VideoDraft
           message: "Vídeo otimizado para análise", policyVersion: "quality-upload-4", pixelVerified: true, frameCount: 50,
         };
         case "get_verified_validation_video":
-          return results?.cachedValidationExperiments?.includes(String(args.experimentId)) ? video : null;
+          return results?.cachedValidationExperiments?.includes(String(args.experimentId)) ? videoFixtureUrl(String(args.experimentId)) : null;
         case "cancel_validation_video_hash":
           pendingVideoHashes.delete(String(args.id)); return null;
         case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false,
@@ -246,18 +246,19 @@ export async function prepareDesktop(page: Page, scenario: Scenario | VideoDraft
           throw new Error(`Unexpected desktop command in test: ${command}`);
       }
     };
-    const galleryVideos = new Map<string, string>();
-    const convertFileSrc = (path: string) => {
-      if (scenario !== "video-gallery" || !path.startsWith("/results/")) return path;
-      if (!path.endsWith(".mp4")) return "/gallery-test-poster.jpg";
-
-      let url = galleryVideos.get(path);
+    const videoUrls = new Map<string, string>();
+    const videoFixtureUrl = (key: string) => {
+      let url = videoUrls.get(key);
       if (!url) {
         const bytes = Uint8Array.from(atob(video.slice(video.indexOf(",") + 1)), char => char.charCodeAt(0));
         url = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
-        galleryVideos.set(path, url);
+        videoUrls.set(key, url);
       }
       return url;
+    };
+    const convertFileSrc = (path: string) => {
+      if (scenario !== "video-gallery" || !path.startsWith("/results/")) return path;
+      return path.endsWith(".mp4") ? videoFixtureUrl(path) : "/gallery-test-poster.jpg";
     };
     Object.assign(window, {
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },

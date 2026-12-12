@@ -1,7 +1,7 @@
 import { t } from "../../i18n";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { downloadText } from "../../lib/csv";
 import { buildReferenceCollection, humanReferenceCsv, parseValidationPilot, referenceAnnotationScope, referenceCollectionRecordings,
@@ -153,13 +153,18 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
     if (recording?.animalId) setAnimalId(recording.animalId);
     else if (anatomyPlan) setAnimalId("");
   }, [recording?.videoSha256, recording?.animalId, anatomyPlan]);
-  useEffect(() => {
-    if (seekTime === undefined || !videoRef.current) return;
+  useLayoutEffect(() => {
+    const video = videoRef.current;
     seekRevision.current += 1;
     setFrameConfirmed(false);
-    videoRef.current.pause();
-    videoRef.current.currentTime = seekTime;
-  }, [current?.frameIndex, seekTime, videoUrl, recording, mode]);
+    if (seekTime === undefined || !video || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    video.pause();
+    if (!video.seeking && Math.abs(video.currentTime - seekTime) <= timestampTolerance) {
+      confirmPresentedFrame();
+      return;
+    }
+    video.currentTime = seekTime;
+  }, [current?.frameIndex, seekTime, videoUrl, recording, mode, timestampTolerance]);
 
   useEffect(() => {
     setRowsReady(false);
@@ -230,13 +235,15 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
       setFrameConfirmed(false); setMessage(t("Dimensões do vídeo não correspondem ao manifesto.")); return;
     }
     if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-      && Math.abs(video.currentTime - seekTime) <= timestampTolerance) {
+      && (Math.abs(video.currentTime - seekTime) <= timestampTolerance
+        || Math.abs(video.currentTime - current.timestampSec) <= timestampTolerance)) {
       setFrameConfirmed(true);
     } else if (video.requestVideoFrameCallback) {
       video.requestVideoFrameCallback((_now, metadata) => {
-        if (revision === seekRevision.current) setFrameConfirmed(Math.abs(metadata.mediaTime - current.timestampSec) <= timestampTolerance);
+        if (video === videoRef.current && revision === seekRevision.current && !video.seeking
+          && Math.abs(metadata.mediaTime - current.timestampSec) <= timestampTolerance) setFrameConfirmed(true);
       });
-    } else if (revision === seekRevision.current) setFrameConfirmed(Math.abs(video.currentTime - seekTime) <= timestampTolerance);
+    }
   }
 
   function placePoint(event: PointerEvent<SVGSVGElement>) {
@@ -385,9 +392,9 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
           <span>Frame {current?.frameIndex ?? "—"} · {current?.timestampSec.toFixed(3) ?? "—"} s · {framePosition + 1}/{frames.length}</span>
         </div>
         <div className="validation-video-stage" style={{ aspectRatio: `${recording.width} / ${recording.height}` }}>
-          {videoUrl && <video ref={videoRef} src={videoUrl} playsInline muted
+          {videoUrl && <video key={recording.videoSha256} ref={videoRef} src={videoUrl} preload="auto" playsInline muted
             onLoadedMetadata={event => { event.currentTarget.currentTime = seekTime ?? 0; }}
-            onLoadedData={confirmPresentedFrame} onSeeked={confirmPresentedFrame}
+            onLoadedData={confirmPresentedFrame} onCanPlay={confirmPresentedFrame} onSeeked={confirmPresentedFrame}
             onError={() => { setFrameConfirmed(false); setMessage(t("Não foi possível reproduzir o original neste dispositivo.")); }} />}
           <svg ref={overlayRef} viewBox={`0 0 ${recording.width} ${recording.height}`}
             preserveAspectRatio="xMidYMid meet" onPointerDown={placePoint} aria-label={t("Marcar ponto de referência humana")}>

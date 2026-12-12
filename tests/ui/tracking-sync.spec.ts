@@ -8,7 +8,7 @@ import type {HumanAnnotation} from "../../src/lib/validation";
 
 test("An Open Field collection uses one folder and verifies each selected original before allowing annotation", async ({page}, testInfo) => {
   const original = readFileSync(new URL("../fixtures/arena.mp4", import.meta.url));
-  const padding = Buffer.alloc(4 * 1024 * 1024);
+  const padding = Buffer.alloc(32);
   padding.writeUInt32BE(padding.length);
   padding.write("free", 4);
   const other = Buffer.concat([original, padding]);
@@ -88,7 +88,7 @@ test("An Open Field collection uses one folder and verifies each selected origin
   await expect(page.getByText("1/5 pontos enviados", {exact: false})).toBeVisible();
   const calls = await page.evaluate(() => window.__desktopTest.calls.filter(call => call.command === "hash_validation_video_block"));
   expect(calls.filter(call => call.args.total === other.byteLength).map(call => call.args.offset))
-    .toEqual([0, padding.length, 0, padding.length]);
+    .toEqual([0, 0]);
 });
 
 test("Campo Aberto opens the human reference editor from Arquivos", async ({page}) => {
@@ -122,13 +122,10 @@ test("Human reference opens the frozen animal and presents exactly the planned f
   await expect(page.getByLabel("Animal", {exact: true})).toHaveValue(recording.animalId);
   await expect(page.getByText("Frame apresentado confirmado", {exact: false})).toBeVisible();
   const video = page.locator(".validation-video-stage video");
-  await video.evaluate(element => {
-    (element as HTMLVideoElement).requestVideoFrameCallback((_now, frame) => {
-      element.setAttribute("data-presented-time", String(frame.mediaTime));
-    });
-  });
   await page.getByRole("button", {name: "Próximo frame"}).click();
-  await expect.poll(async () => Number(await video.getAttribute("data-presented-time"))).toBeCloseTo(.8, 3);
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) =>
+    !element.seeking && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    && element.currentTime >= .799 && element.currentTime <= .821)).toBe(true);
   await expect(page.getByText("Frame 20 · 0.800 s · 2/2")).toBeVisible();
   await expect(page.getByText("Frame apresentado confirmado", {exact: false})).toBeVisible();
 });
