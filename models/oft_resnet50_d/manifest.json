@@ -12,11 +12,13 @@
   "threshold": 0.6,
   "format": "onnx",
   "runtimeVersion": "1.24.3",
-  "distribution": "Automatic setup from the certified desktop model pack.",
+  "distribution": "Verified first-run download, with support for a bundled model pack.",
+  "releaseTag": "models-oft-resnet50-d-2026.12.05",
   "files": {
     "pose.onnx": {
       "sha256": "359eea98a09b85f8ad166bc46be1dfc44bdb8e1a4a21f99bd009cf7cc8be19ab",
-      "sizeBytes": 94357617
+      "sizeBytes": 94357617,
+      "url": "https://github.com/CodesOfGabriel/behaviortracker/releases/download/models-oft-resnet50-d-2026.12.05/pose.onnx"
     }
   },
   "parity": {

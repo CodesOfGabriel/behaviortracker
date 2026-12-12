@@ -331,23 +331,23 @@ fn prepare_resnet(app: &AppHandle, learned_localizer: bool, progress: &dyn Fn(Va
     progress(json!({"phase":"weights"}));
     let cache = oft_resnet_d_directory(app)?;
     if !have_pose {
-        let source = oft_resnet_d_resource(app, "pose.onnx")?;
+        let source = oft_resnet_d_resource(app, "pose.onnx").unwrap_or_default();
         let result = background_command(python(app)?).current_dir(&tools)
             .args(["-c", "import sys; from oft_resnet50_d import install; install(*sys.argv[1:])"])
             .arg(tools.join("manifest.json")).arg(&cache).arg(source)
             .output().map_err(|_| "Não foi possível importar ResNet-50 D.")?;
         if !result.status.success() || !oft_resnet_d_cached(app)? {
-            return Err("O modelo ResNet-50 D certificado está indisponível. Confira a instalação do aplicativo.".into());
+            return Err("Não foi possível preparar o modelo ResNet-50 D certificado. Confira a conexão e tente novamente.".into());
         }
     }
     if install_localizer {
-        let source = oft_resnet_d_resource(app, "localizer.onnx")?;
+        let source = oft_resnet_d_resource(app, "localizer.onnx").unwrap_or_default();
         let result = background_command(python(app)?).current_dir(&tools)
             .args(["-c", "import sys; from oft_resnet50_d import install_localizer; install_localizer(*sys.argv[1:])"])
             .arg(source).arg(cache.join("localizer.onnx")).arg(tools.join("landmark-region.json"))
             .output().map_err(|_| "Não foi possível importar o localizador de Campo Aberto.")?;
         if !result.status.success() || !oft_landmark_region_cached(app, &pin)? {
-            return Err("O localizador de Campo Aberto certificado está indisponível. Confira a instalação do aplicativo.".into());
+            return Err("Não foi possível preparar o localizador de Campo Aberto certificado. Confira a conexão e tente novamente.".into());
         }
     }
     install_wistar_lab_runtime(app, progress)

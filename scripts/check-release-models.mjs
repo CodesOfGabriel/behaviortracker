@@ -12,6 +12,19 @@ const digest = async file => {
   return hash.digest("hex");
 };
 
+async function verifyRemote(filename, pin) {
+  const response = await fetch(pin.url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${filename}`);
+  const hash = createHash("sha256");
+  let received = 0;
+  for await (const block of response.body) {
+    received += block.length;
+    if (received > pin.sizeBytes) throw new Error(`Tamanho remoto excedido: ${filename}`);
+    hash.update(block);
+  }
+  if (received !== pin.sizeBytes || hash.digest("hex") !== pin.sha256) throw new Error(`Integridade remota inválida: ${filename}`);
+}
+
 try {
   if (!["--installer", "--local", "--remote"].includes(mode)) throw new Error("Modo esperado: --installer, --local ou --remote");
   const manifest = JSON.parse(readFileSync(path.join(directory, "manifest.json"), "utf8"));
@@ -29,18 +42,7 @@ try {
       const file = path.join(directory, filename);
       if (statSync(file).size !== expected.sizeBytes || await digest(file) !== expected.sha256) throw new Error(`Integridade local inválida: ${filename}`);
     }
-    if (mode === "--remote" && expected.url) {
-      // Streaming avoids holding checkpoints in memory and never writes to the source tree.
-      const response = await fetch(expected.url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${filename}`);
-      const hash = createHash("sha256"); let received = 0;
-      for await (const block of response.body) {
-        received += block.length;
-        if (received > expected.sizeBytes) throw new Error(`Tamanho remoto excedido: ${filename}`);
-        hash.update(block);
-      }
-      if (received !== expected.sizeBytes || hash.digest("hex") !== expected.sha256) throw new Error(`Integridade remota inválida: ${filename}`);
-    }
+    if (mode === "--remote" && expected.url) await verifyRemote(filename, expected);
   }
   const resources = Object.entries(config.bundle.resources);
   if (resources.some(([source, target]) => /\.(pth|pt|onnx)$/i.test(source) || /\.(pth|pt|onnx)$/i.test(target))) throw new Error("Checkpoint incluído no instalador");
@@ -53,6 +55,17 @@ try {
   }
   for (const filename of ["pytorch_config.yaml", "manifest.json"]) {
     if (!resources.some(([source]) => source.endsWith(`/wistar_df_v2/${filename}`))) throw new Error(`Recurso pequeno ausente: ${filename}`);
+  }
+  const resnetTag = "models-oft-resnet50-d-2026.12.05";
+  for (const [manifestName, filename] of [["manifest.json", "pose.onnx"], ["landmark-region.json", "localizer.onnx"]]) {
+    const manifest = JSON.parse(readFileSync(path.join(root, "models", "oft_resnet50_d", manifestName), "utf8"));
+    const pin = manifest.files[filename];
+    if (manifest.releaseTag !== resnetTag || !pin || !/^[a-f0-9]{64}$/.test(pin.sha256)
+      || !Number.isSafeInteger(pin.sizeBytes) || pin.sizeBytes <= 0
+      || pin.url !== `https://github.com/CodesOfGabriel/behaviortracker/releases/download/${resnetTag}/${filename}`) {
+      throw new Error(`Registro ResNet-50 D incompatível: ${filename}`);
+    }
+    if (mode === "--remote") await verifyRemote(filename, pin);
   }
   console.log(`Model Delivery v2 validado (${mode}); instalador sem checkpoints.`);
 } catch (error) {

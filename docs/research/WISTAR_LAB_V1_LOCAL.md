@@ -1,6 +1,6 @@
 # Wistar Lab V1 no processamento local
 
-O **Wistar Lab V1 — Experimental** é um método local opcional para Labirinto Radial. Ele usa o DeepLabCut ResNet-50 da variante C congelada. Em novas análises locais de Campo Aberto, selecione **Máquina local** e clique em **Analisar** para executar o **ResNet-50 D com localizador aprendido**. A fila prepara o ambiente e carrega os pesos certificados do cache ou do pacote de modelos do instalador. A validação científica em sessões independentes está pendente.
+O **Wistar Lab V1 — Experimental** é um método local opcional para Labirinto Radial. Ele usa o DeepLabCut ResNet-50 da variante C congelada. Em novas análises locais de Campo Aberto, selecione **Máquina local** e clique em **Analisar** para executar o **ResNet-50 D com localizador aprendido**. Na primeira análise, o aplicativo baixa os dois modelos ONNX, verifica o tamanho e o SHA-256 e guarda os arquivos no cache para reutilização. A validação científica em sessões independentes está pendente. [Release dos pesos](https://github.com/CodesOfGabriel/behaviortracker/releases/tag/models-oft-resnet50-d-2026.12.05)
 
 O [histórico experimental e evidências](WISTAR_LAB_V1_EVIDENCIAS.md) reúne os testes de recorte, treinamento, pose, hardware e recuperação de orientação, com denominadores e referências científicas.
 

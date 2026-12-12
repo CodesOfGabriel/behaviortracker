@@ -134,7 +134,7 @@ test("Human reference opens the frozen animal and presents exactly the planned f
 });
 
 test("One validation plan opens cached originals and skips points already submitted", async ({page}) => {
-  const first = {...experimentFixture(), trackingSelection: undefined};
+  const first = experimentFixture();
   const second = {...experimentFixture(), id: "another-open-field", title: "Outra gravação",
     trackingSelection: undefined, video: {...first.video, sha256: "b".repeat(64), filename: "another.mp4"}};
   const recordings = [first, second].map((item, i) => ({

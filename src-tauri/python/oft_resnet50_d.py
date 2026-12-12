@@ -9,7 +9,7 @@ from time import perf_counter
 import cv2 as cv
 import numpy as np
 
-from model_delivery import install_small_config, verified
+from model_delivery import fetch_model, install_small_config, verified
 
 MODEL_ID = "oft_resnet50_d"
 POINTS = "nose", "head_midpoint", "neck", "mid_back", "tail_base"
@@ -29,16 +29,22 @@ def load_manifest(path):
     return manifest
 
 
+def install_model(source, target, pin):
+    size, digest = pin["sizeBytes"], pin["sha256"]
+    if verified(target, size, digest):
+        return
+    if source and verified(source, size, digest):
+        install_small_config(Path(source).read_bytes(), target, size, digest)
+    else:
+        fetch_model(pin["url"], target, size, digest)
+
+
 def install(manifest_path, cache, source):
     manifest = load_manifest(manifest_path)
     pin = manifest["files"]["pose.onnx"]
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
-    target = cache/"pose.onnx"
-    if not verified(target, pin["sizeBytes"], pin["sha256"]):
-        if not source or not verified(source, pin["sizeBytes"], pin["sha256"]):
-            raise ValueError("O aplicativo não encontrou o modelo ResNet-50 D certificado.")
-        install_small_config(Path(source).read_bytes(), target, pin["sizeBytes"], pin["sha256"])
+    install_model(source, cache/"pose.onnx", pin)
     data = Path(manifest_path).read_bytes()
     from hashlib import sha256
     install_small_config(data, cache/"manifest.json", len(data), sha256(data).hexdigest())
@@ -46,9 +52,7 @@ def install(manifest_path, cache, source):
 
 def install_localizer(source, target, manifest_path):
     pin = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["files"]["localizer.onnx"]
-    if not verified(source, pin["sizeBytes"], pin["sha256"]):
-        raise ValueError("O aplicativo não encontrou o localizador certificado.")
-    install_small_config(Path(source).read_bytes(), target, pin["sizeBytes"], pin["sha256"])
+    install_model(source, target, pin)
 
 
 def native_crop(image, box):
