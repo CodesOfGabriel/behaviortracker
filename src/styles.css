@@ -1122,15 +1122,27 @@ body, .tracking-page { background: #090a0b; }
 .software-citation blockquote p { margin: 0; overflow-wrap: anywhere; }
 .software-citation a, .download-page .software-citation a { color: #b7c8d8; text-decoration: underline; text-underline-offset: 3px; }
 .download-page .software-citation { margin-top: 28px; }
-.download-page .project-credits { margin: 28px auto 0; }
+.download-page .project-credits {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 20px clamp(24px, 5vw, 64px); margin-top: 28px; padding-top: 20px;
+  border-top: 1px solid #ffffff1a;
+}
+.download-page :is(.project-authorship, .project-acknowledgements) { display: block; min-width: 0; padding: 0; }
+.download-page .project-credits h2 { margin-bottom: 8px; color: #e0e5eb; font-size: 13px; font-weight: 650; }
+.download-page .project-credit-list { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.download-page .project-credit-list li { color: #a5afba; font-size: 13px; line-height: 1.5; }
+.download-page .project-credit-list p { display: inline; margin: 0; color: #e0e5eb; font: inherit; font-weight: 600; }
+.download-page .project-credit-list p::after { content: " · "; color: #a5afba; white-space: pre; }
+.download-page .project-credit-list span { display: inline; color: inherit; font: inherit; }
+.download-page .project-credit-affiliation { text-decoration: underline; }
 .download-release { flex-wrap: wrap; }
-.download-institutions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 24px 40px; margin: 36px auto 0; }
-.download-institution { display: grid; place-items: center; width: 168px; height: 72px; overflow: hidden; opacity: .72; }
+.download-institutions { display: flex; align-items: center; justify-content: space-between; gap: 14px; max-width: 260px; margin-top: 14px; }
+.download-institution { display: grid; place-items: center; width: 88px; height: 42px; overflow: hidden; opacity: .72; }
 .download-institution img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-.download-institution-ufpel { width: 72px; }
+.download-institution-ufpel { width: 42px; }
 /* The NeuroLab source has generous transparent margins around the wordmark. */
 .download-institution-neurolab { position: relative; }
-.download-institution-neurolab img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 192px; height: 192px; max-width: none; max-height: none; filter: grayscale(1); }
+.download-institution-neurolab img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 112px; height: 112px; max-width: none; max-height: none; filter: grayscale(1); }
 .download-footer { min-height: 76px; border-top: 1px solid #ffffff10; color: #a0aab5; font-size: 12px; }
 .download-footer nav { display: flex; gap: 24px; }
 .download-skip { position: fixed; left: 20px; top: 16px; z-index: 10; padding: 10px 16px; border-radius: 8px; background: #303b48; transform: translateY(-150%); }
@@ -1144,10 +1156,7 @@ body, .tracking-page { background: #090a0b; }
   .download-button > span { display: none; }
 }
 @media (max-width: 900px) {
-  .download-institutions { gap: 20px 28px; }
-  .download-institution { width: 140px; height: 60px; }
-  .download-institution-ufpel { width: 60px; }
-  .download-institution-neurolab img { width: 160px; height: 160px; }
+  .download-page .project-credits { grid-template-columns: 1fr; }
   .download-header { min-height: 80px; }
   .download-brand { font-size: 15px; gap: 8px; }
   .download-brand img { width: 32px; height: 32px; }
@@ -1164,10 +1173,6 @@ body, .tracking-page { background: #090a0b; }
   .download-footer { flex-direction: column; justify-content: center; gap: 12px; padding: 22px 0; text-align: center; }
 }
 @media (max-width: 350px) {
-  .download-institutions { gap: 18px; }
-  .download-institution { width: 120px; height: 56px; }
-  .download-institution-ufpel { width: 56px; }
-  .download-institution-neurolab img { width: 152px; height: 152px; }
   .download-button > span { display: none; }
 }
 
