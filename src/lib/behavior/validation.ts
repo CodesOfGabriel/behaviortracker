@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { BehaviorAnnotation, ProposalReviewState, RearingTag } from "./types";
 
 // The saved human peak is authoritative, including edits/undo made outside the detector.
@@ -31,7 +32,7 @@ export function peaksCsv(events: BehaviorAnnotation[], videoId: string) {
 }
 export function intervalError(start: number, end: number, duration: number) {
   return !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration + .001
-    ? "Marque um início e um fim dentro do vídeo, com fim posterior ao início." : null;
+    ? t("Marque um início e um fim dentro do vídeo, com fim posterior ao início.") : null;
 }
 export function annotationOverlap(events: BehaviorAnnotation[], start: number, end: number) {
   return activeAnnotations(events).some(e => Math.max(start, e.startSec!) < Math.min(end, e.endSec!));

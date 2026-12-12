@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { chartIndicatorIds, type ChartVideo, type Metric, type Protocol } from "./summary-data";
 
 export type Observation = { key: string; video: ChartVideo; subject: string; animalId?: string; values: Map<string, number> };
@@ -10,7 +11,7 @@ export function plotData(protocol: Protocol, videos: ChartVideo[]) {
     const values = new Map<string, number>();
     for (const { id, label, unit, value } of row.metrics) {
       if (!allowed.has(id) || value === null || !Number.isFinite(value)) continue;
-      indicators.set(id, { id, label, unit });
+      indicators.set(id, { id, label: t(label), unit: t(unit) });
       values.set(id, value);
     }
     return { key: `${video.experimentId}:${index}`, video, subject: row.subject, animalId: row.animalId, values };
@@ -25,7 +26,7 @@ export function groupedValues(observations: Observation[], indicator: string, gr
     if (value === undefined) continue;
     const { video } = observation;
     const key = grouping === "group" ? video.group : grouping === "video" ? video.experimentId : "all";
-    const label = grouping === "group" ? video.group : grouping === "video" ? video.title : "Todos";
+    const label = grouping === "group" ? (video.group === "Sem grupo" ? t(video.group) : video.group) : grouping === "video" ? video.title : t("Todos");
     let group = groups.get(key);
     if (!group) groups.set(key, group = { label, points: [] });
     group.points.push({ observation, value });
@@ -55,7 +56,7 @@ function csvCell(value: string | number | undefined) {
 
 export function summaryCsv(observations: Observation[], indicators: Indicator[]) {
   return [
-    ["Experimento", "Arquivo", "ID do experimento", "Sujeito", "ID do animal", "Grupo", "Motor", "Execução",
+    [...["Experimento", "Arquivo", "ID do experimento", "Sujeito", "ID do animal", "Grupo", "Motor", "Execução"].map(label => t(label)),
       ...indicators.map(item => `${item.label} (${item.unit})`)],
     ...observations.map(({ video, subject, animalId, values }) => [video.title, video.filename, video.experimentId,
       subject, animalId, video.group, video.selection?.engine, video.selection?.jobId, ...indicators.map(item => values.get(item.id))]),

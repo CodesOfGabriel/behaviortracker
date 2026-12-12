@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -26,12 +27,12 @@ export function RamRewardTimeline({ duration, moments, time, onSeek, selectedPot
   selectedPot?: ArmId;
   onSelect: (moment: RamRewardMoment) => void;
 }) {
-  return <EventTimeline label="Linha do tempo das recompensas" duration={duration} time={time} onSeek={onSeek}
+  return <EventTimeline label={t("Linha do tempo das recompensas")} duration={duration} time={time} onSeek={onSeek}
     seekLabel="Posição no vídeo das recompensas" legend={<span className="ram-reward-legend">
-      <span>Sugestão</span><span>Confirmada</span>
+      <span>{t("Sugestão")}</span><span>{t("Confirmada")}</span>
     </span>}>
     {moments.map(moment => {
-      const label = `Pote P${moment.potId} · ${moment.confirmed ? "Retirada confirmada" : "Sugestão de retirada"}`;
+      const label = t("Pote P{0} · {1}", moment.potId, moment.confirmed ? t("Retirada confirmada") : t("Sugestão de retirada"));
       const start = timelinePercent(moment.startSec, duration), end = timelinePercent(moment.endSec, duration);
       const interval = moment.confirmed ? formatRamEventTime(moment.endSec)
         : `${formatRamEventTime(moment.startSec)} – ${formatRamEventTime(moment.endSec)}`;
@@ -82,7 +83,7 @@ export function RamRewardVideoReview({ experiment, jobId, videoSha256, samples, 
   async function loadOriginal(file?: File) {
     const media = await stageLocalOriginal(experiment.id, { ...experiment.video, sha256: videoSha256 }, file, () => {});
     if (!media) return null;
-    if (media.originalSha256 !== videoSha256) throw new Error("O arquivo não corresponde ao vídeo desta execução.");
+    if (media.originalSha256 !== videoSha256) throw new Error(t("O arquivo não corresponde ao vídeo desta execução."));
     return loadStagedVideo(experiment.id, media.uploadId);
   }
 
@@ -127,19 +128,19 @@ export function RamRewardVideoReview({ experiment, jobId, videoSha256, samples, 
     updateRadialMazeExperiment(experiment.id, current => ({ rewardRemovals: [...(current.rewardRemovals ?? []), removal] }));
   }
 
-  return <section className="panel ram-reward-studio" aria-label="Revisar retirada de recompensa">
-    <h2>Retirada de recompensas</h2>
+  return <section className="panel ram-reward-studio" aria-label={t("Revisar retirada de recompensa")}>
+    <h2>{t("Retirada de recompensas")}</h2>
     <input ref={fileRef} type="file" className="sr-only" accept="video/*,.mov" onChange={event => void attach(event)}/>
     <div className="behavior-studio-grid">
     <div className="behavior-video-column">
-    {loading && <p role="status">Abrindo o vídeo original…</p>}
+    {loading && <p role="status">{t("Abrindo o vídeo original…")}</p>}
     {error && <p role="alert">{error}</p>}
-    {!loading && !videoUrl && <Button type="button" variant="secondary" onClick={() => fileRef.current?.click()}>Selecionar vídeo original</Button>}
+    {!loading && !videoUrl && <Button type="button" variant="secondary" onClick={() => fileRef.current?.click()}>{t("Selecionar vídeo original")}</Button>}
     {videoUrl && <>
       <div className="tracking-details-player">
-        <video ref={playerRef} src={videoUrl} controls playsInline preload="auto" aria-label="Vídeo original para revisar a recompensa"
+        <video ref={playerRef} src={videoUrl} controls playsInline preload="auto" aria-label={t("Vídeo original para revisar a recompensa")}
           onLoadedMetadata={() => seek(requestedTime.current)} onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
-          onError={() => { setError("Não foi possível reproduzir o vídeo original."); setVideoUrl(null); }}/>
+          onError={() => { setError(t("Não foi possível reproduzir o vídeo original.")); setVideoUrl(null); }}/>
         <svg viewBox={`0 0 ${experiment.video.width} ${experiment.video.height}`} aria-hidden="true">
           <g transform={arenaVideoTransform(sample)}>
           {baited.map(arm => <g key={arm.id}>
@@ -154,39 +155,39 @@ export function RamRewardVideoReview({ experiment, jobId, videoSha256, samples, 
       selectedPot={selectedPot?.id} onSelect={selectMoment}/>
     {videoUrl && <>
       <div className="ram-reward-review-controls">
-        <SelectMenu label="Pote da retirada" value={pot} onChange={setPot} options={baited.map(arm => ({ value: String(arm.id), label: `Pote P${arm.id}` }))}/>
+        <SelectMenu label={t("Pote da retirada")} value={pot} onChange={setPot} options={baited.map(arm => ({ value: String(arm.id), label: t("Pote P{0}", arm.id) }))}/>
         <div className="results-actions">
-          <Button type="button" size="sm" variant="secondary" disabled={time == null || !paused} onClick={() => seek((time ?? 0) - .1)}>−0,1 s</Button>
-          <Button type="button" size="sm" variant="secondary" disabled={time == null || !paused} onClick={() => seek((time ?? 0) + .1)}>+0,1 s</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={time == null || !paused} onClick={() => seek((time ?? 0) - .1)}>{t("−0,1 s")}</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={time == null || !paused} onClick={() => seek((time ?? 0) + .1)}>{t("+0,1 s")}</Button>
         </div>
       </div>
-      <p>Momento no vídeo {time === null ? "—" : formatRamEventTime(time)}</p>
+      <p>{t("Momento no vídeo ")}{time === null ? "—" : formatRamEventTime(time)}</p>
     </>}
     </div>
-    <aside className="behavior-studio-sidebar ram-reward-proposals" aria-label="Sugestões e revisão das recompensas">
-      <h3>Sugestões automáticas</h3>
+    <aside className="behavior-studio-sidebar ram-reward-proposals" aria-label={t("Sugestões e revisão das recompensas")}>
+      <h3>{t("Sugestões automáticas")}</h3>
       {proposals.length ? <>
-        <div className="behavior-evidence-proposals" role="region" aria-label="Sugestões de retirada">
+        <div className="behavior-evidence-proposals" role="region" aria-label={t("Sugestões de retirada")}>
           {proposals.map(moment => <article key={moment.potId} className="behavior-proposal">
             <Button type="button" variant="secondary" className="behavior-proposal-card" aria-pressed={selectedPot?.id === moment.potId}
               onClick={() => selectMoment(moment)}>
-              <strong>Pote P{moment.potId}</strong>
+              <strong>{t("Pote P")}{moment.potId}</strong>
               <span>{formatRamEventTime(moment.startSec)} – {formatRamEventTime(moment.endSec)}</span>
             </Button>
           </article>)}
         </div>
-        {proposals.length > 1 && <nav className="behavior-proposal-navigation" aria-label="Navegar entre sugestões de retirada">
-          <Button type="button" size="sm" variant="secondary" aria-label="Sugestão anterior" disabled={proposalIndex < 1}
+        {proposals.length > 1 && <nav className="behavior-proposal-navigation" aria-label={t("Navegar entre sugestões de retirada")}>
+          <Button type="button" size="sm" variant="secondary" aria-label={t("Sugestão anterior")} disabled={proposalIndex < 1}
             onClick={() => selectMoment(proposals[proposalIndex - 1])}><ChevronLeft size={16}/></Button>
-          <output>{proposalIndex < 0 ? `${proposals.length} sugestões` : `${proposalIndex + 1} de ${proposals.length}`}</output>
-          <Button type="button" size="sm" variant="secondary" aria-label="Próxima sugestão" disabled={proposalIndex >= proposals.length - 1}
+          <output>{proposalIndex < 0 ? t("{0} sugestões", proposals.length) : `${proposalIndex + 1} de ${proposals.length}`}</output>
+          <Button type="button" size="sm" variant="secondary" aria-label={t("Próxima sugestão")} disabled={proposalIndex >= proposals.length - 1}
             onClick={() => selectMoment(proposals[proposalIndex + 1])}><ChevronRight size={16}/></Button>
         </nav>}
-      </> : <p role="status">{pending ? "Observando os potes no vídeo da execução salva…" : assessmentError ?? "Nenhuma sugestão automática para revisar."}</p>}
+      </> : <p role="status">{pending ? t("Observando os potes no vídeo da execução salva…") : assessmentError ?? t("Nenhuma sugestão automática para revisar.")}</p>}
       <div className="behavior-proposal-review">
-        {confirmed && <p role="status">Retirada confirmada em P{confirmed.potId} · {formatRamEventTime(confirmed.endSec)}</p>}
-        <p>Pause no quadro em que a recompensa sai do pote para confirmar a retirada.</p>
-        <Button type="button" disabled={time == null || !paused || !selectedPot} onClick={confirm}>Confirmar retirada neste quadro</Button>
+        {confirmed && <p role="status">{t("Retirada confirmada em P")}{confirmed.potId} · {formatRamEventTime(confirmed.endSec)}</p>}
+        <p>{t("Pause no quadro em que a recompensa sai do pote para confirmar a retirada.")}</p>
+        <Button type="button" disabled={time == null || !paused || !selectedPot} onClick={confirm}>{t("Confirmar retirada neste quadro")}</Button>
       </div>
     </aside>
     </div>

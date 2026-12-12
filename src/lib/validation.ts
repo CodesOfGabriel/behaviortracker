@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 export type ValidationFrame = { frameIndex: number; timestampSec: number; seekSec?: number; reviewCategory?: string };
 export type ValidationClip = { clipIndex: number; startFrame: number; endFrame: number; startSec: number; endSec: number; frames: ValidationFrame[]; reviewCategory?: string };
 export type ValidationRecording = {
@@ -41,16 +42,16 @@ export function buildReferenceCollection(recordings: ValidationRecording[], rows
       const time = targets.get(row.frameIndex);
       if (time === undefined || !Number.isFinite(row.timestampSec) || Math.abs(row.timestampSec - time) > .001) return false;
       const key = `${row.frameIndex}:${row.keypoint}`;
-      if (unique.has(key)) throw new Error(`${recording.filename} tem aprovações duplicadas no quadro ${row.frameIndex}.`);
+      if (unique.has(key)) throw new Error(t("{0} tem aprovações duplicadas no quadro {1}.", recording.filename, row.frameIndex));
       unique.add(key);
       return true;
     });
     if (partition === "test" && unique.size !== targets.size * canonicalPoints.size) {
-      throw new Error(`Faltam pontos aprovados em ${recording.filename}. O teste exige os cinco pontos em cada quadro do plano.`);
+      throw new Error(t("Faltam pontos aprovados em {0}. O teste exige os cinco pontos em cada quadro do plano.", recording.filename));
     }
     return annotations.length ? [{ recording, annotations }] : [];
   });
-  if (!references.length) throw new Error("Nenhuma referência aprovada para os quadros desta partição.");
+  if (!references.length) throw new Error(t("Nenhuma referência aprovada para os quadros desta partição."));
   return {
     kind: "oft-pose-reference-collection",
     schemaVersion: 1,
@@ -71,12 +72,12 @@ function frame(value: unknown): value is ValidationFrame {
 
 export function parseValidationPilot(text: string): ValidationPilot {
   const value: unknown = JSON.parse(text);
-  if (!value || typeof value !== "object") throw new Error("Manifesto de validação inválido.");
+  if (!value || typeof value !== "object") throw new Error(t("Manifesto de validação inválido."));
   const pilot = value as ValidationPilot;
   if (pilot.schemaVersion !== 1 || !Array.isArray(pilot.recordings) || !pilot.recordings.length
     || typeof pilot.selectionVersion !== "string" || !Number.isSafeInteger(pilot.seed)
     || (pilot.anatomySchema !== undefined && pilot.anatomySchema !== "wistar_anatomy_v1")) {
-    throw new Error("Manifesto de validação incompatível.");
+    throw new Error(t("Manifesto de validação incompatível."));
   }
   const digests = new Set<string>();
   for (const recording of pilot.recordings) {
@@ -89,10 +90,10 @@ export function parseValidationPilot(text: string): ValidationPilot {
       || !Number.isSafeInteger(recording.height) || recording.height <= 0 || !Array.isArray(recording.frames)
       || !recording.frames.length || !recording.frames.every(frame) || !Array.isArray(recording.clips)
       || recording.clips.some(clip => !Array.isArray(clip.frames) || !clip.frames.length || !clip.frames.every(frame))) {
-      throw new Error("Vídeo ou frames inválidos no manifesto de validação.");
+      throw new Error(t("Vídeo ou frames inválidos no manifesto de validação."));
     }
     const digest = recording.videoSha256.toLowerCase();
-    if (digests.has(digest)) throw new Error("O plano contém gravações duplicadas.");
+    if (digests.has(digest)) throw new Error(t("O plano contém gravações duplicadas."));
     digests.add(digest);
     recording.videoSha256 = digest;
   }

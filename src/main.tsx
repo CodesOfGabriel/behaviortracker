@@ -4,6 +4,7 @@ import App from "./App";
 import { WebEntry } from "./features/web/WebEntry";
 import { AppStoreProvider } from "./store/AppStore";
 import { isTauriRuntime } from "./features/colab/connection";
+import { getAppLanguage, t, useAppLanguage } from "./i18n";
 import "./styles.css";
 
 const rootElement = document.getElementById("root")!;
@@ -73,14 +74,23 @@ function revealApp(authenticated: boolean) {
 }
 
 const desktop = isTauriRuntime();
+document.documentElement.lang = getAppLanguage();
+splashElement?.setAttribute("aria-label", t("Carregando Behavior Tracker"));
 if (desktop) document.documentElement.classList.add("desktop-chrome");
 if (desktop && /Mac/i.test(navigator.platform)) document.documentElement.classList.add("desktop-chrome-mac");
 
-createRoot(rootElement).render(
-  <StrictMode>
+function LocalizedApp() {
+  useAppLanguage();
+  return (
     <AppStoreProvider>
       {desktop ? <App onInitialSessionResolved={revealApp} /> : <WebEntry onInitialSessionResolved={revealApp} />}
     </AppStoreProvider>
+  );
+}
+
+createRoot(rootElement).render(
+  <StrictMode>
+    <LocalizedApp />
   </StrictMode>,
 );
 

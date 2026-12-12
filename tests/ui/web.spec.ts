@@ -7,11 +7,15 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-  test(`website downloads and institutional images work at ${viewport.width}px`, async ({ page }) => {
+  test(`website downloads and project credits work at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Software para pesquisa" })).toBeVisible();
     await expect(page.locator(".download-release")).toContainText("Versão para download 9.8.7");
+    const authors = page.getByRole("region", { name: "Autoria" }).getByRole("listitem");
+    await expect(authors).toContainText(["Gabriel Silva Santos", "Thiago Alves Vargas", "Fermina Francesca Alves Vargas"]);
+    const acknowledgements = page.getByRole("region", { name: "Agradecimentos" });
+    await expect(acknowledgements.getByRole("listitem")).toContainText(["Bruna Ferrari Deniz", "Izabel Cristina Custodio de Souza", "Yuri Beno, PhD"]);
     const citation = page.getByRole("region", { name: "Publicação científica" });
     await expect(citation).toContainText("Versão científica arquivada: 0.1.7");
     await expect(citation).toContainText("Santos, Gabriel Silva; Vargas, Thiago Alves. (2026).");
@@ -40,7 +44,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await checkInstaller("Baixar para Linux x64 AppImage", "Linux-x64.AppImage");
     await checkInstaller("Baixar .deb", "Linux-x64.deb");
 
-    const images = page.getByRole("group", { name: "Instituições" }).getByRole("img");
+    const images = acknowledgements.getByRole("group", { name: "Instituições" }).getByRole("img");
     await expect(images).toHaveCount(3);
     await expect.poll(() => images.evaluateAll(elements => elements.every(element => {
       const image = element as HTMLImageElement;

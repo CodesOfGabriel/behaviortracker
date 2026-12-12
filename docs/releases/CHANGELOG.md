@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.10
+
+- Add a persistent Brazilian Portuguese and English language setting, and update the author and acknowledgment credits.
+- Queue local analyses and restore queued work when the app restarts.
+- Use experimental ResNet-50 D with a learned localizer for new local Open Field analyses. Improve synchronized anatomical landmarks and contour previews.
+- Keep the Open Field result tabs disabled until a result is available.
+- Document local-analysis benchmarks for Open Field, Forced Swim, and Radial Arm Maze.
+
 ## 0.1.9
 
 - Add comparisons and graph exports from the selected experiments' summaries. Offer the main measurements for each protocol and keep tracking diagnostics in the experiment results.

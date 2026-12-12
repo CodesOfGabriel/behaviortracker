@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { OpenFieldMetricSummary, type MetricReferenceMode } from "./OpenFieldMetricSummary";
 import { TrackingDetails } from "./TrackingDetails";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../../components/ui/card";
@@ -16,7 +17,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { ResultTabs } from "./ResultTabs";
+import { ResultTabs, type ResultView } from "./ResultTabs";
 import { ResultHeader } from "./ResultHeader";
 import { RunZoneOccupancy } from "./RunZoneOccupancy";
 import { applyCorrections } from "../../lib/corrections";
@@ -38,6 +39,8 @@ import { BehaviorAnalysisPanel } from "../behavior/BehaviorAnalysisPanel";
 import { BehaviorExperimentSummary } from "../behavior/BehaviorExperimentSummary";
 import { RunTrajectory } from "./RunTrajectory";
 import type { OftMetrics, OpenFieldExperiment } from "../../types";
+
+const analysisRequiredViews = new Set<ResultView>(["video", "behavior", "trajectory", "details", "exports"]);
 
 function metricsCsv(metrics: OftMetrics) {
   const rows = [
@@ -63,13 +66,16 @@ export function Results({ experimentId }: { experimentId: string }) {
   const { getExperiment, navigate, trackingData, updateExperiment } = useAppStore();
   const analysis = useAnalysis(experimentId);
   const experiment = getExperiment(experimentId) as OpenFieldExperiment | undefined;
-  const [resultView, setResultView] = useState<"summary" | "video" | "trajectory" | "details" | "exports" | "runs" | "behavior">(
+  const [requestedView, setResultView] = useState<ResultView>(
     experiment?.status === "processing" ? "runs" : "summary",
   );
   const [metricChoice,setMetricChoice]=useState<{source:string;mode:MetricReferenceMode}|null>(null);
   const [latestLocalJobId, setLatestLocalJobId] = useState<string | null>(null);
   const [localHistoryError, setLocalHistoryError] = useState<string | null>(null);
   const selection = experiment?.trackingSelection;
+  const inputSamples = trackingData[experimentId] ?? [];
+  const disabledViews = selection || inputSamples.length ? undefined : analysisRequiredViews;
+  const resultView = disabledViews?.has(requestedView) ? "summary" : requestedView;
   const showingArtifacts = resultView === "video" || resultView === "trajectory";
   const latestColabJob = analysis.history.find(job => job.resultsReady || job.status === "succeeded");
   const selectedColabJobId = selection?.engine === "colab" ? selection.jobId : latestColabJob?.jobId ?? null;
@@ -83,7 +89,6 @@ export function Results({ experimentId }: { experimentId: string }) {
       .catch(error => { if (live) setLocalHistoryError(error instanceof Error ? error.message : String(error)); });
     return () => { live = false; };
   }, [experimentId, selection?.engine, selection?.jobId, showingArtifacts]);
-  const inputSamples = trackingData[experimentId] ?? [];
   const versionC = inputSamples.some((sample) => sample.processingVersion === "dlc-adapted-trajectory-c-1");
   const events = useMemo(() => experiment ? reviewEvents(experiment) : [], [experiment]);
   const rawSamples = useMemo(() => inputSamples.map(originalPose), [inputSamples]);
@@ -123,7 +128,7 @@ export function Results({ experimentId }: { experimentId: string }) {
   const localMetricsReady = experiment?.trackingSelection?.engine !== "opencv" || samples.some(metricEligible);
 
   if (!experiment) {
-    return <div className="page not-found"><h1>Experimento não encontrado</h1><Button onClick={() => navigate({ name: "dashboard" })}>Voltar</Button></div>;
+    return <div className="page not-found"><h1>{t("Experimento não encontrado")}</h1><Button onClick={() => navigate({ name: "dashboard" })}>{t("Voltar")}</Button></div>;
   }
   const exportBoxEstimates=()=>{
     if(!boxEstimates)return;
@@ -139,6 +144,8 @@ export function Results({ experimentId }: { experimentId: string }) {
     hasPendingReference={Boolean(boxEstimates?.pendingReferenceFrames)} onExport={exportBoxEstimates}
     behavior={<BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} onOpen={()=>setResultView("behavior")}/>}
     analysisInfo={<ExperimentRunSummary experiment={experiment} onSelect={analysis.selectSource}/>}/>;
+  const tabs = <ResultTabs id="oft-result" label={t("Áreas dos resultados de Campo Aberto")} value={resultView}
+    onChange={setResultView} behavior disabledViews={disabledViews}/>;
   const workspace = <div key="analysis" hidden={resultView !== "runs"}
     role="tabpanel" id="oft-result-runs-panel" aria-labelledby="oft-result-runs-tab">
     <LocalAnalysisPanel experiment={experiment} selectSource={analysis.selectSource}
@@ -150,7 +157,7 @@ export function Results({ experimentId }: { experimentId: string }) {
           run: () => { setResultView("runs"); void analysis.run(); },
           connected: analysis.summary.connected, job: analysis.activeJob, error: analysis.error,
           panel: <section className="panel results-runs-panel">
-            <h2>Execuções no Colab</h2>
+            <h2>{t("Execuções no Colab")}</h2>
             {analysis.history.length ? <div className="analysis-history-list">{analysis.history.map(job =>
               <button type="button" className={`analysis-run analysis-run-${job.status}`} key={job.jobId} disabled={analysis.busy}
                 aria-pressed={analysis.activeJob?.jobId === job.jobId}
@@ -158,8 +165,8 @@ export function Results({ experimentId }: { experimentId: string }) {
                   analysis.setSelectedHistoryId(job.jobId);
                   if (job.resultsReady || job.status === "succeeded") void analysis.selectSource({ engine: "colab", jobId: job.jobId });
                 }}>
-                <strong>{job.modelBundleId || "Colab"}</strong><span>{new Date(job.createdAt).toLocaleString("pt-BR")} · {job.status}</span>
-              </button>)}</div> : <p>Nenhuma execução registrada.</p>}
+                <strong>{job.modelBundleId || "Colab"}</strong><span>{new Date(job.createdAt).toLocaleString(getAppLanguage())} · {job.status}</span>
+              </button>)}</div> : <p>{t("Nenhuma execução registrada.")}</p>}
           </section>,
         }} />}
     </LocalAnalysisPanel>
@@ -170,7 +177,7 @@ export function Results({ experimentId }: { experimentId: string }) {
       <div className="page results-page">
         <input ref={analysis.fileRef} type="file" accept="video/*" className="sr-only" onChange={analysis.attachFile} />
         <ResultHeader experiment={experiment} description={`${experiment.subjectId} · Aguardando resultado do tracking`} onBack={() => navigate({ name: "dashboard" })}/>
-        <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
+        {tabs}
         {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}
         {workspace}
         {resultView === "trajectory" && <div role="tabpanel" id="oft-result-trajectory-panel" aria-labelledby="oft-result-trajectory-tab">
@@ -179,15 +186,15 @@ export function Results({ experimentId }: { experimentId: string }) {
         {resultView === "summary" && <div role="tabpanel" id="oft-result-summary-panel" aria-labelledby="oft-result-summary-tab">{summary}</div>}
         {resultView === "video" && <ExperimentVideos experiment={experiment}/>}
         {resultView === "exports" && <div role="tabpanel" id="oft-result-exports-panel" aria-labelledby="oft-result-exports-tab">
-          <section className="panel results-empty-state"><Button variant="secondary" onClick={openHumanReference}>Referência humana</Button></section>
+          <section className="panel results-empty-state"><Button variant="secondary" onClick={openHumanReference}>{t("Referência humana")}</Button></section>
         </div>}
-        {resultView === "details" && <section className="panel results-empty-state"><p>Selecione uma execução concluída na aba Análise ou em Ocupação por zona, na aba Trajetória.</p><Button onClick={()=>setResultView("runs")}>Abrir análise</Button></section>}
-        {analysis.loadingResult && <p role="status">Carregando resultado salvo…</p>}
+        {resultView === "details" && <section className="panel results-empty-state"><p>{t("Selecione uma execução concluída na aba Análise ou em Ocupação por zona, na aba Trajetória.")}</p><Button onClick={()=>setResultView("runs")}>{t("Abrir análise")}</Button></section>}
+        {analysis.loadingResult && <p role="status">{t("Carregando resultado salvo…")}</p>}
       </div>
     );
   }
 
-  const versionLabel = versionC ? `Versão C · ${events.length} correções desta fonte` : `Dados da análise · ${events.length} correções desta fonte`;
+  const versionLabel = versionC ? t("Versão C · {0} correções desta fonte", events.length) : t("Dados da análise · {0} correções desta fonte", events.length);
 
   const exportExperiment = () => {
     const scientificExperiment = {
@@ -234,18 +241,18 @@ export function Results({ experimentId }: { experimentId: string }) {
     <div className="page results-page">
       <input ref={analysis.fileRef} type="file" accept="video/*" className="sr-only" onChange={analysis.attachFile} />
       <ResultHeader experiment={experiment} onBack={() => navigate({ name: "dashboard" })}
-        description={`${experiment.subjectId}${experiment.group ? ` · ${experiment.group}` : ""} · Método ${METRIC_POLICY.version}`} actions={<>
-          <Button variant="secondary" icon={<Download size={16} />} onClick={() => setResultView("exports")}>Exportar</Button>
-          <Button icon={<Check size={16} />} disabled={analysis.busy || !localMetricsReady} onClick={() => updateExperiment(experiment.id, { status: "completed" })}>Concluir análise</Button>
+        description={t("{0}{1} · Método {2}", experiment.subjectId, experiment.group ? ` · ${experiment.group}` : "", METRIC_POLICY.version)} actions={<>
+          <Button variant="secondary" icon={<Download size={16} />} onClick={() => setResultView("exports")}>{t("Exportar")}</Button>
+          <Button icon={<Check size={16} />} disabled={analysis.busy || !localMetricsReady} onClick={() => updateExperiment(experiment.id, { status: "completed" })}>{t("Concluir análise")}</Button>
         </>}/>
       {analysis.error && resultView !== "runs" && <div className="validation-box invalid"><AlertTriangle size={16} />{analysis.error}</div>}
-      <ResultTabs id="oft-result" label="Áreas dos resultados de Campo Aberto" value={resultView} onChange={setResultView} behavior/>
+      {tabs}
       {resultView === "behavior" && <div role="tabpanel" id="oft-result-behavior-panel" aria-labelledby="oft-result-behavior-tab"><BehaviorAnalysisPanel experiment={experiment} onSelect={analysis.selectSource} onComplete={()=>setResultView("summary")}/></div>}
       {workspace}
 
       <div role="tabpanel" id="oft-result-exports-panel" aria-labelledby="oft-result-exports-tab" hidden={resultView !== "exports"}>
         <section className="export-drawer panel">
-          <div><PackageOpen size={22} /><div><h2>Exportações reprodutíveis</h2><p>Os arquivos identificam a execução e as correções históricas.</p></div></div>
+          <div><PackageOpen size={22} /><div><h2>{t("Exportações reprodutíveis")}</h2><p>{t("Os arquivos identificam a execução e as correções históricas.")}</p></div></div>
           <div className="export-buttons">
             <Button size="sm" variant="secondary" onClick={exportExperiment}>experiment.json</Button>
             <Button size="sm" variant="secondary" onClick={() => downloadText("poses_raw.csv", poseToCsv(rawSamples), "text/csv")}>poses_raw.csv</Button>
@@ -253,8 +260,8 @@ export function Results({ experimentId }: { experimentId: string }) {
             <Button size="sm" variant="secondary" onClick={exportCorrections}>corrections.jsonl</Button>
             {rawSamples.some(sample=>sample.wistarLab) && <Button size="sm" variant="secondary" onClick={()=>downloadText("wistar_lab_anatomia.jsonl",
               rawSamples.flatMap(sample=>sample.wistarLab ? [JSON.stringify({...sample.wistarLab,
-                runId:experiment.trackingSelection?.jobId,videoSha256:experiment.video.sha256})] : []).join("\n")+"\n", "application/x-ndjson")}>Anatomia Wistar Lab</Button>}
-            <Button size="sm" variant="secondary" onClick={openHumanReference}>Referência humana</Button>
+                runId:experiment.trackingSelection?.jobId,videoSha256:experiment.video.sha256})] : []).join("\n")+"\n", "application/x-ndjson")}>{t("Anatomia Wistar Lab")}</Button>}
+            <Button size="sm" variant="secondary" onClick={openHumanReference}>{t("Referência humana")}</Button>
             {rawSamples.some(sample => sample.features) && <Button size="sm" variant="secondary" onClick={() => downloadText("motion_features.jsonl",
               rawSamples.map(sample => JSON.stringify({ frameIndex: sample.frameIndex, timestampSec: sample.timestampSec,
                 source: sample.source, status: sample.status, reason: sample.reason, features: sample.features ?? null,
@@ -271,19 +278,19 @@ export function Results({ experimentId }: { experimentId: string }) {
       {summary}
       {resultView === "summary" && <>
       <section className="results-context panel">
-        <Badge tone="info">Resultados da análise</Badge>
+        <Badge tone="info">{t("Resultados da análise")}</Badge>
         {hasDetectorTrack ? <>
-          <Badge tone={detectorTrack.coveragePct >= 90 ? "success" : "warning"} dot>Caixa detectada {detectorTrack.coveragePct.toFixed(1)}%</Badge>
-          <span>Tempo utilizável nos indicadores: {(shownMetrics??metrics).coveragePct.toFixed(1)}%</span>
-        </> : <Badge tone={(shownMetrics??metrics).coveragePct >= 90 ? "success" : "warning"} dot>Pares utilizáveis {(shownMetrics??metrics).coveragePct.toFixed(1)}%</Badge>}
+          <Badge tone={detectorTrack.coveragePct >= 90 ? "success" : "warning"} dot>{t("Caixa detectada ")}{detectorTrack.coveragePct.toFixed(1)}%</Badge>
+          <span>{t("Tempo utilizável nos indicadores: ")}{(shownMetrics??metrics).coveragePct.toFixed(1)}%</span>
+        </> : <Badge tone={(shownMetrics??metrics).coveragePct >= 90 ? "success" : "warning"} dot>{t("Pares utilizáveis ")}{(shownMetrics??metrics).coveragePct.toFixed(1)}%</Badge>}
         <span>{versionLabel}</span>
-        <span>{experiment.video.timingSource === "synthetic" ? "Dados sintéticos"
-          : wistarLocal ? "Máquina local · Wistar + HRNet"
-          : experiment.trackingSelection?.engine === "opencv" ? "OpenCV · caixa / silhueta" : "Colab · pontos anatômicos"}</span>
-        <span>Centro: {Math.round(experiment.arena.centerAreaFraction * 100)}% da área</span>
+        <span>{experiment.video.timingSource === "synthetic" ? t("Dados sintéticos")
+          : wistarLocal ? t("Máquina local · Wistar + HRNet")
+          : experiment.trackingSelection?.engine === "opencv" ? t("OpenCV · caixa / silhueta") : t("Colab · pontos anatômicos")}</span>
+        <span>{t("Centro: ")}{Math.round(experiment.arena.centerAreaFraction * 100)}{t("% da área")}</span>
       </section>
 
-      {hasDetectorTrack && <p className="results-detector-note">A cobertura da caixa indica a proporção de quadros com detecção observada ({detectorTrack.observedFrames.toLocaleString("pt-BR")}/{detectorTrack.totalFrames.toLocaleString("pt-BR")}). Os indicadores usam a referência selecionada e pares consecutivos no piso.</p>}
+      {hasDetectorTrack && <p className="results-detector-note">{t("A cobertura da caixa indica a proporção de quadros com detecção observada (")}{detectorTrack.observedFrames.toLocaleString(getAppLanguage())}/{detectorTrack.totalFrames.toLocaleString(getAppLanguage())}{t("). Os indicadores usam a referência selecionada e pares consecutivos no piso.")}</p>}
       </>}
 
       </div>
@@ -308,29 +315,29 @@ export function Results({ experimentId }: { experimentId: string }) {
       </div>
 
       <div role="tabpanel" id="oft-result-details-panel" aria-labelledby="oft-result-details-tab" hidden={resultView !== "details"}>
-      {resultView === "details" && <TrackingDetails experiment={experiment} samples={reviewedSamples}>
+      {resultView === "details" && <TrackingDetails experiment={experiment} samples={reviewedSamples} rawSamples={rawSamples}>
         <RunZoneOccupancy experiment={experiment} samples={inputSamples} colabJobs={analysis.history} loading={analysis.loadingResult} onSelect={analysis.selectSource}/>
         <BehaviorExperimentSummary key={`${metricSource}:${experiment.video.sha256}`} experiment={experiment} compact={false} onOpen={()=>setResultView("behavior")}/>
         <Card className="detail-table-card">
-          <CardHeader><CardTitle>{metricMode==="floor_box_estimate"?"Indicadores geométricos complementares":"Métricas complementares"}</CardTitle><CardDescription>{metricMode==="floor_box_estimate"?"Estimativas nos trechos observados no piso.":"Definições operacionais versionadas."}</CardDescription></CardHeader>
+          <CardHeader><CardTitle>{metricMode==="floor_box_estimate"?t("Indicadores geométricos complementares"):t("Métricas complementares")}</CardTitle><CardDescription>{metricMode==="floor_box_estimate"?t("Estimativas nos trechos observados no piso."):t("Definições operacionais versionadas.")}</CardDescription></CardHeader>
           <CardContent className="detail-table">
-            <div><span><Clock3 size={16} /> Duração observada</span><strong>{formatDuration((shownMetrics??metrics).analysisDurationSec)}</strong></div>
-            <div><span><ShieldCheck size={16} /> Tempo utilizável</span><strong>{formatDuration((shownMetrics??metrics).validDurationSec)}</strong></div>
-            <div><span><TimerReset size={16} /> Latência até o centro</span><strong>{(shownMetrics??metrics).centerLatencySec == null ? "Não observada" : formatDuration((shownMetrics??metrics).centerLatencySec!)}</strong></div>
-            <div><span><Footprints size={16} /> {metricMode==="floor_box_estimate"?"Tempo abaixo de 2 cm/s":"Imobilidade operacional"}</span><strong>{(shownMetrics??metrics).validDurationSec>0?formatDuration((shownMetrics??metrics).immobilityTimeSec):"Não mensurável"}</strong></div>
+            <div><span><Clock3 size={16} />{t(" Duração observada")}</span><strong>{formatDuration((shownMetrics??metrics).analysisDurationSec)}</strong></div>
+            <div><span><ShieldCheck size={16} />{t(" Tempo utilizável")}</span><strong>{formatDuration((shownMetrics??metrics).validDurationSec)}</strong></div>
+            <div><span><TimerReset size={16} />{t(" Latência até o centro")}</span><strong>{(shownMetrics??metrics).centerLatencySec == null ? t("Não observada") : formatDuration((shownMetrics??metrics).centerLatencySec!)}</strong></div>
+            <div><span><Footprints size={16} /> {metricMode==="floor_box_estimate"?t("Tempo abaixo de 2 cm/s"):t("Imobilidade operacional")}</span><strong>{(shownMetrics??metrics).validDurationSec>0?formatDuration((shownMetrics??metrics).immobilityTimeSec):t("Não mensurável")}</strong></div>
           </CardContent>
         </Card>
 
         <section className="interpretation-card">
           <div className="interpretation-icon"><Info size={20} /></div>
-          <div><h3>Interpretação responsável</h3><p>Tempo no centro é um indicador comportamental, não um diagnóstico de ansiedade. Interprete com distância, cobertura, protocolo, iluminação e possíveis efeitos motores.</p></div>
+          <div><h3>{t("Interpretação responsável")}</h3><p>{t("Tempo no centro é um indicador comportamental, não um diagnóstico de ansiedade. Interprete com distância, cobertura, protocolo, iluminação e possíveis efeitos motores.")}</p></div>
         </section>
       </TrackingDetails>}
 
       {(shownMetrics??metrics).coveragePct < 90 && (
-        <div className="coverage-warning"><AlertTriangle size={18} /><div><strong>Tempo utilizável nos indicadores abaixo de 90%</strong><span>{metricMode==="floor_box_estimate"?"A estimativa considera apenas pares consecutivos de caixas aceitas no piso. Confira a calibração e os trechos excluídos antes de interpretar o resultado.":hasDetectorTrack ? "O detector acompanhou o animal, mas o ponto anatômico escolhido teve baixa confiança em muitos frames. As métricas permanecem parciais; revise os pontos antes de comparar grupos." : "Resultados são parciais. Revise pontos ausentes antes de comparar grupos."}</span></div></div>
+        <div className="coverage-warning"><AlertTriangle size={18} /><div><strong>{t("Tempo utilizável nos indicadores abaixo de 90%")}</strong><span>{metricMode==="floor_box_estimate"?t("A estimativa considera apenas pares consecutivos de caixas aceitas no piso. Confira a calibração e os trechos excluídos antes de interpretar o resultado."):hasDetectorTrack ? t("O detector acompanhou o animal, mas o ponto anatômico escolhido teve baixa confiança em muitos frames. As métricas permanecem parciais; revise os pontos antes de comparar grupos.") : t("Resultados são parciais. Revise pontos ausentes antes de comparar grupos.")}</span></div></div>
       )}
-      {experiment.status === "completed" && <div className="completed-toast"><CheckCircle2 size={17} /> Análise marcada como concluída neste dispositivo.</div>}
+      {experiment.status === "completed" && <div className="completed-toast"><CheckCircle2 size={17} />{t(" Análise marcada como concluída neste dispositivo.")}</div>}
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import cv2 as cv
 import numpy as np
 
 
-def align_frame(frame, arena_to_video, original_size):
+def align_frame(frame, arena_to_video, original_size, *, border_mode=cv.BORDER_REPLICATE):
     if arena_to_video is None:
         return frame
     height, width = frame.shape[:2]
@@ -12,7 +12,7 @@ def align_frame(frame, arena_to_video, original_size):
     a, b, c, d, e, f = arena_to_video
     matrix = np.array([[a, b*sx/sy, c*sx], [d*sy/sx, e, f*sy]], np.float32)
     return cv.warpAffine(frame, matrix, (width, height), flags=cv.INTER_LINEAR | cv.WARP_INVERSE_MAP,
-                         borderMode=cv.BORDER_REPLICATE)
+                         borderMode=border_mode)
 
 
 class ArenaRegistration:
@@ -45,6 +45,8 @@ class ArenaRegistration:
         self.points = np.asarray(points, np.float32).reshape(-1, 1, 2)
         self.available = len(self.points) >= 12 and self.distributed(self.points[:, 0])
         self.last = None
+        self.previous_gray = None
+        self.step_motion_px = None
         self.sift = None
         self.descriptors = None
 
@@ -75,7 +77,7 @@ class ArenaRegistration:
         size = self.reference.shape[::-1]
         view = frame if frame.shape[1::-1] == size else cv.resize(frame, size, interpolation=cv.INTER_AREA)
         matrix, motion = self.describe(self.estimate(view, relocalize=retry))
-        return align_frame(frame, matrix, self.original_size), matrix, motion
+        return align_frame(frame, matrix, self.original_size, border_mode=cv.BORDER_CONSTANT), matrix, motion
 
     def gray(self, frame):
         return cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
@@ -123,35 +125,67 @@ class ArenaRegistration:
         destination = np.float32([points[m.trainIdx].pt for m in unique.values()])
         return self.fit(source, destination)
 
+    def track(self, source, gray, source_points, seed):
+        tracked, forward, error = cv.calcOpticalFlowPyrLK(source, gray, source_points, seed,
+            flags=cv.OPTFLOW_USE_INITIAL_FLOW, winSize=(19, 19), maxLevel=2)
+        if tracked is None:
+            return None
+        back, reverse, _ = cv.calcOpticalFlowPyrLK(gray, source, tracked, source_points.copy(),
+            flags=cv.OPTFLOW_USE_INITIAL_FLOW, winSize=(19, 19), maxLevel=2)
+        if back is None:
+            return None
+        good = ((forward.ravel() == 1) & (reverse.ravel() == 1) & (error.ravel() < 18)
+                & (np.linalg.norm(back-source_points, axis=2).ravel() < .85))
+        height, width = gray.shape
+        for xy in (source_points[:,0], tracked[:,0]):
+            good &= (xy[:,0] >= 0) & (xy[:,0] < width) & (xy[:,1] >= 0) & (xy[:,1] < height)
+        return self.fit(self.points[good, 0], tracked[good, 0])
+
+    def valid_transform(self, transform, shape):
+        if transform is None or not np.isfinite(transform).all():
+            return False
+        scale = np.linalg.svd(transform[:, :2], compute_uv=False)
+        if scale.min() < .65 or scale.max() > 1.5:
+            return False
+        projected = cv.transform(self.floor[None, :, :], transform)[0]
+        height, width = shape
+        visible_area, _ = cv.intersectConvexConvex(cv.convexHull(projected),
+                                                   np.float32([[0,0],[width,0],[width,height],[0,height]]))
+        return visible_area > 0
+
     def estimate(self, frame, relocalize=True):
+        self.step_motion_px = None
         if not self.available:
             return None
         gray = self.gray(frame)
+        previous = self.last if self.previous_gray is not None else None
         if np.array_equal(gray, self.reference):
-            return np.eye(2, 3)
-        seed = cv.transform(self.points, self.last) if self.last is not None else self.points.copy()
-        tracked, forward, error = cv.calcOpticalFlowPyrLK(self.reference, gray, self.points, seed,
-            flags=cv.OPTFLOW_USE_INITIAL_FLOW, winSize=(19, 19), maxLevel=2)
-        back, reverse, _ = cv.calcOpticalFlowPyrLK(gray, self.reference, tracked, self.points.copy(),
-            flags=cv.OPTFLOW_USE_INITIAL_FLOW, winSize=(19, 19), maxLevel=2)
-        good = ((forward.ravel() == 1) & (reverse.ravel() == 1) & (error.ravel() < 18)
-                & (np.linalg.norm(back-self.points, axis=2).ravel() < .85))
-        transform = self.fit(self.points[good, 0], tracked[good, 0])
-        if transform is None and relocalize:
-            transform = self.relocalize(gray)
-        if transform is None or not np.isfinite(transform).all():
+            transform = np.eye(2,3)
+        else:
+            transform = None
+            if previous is not None:
+                points = cv.transform(self.points,previous)
+                transform = self.track(self.previous_gray,gray,points,points.copy())
+                if not self.valid_transform(transform,gray.shape):
+                    transform = None
+            if relocalize or transform is None:
+                prior = transform if transform is not None else self.last
+                seed = cv.transform(self.points,prior) if prior is not None else self.points.copy()
+                anchored = self.track(self.reference,gray,self.points,seed)
+                if self.valid_transform(anchored,gray.shape):
+                    transform = anchored
+                elif transform is None and relocalize:
+                    anchored = self.relocalize(gray)
+                    if self.valid_transform(anchored,gray.shape):
+                        transform = anchored
+        if transform is None:
+            self.previous_gray = None
             return None
-        scale = np.linalg.svd(transform[:, :2], compute_uv=False)
-        if scale.min() < .65 or scale.max() > 1.5:
-            return None
-        projected = cv.transform(self.floor[None, :, :], transform)[0]
-        height, width = gray.shape
-        # Reject views where too much of the calibrated floor has moved off the sensor.
-        hull = cv.convexHull(projected)
-        visible_area, _ = cv.intersectConvexConvex(hull, np.float32([[0, 0], [width, 0], [width, height], [0, height]]))
-        if visible_area < .87*cv.contourArea(hull):
-            return None
+        if previous is not None:
+            shift = cv.transform(self.floor[None,:,:],transform)[0] - cv.transform(self.floor[None,:,:],previous)[0]
+            self.step_motion_px = float(np.max(np.linalg.norm(shift/self.scale,axis=1)))
         self.last = transform
+        self.previous_gray = gray
         return transform
 
     def describe(self, transform):

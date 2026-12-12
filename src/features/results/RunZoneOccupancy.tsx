@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../../components/ui/card";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -39,30 +40,30 @@ export function RunZoneOccupancy({ experiment, samples, colabJobs, loading, onSe
     const revision=++request.current;setPending(key);setError(null);
     const success=await onSelect({engine:run.engine,jobId:run.jobId});
     if(revision!==request.current)return;
-    setPending(null);if(!success)setError("Não foi possível abrir a execução escolhida. A seleção anterior foi mantida.");
+    setPending(null);if(!success)setError(t("Não foi possível abrir a execução escolhida. A seleção anterior foi mantida."));
   }
   const busy=loading||pending!==null;
-  return <Card className="zone-card results-trajectory-zones" aria-label="Ocupação por zona da execução selecionada">
-    <CardHeader><CardTitle>Ocupação por zona</CardTitle><CardDescription>Distribuição das posições observadas nesta execução.</CardDescription></CardHeader>
+  return <Card className="zone-card results-trajectory-zones" aria-label={t("Ocupação por zona da execução selecionada")}>
+    <CardHeader><CardTitle>{t("Ocupação por zona")}</CardTitle><CardDescription>{t("Distribuição das posições observadas nesta execução.")}</CardDescription></CardHeader>
     <CardContent className="zone-occupancy-content">
-    <SelectMenu label="Análise para ocupação por zona" value={pending??current} disabled={busy} onChange={key=>void select(key)}
+    <SelectMenu label={t("Análise para ocupação por zona")} value={pending??current} disabled={busy} onChange={key=>void select(key)}
       options={[
-        ...(experiment.trackingSelection&&!runs.some(run=>trackingSourceKey(run)===current)?[{value:current,label:`Execução selecionada · ${experiment.trackingSelection.engine==="opencv"?"Máquina local":"Google Colab"}`}]:[]),
-        ...runs.map(run=>({value:trackingSourceKey(run),label:`${run.engine==="opencv"?"Máquina local":"Google Colab"} · ${new Date(run.createdAt).toLocaleString("pt-BR")} · ${run.jobId.slice(0,8)}`})),
+        ...(experiment.trackingSelection&&!runs.some(run=>trackingSourceKey(run)===current)?[{value:current,label:t("Execução selecionada · {0}", experiment.trackingSelection.engine==="opencv"?t("Máquina local"):"Google Colab")}]:[]),
+        ...runs.map(run=>({value:trackingSourceKey(run),label:`${run.engine==="opencv"?t("Máquina local"):"Google Colab"} · ${new Date(run.createdAt).toLocaleString(getAppLanguage())} · ${run.jobId.slice(0,8)}`})),
       ]}/>
     {error&&<p role="alert">{error}</p>}
-    {busy ? <p role="status">Carregando ocupação da execução selecionada…</p> : <>
+    {busy ? <p role="status">{t("Carregando ocupação da execução selecionada…")}</p> : <>
       <div className="zone-donut" style={{background:occupancy.centerPct==null?"#637069":`conic-gradient(#00d9a0 0 ${occupancy.centerPct}%, #34594e ${occupancy.centerPct}% 100%)`}}>
-        <div><strong>{occupancy.centerPct==null?"—":`${occupancy.centerPct.toFixed(1)}%`}</strong><span>no centro</span></div>
+        <div><strong>{occupancy.centerPct==null?"—":`${occupancy.centerPct.toFixed(1)}%`}</strong><span>{t("no centro")}</span></div>
       </div>
-      {occupancy.centerPct==null&&<p>Não há intervalos consecutivos observados para classificar. Isso não significa 0% no centro.</p>}
+      {occupancy.centerPct==null&&<p>{t("Não há intervalos consecutivos observados para classificar. Isso não significa 0% no centro.")}</p>}
       <div className="zone-breakdown">
-        <div><span><i className="center"/> Centro</span><strong>{formatDuration(occupancy.centerSec)}</strong></div>
-        <div><span><i className="periphery"/> Periferia</span><strong>{formatDuration(occupancy.peripherySec)}</strong></div>
-        <div><span><i className="unknown"/> Desconhecido</span><strong>{formatDuration(occupancy.unknownSec)}</strong></div>
+        <div><span><i className="center"/>{t(" Centro")}</span><strong>{formatDuration(occupancy.centerSec)}</strong></div>
+        <div><span><i className="periphery"/>{t(" Periferia")}</span><strong>{formatDuration(occupancy.peripherySec)}</strong></div>
+        <div><span><i className="unknown"/>{t(" Desconhecido")}</span><strong>{formatDuration(occupancy.unknownSec)}</strong></div>
       </div>
-      <p>{occupancy.observedPct.toFixed(1)}% do tempo com posições observadas. O percentual central usa esse tempo; perdas e previsões ficam desconhecidas.</p>
-      <p>Estimativa visual pelo centro da caixa ou referência disponível. Não aprova métricas científicas de piso ou comportamento.</p>
+      <p>{occupancy.observedPct.toFixed(1)}{t("% do tempo com posições observadas. O percentual central usa esse tempo; perdas e previsões ficam desconhecidas.")}</p>
+      <p>{t("Estimativa visual pelo centro da caixa ou referência disponível. Não aprova métricas científicas de piso ou comportamento.")}</p>
     </>}
     </CardContent>
   </Card>;

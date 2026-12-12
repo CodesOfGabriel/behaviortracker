@@ -62,14 +62,24 @@ def timestamps(video, ffprobe):
         child.wait()
 
 
-def read_frames(video, ffmpeg, width, height, autorotate=False, seek_sec=None, frame_limit=None, output_size=None):
+def read_frames(video, ffmpeg, width, height, autorotate=False, seek_sec=None, frame_limit=None, output_size=None,
+                frame_indices=None):
     import numpy as np
     orientation = [] if autorotate else ["-noautorotate"]
     seek = ["-ss", str(seek_sec)] if seek_sec is not None else []
+    filters = []
+    if frame_indices is not None:
+        if (not frame_indices or frame_indices[0] < 0 or any(a >= b for a,b in zip(frame_indices,frame_indices[1:]))
+                or seek_sec is not None or frame_limit is not None):
+            raise ValueError("A seleção de frames exige índices crescentes e decodificação desde a origem")
+        filters.append("select=" + "+".join(f"eq(n\\,{index})" for index in frame_indices))
+        frame_limit = len(frame_indices)
+    if output_size:
+        filters.append(f"scale={output_size[0]}:{output_size[1]}")
     limit = ["-frames:v", str(frame_limit)] if frame_limit is not None else []
-    scaling = ["-vf", f"scale={output_size[0]}:{output_size[1]}"] if output_size else []
+    filtering = ["-vf", ",".join(filters)] if filters else []
     width, height = output_size or (width, height)
-    child = subprocess.Popen([ffmpeg,"-v","error",*orientation,*seek,"-i",video,"-an","-sn",*scaling,*limit,"-fps_mode","passthrough","-f","rawvideo","-pix_fmt","bgr24","pipe:1"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    child = subprocess.Popen([ffmpeg,"-v","error",*orientation,*seek,"-i",video,"-an","-sn",*filtering,*limit,"-fps_mode","passthrough","-f","rawvideo","-pix_fmt","bgr24","pipe:1"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     size=width*height*3
     try:
         while True:
@@ -1526,7 +1536,7 @@ def run(request_path):
                 ffmpeg=request["ffmpeg"],ffprobe=request["ffprobe"])
             atomic_json(root/"layer_manifest.json", dict(policy=POLICY, frameCount=index,
                 samplesSha256=digest(samples_path), sourceVideoPreserved=True))
-        if request.get("wistarLabDirectory") and report["state"] == "succeeded":
+        if (request.get("wistarLabDirectory") or request.get("oftResnetDDirectory")) and report["state"] == "succeeded":
             anatomy_started = time.perf_counter()
             report.update(state="running",phase="anatomy",anatomyFramesProcessed=0,anatomyProcessingFps=None)
             write_json(status_path,report)
@@ -1547,10 +1557,18 @@ def run(request_path):
                 write_json(status_path, report)
 
             try:
-                from wistar_lab import run as run_wistar_lab
-                report["wistarLab"] = run_wistar_lab(request,root,frame_size,autorotate,read_frames,
-                    lambda: (root/"cancel").exists() or os.getppid()!=parent, update_anatomy,update_hardware,index,
-                    update_orientation_recovery)
+                def anatomy_cancelled():
+                    return (root/"cancel").exists() or os.getppid()!=parent
+
+                if request.get("oftResnetDDirectory"):
+                    from oft_resnet50_d import run as run_resnet_d
+                    update_hardware(False, "CPU (ONNX)")
+                    report["wistarLab"] = run_resnet_d(request,root,frame_size,autorotate,read_frames,
+                        anatomy_cancelled,update_anatomy,index)
+                else:
+                    from wistar_lab import run as run_wistar_lab
+                    report["wistarLab"] = run_wistar_lab(request,root,frame_size,autorotate,read_frames,
+                        anatomy_cancelled,update_anatomy,update_hardware,index,update_orientation_recovery)
                 report["anatomyFramesProcessed"] = index
             except InterruptedError:
                 raise

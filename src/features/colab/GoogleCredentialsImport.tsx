@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useRef, type ChangeEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { parseGoogleDesktopCredentials, type GoogleDesktopCredentials } from "./connection";
@@ -24,6 +25,6 @@ export function GoogleCredentialsImport({ disabled, managedClientId, onImport, o
   return <>
     <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={event => void importFile(event)} />
     <Button type="button" variant="secondary" size="sm" disabled={disabled}
-      onClick={() => fileRef.current?.click()}>Importar credenciais JSON</Button>
+      onClick={() => fileRef.current?.click()}>{t("Importar credenciais JSON")}</Button>
   </>;
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
@@ -208,14 +209,14 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
     try {
       const parsed = parseValidationPilot(await selectedFile.text());
       if (collection && (parsed.anatomySchema !== "wistar_anatomy_v1" || !parsed.recordings.some(item => item.protocol === "open_field"))) {
-        throw new Error("Escolha um plano de referências anatômicas de Campo Aberto.");
+        throw new Error(t("Escolha um plano de referências anatômicas de Campo Aberto."));
       }
       setPilot(parsed);
       if (parsed.anatomySchema === "wistar_anatomy_v1" && (collection || experiment?.testType === "open_field")) {
         setKeypoint("nose");
         setCustomKeypoint(false);
       }
-      setMessage("Plano de amostragem carregado.");
+      setMessage(t("Plano de amostragem carregado."));
     }
     catch (error) { setMessage(String(error)); }
     event.target.value = "";
@@ -226,7 +227,7 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
     if (!video || !current || seekTime === undefined) return;
     const revision = seekRevision.current;
     if (video.videoWidth !== recording?.width || video.videoHeight !== recording?.height) {
-      setFrameConfirmed(false); setMessage("Dimensões do vídeo não correspondem ao manifesto."); return;
+      setFrameConfirmed(false); setMessage(t("Dimensões do vídeo não correspondem ao manifesto.")); return;
     }
     if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
       && Math.abs(video.currentTime - seekTime) <= timestampTolerance) {
@@ -257,7 +258,7 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
 
   async function save(submitForReview: boolean) {
     if (!recording || !annotationScope || !current || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal || !keypoint.trim()) return;
-    if (visibility === "visible" && !point) { setMessage("Marque o ponto no vídeo antes de salvar."); return; }
+    if (visibility === "visible" && !point) { setMessage(t("Marque o ponto no vídeo antes de salvar.")); return; }
     setBusy(true);
     try {
       await invoke("save_validation_annotation", { annotation: {
@@ -269,7 +270,7 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
       } });
       await refresh();
       if (submitForReview && anatomyPoint && mode === "frames") goToPendingPoint();
-      setMessage(submitForReview ? "Anotação enviada para revisão." : "Rascunho salvo. Resultado original preservado.");
+      setMessage(submitForReview ? t("Anotação enviada para revisão.") : t("Rascunho salvo. Resultado original preservado."));
     } catch (error) { try { await refresh(); } catch { /* A mensagem original é prioritária. */ } setMessage(String(error)); }
     finally { setBusy(false); }
   }
@@ -281,7 +282,7 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
       await invoke("review_validation_annotation", { id: selected.id, reviewerId: reviewerId.trim(),
         approved, expectedRevision: selected.revision });
       await refresh();
-      setMessage(approved ? "Referência humana aprovada." : "Anotação rejeitada.");
+      setMessage(approved ? t("Referência humana aprovada.") : t("Anotação rejeitada."));
     } catch (error) { try { await refresh(); } catch { /* A mensagem original é prioritária. */ } setMessage(String(error)); }
     finally { setBusy(false); }
   }
@@ -306,33 +307,33 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
       });
       const bundle = buildReferenceCollection(recordings, approved, partition, pilot.selectionVersion);
       downloadText(`oft-referencias-${partition}.json`, JSON.stringify(bundle, null, 2), "application/json");
-      setMessage(`Referências aprovadas exportadas de ${bundle.references.length} gravações.`);
+      setMessage(t("Referências aprovadas exportadas de {0} gravações.", bundle.references.length));
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   }
 
   const developmentReferences = collection ? referenceCollectionRecordings(pilot, "development") : [];
   const testReferences = collection ? referenceCollectionRecordings(pilot, "test") : [];
-  if (!collection && !experiment) return <div className="page not-found"><h1>Experimento não encontrado</h1></div>;
+  if (!collection && !experiment) return <div className="page not-found"><h1>{t("Experimento não encontrado")}</h1></div>;
   return <div className="page validation-page">
     <button className="back-link" onClick={() => navigate(experimentId ? { name: "results", experimentId } : { name: "dashboard" })}>
       {collection ? "← Experimentos" : "← Resultados"}
     </button>
-    <section className="page-heading"><div><div className="eyebrow">Validação científica · referência humana</div>
-      <h1>{collection ? "Anotar conjunto de vídeos" : experiment?.title}</h1>
-      <p>{collection ? "Abra o plano de Campo Aberto e selecione a pasta dos originais." : "Anote o vídeo sem sobreposição das previsões automáticas."}</p>
+    <section className="page-heading"><div><div className="eyebrow">{t("Validação científica · referência humana")}</div>
+      <h1>{collection ? t("Anotar conjunto de vídeos") : experiment?.title}</h1>
+      <p>{collection ? t("Abra o plano de Campo Aberto e selecione a pasta dos originais.") : t("Anote o vídeo sem sobreposição das previsões automáticas.")}</p>
     </div></section>
     <section className="panel validation-setup">
-      <label>Plano de amostragem JSON <input type="file" disabled={busy} accept=".json,application/json" onChange={event => void importPilot(event)} /></label>
+      <label>{t("Plano de amostragem JSON ")}<input type="file" disabled={busy} accept=".json,application/json" onChange={event => void importPilot(event)} /></label>
       {collection && <>
-        <label>Pasta dos vídeos originais <input type="file" disabled={busy} ref={element => element?.setAttribute("webkitdirectory", "")}
+        <label>{t("Pasta dos vídeos originais ")}<input type="file" disabled={busy} ref={element => element?.setAttribute("webkitdirectory", "")}
           multiple onChange={event => {
             if (!event.target.files?.length) return;
             setFolderFiles(Array.from(event.target.files));
             setPicked(null);
             setMessage("");
           }} /></label>
-        {collectionRecordings.length > 0 && <SelectMenu label="Gravação do plano" disabled={busy}
+        {collectionRecordings.length > 0 && <SelectMenu label={t("Gravação do plano")} disabled={busy}
           value={collectionRecording.videoSha256} onChange={sha => {
             setCollectionSha(sha);
             setMode("frames");
@@ -343,12 +344,11 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
             value: item.videoSha256, label: item.filename,
           }))} />}
         {collectionRecordings.length > 0 && folderFiles.length > 0 && <p>
-          {collectionRecordings.filter(item => filesByName.get(item.filename)?.length === 1).length}/{collectionRecordings.length} nomes do plano encontrados na pasta.
-        </p>}
-        {(candidateFiles?.length ?? 0) > 1 && !file && <p>Há mais de um arquivo com esse nome. Selecione o original abaixo.</p>}
-        {folderFiles.length > 0 && collectionRecording && !candidateFiles && !file && <p>Esta gravação não foi localizada pelo nome no plano.</p>}
+          {collectionRecordings.filter(item => filesByName.get(item.filename)?.length === 1).length}/{collectionRecordings.length}{t(" nomes do plano encontrados na pasta.")}</p>}
+        {(candidateFiles?.length ?? 0) > 1 && !file && <p>{t("Há mais de um arquivo com esse nome. Selecione o original abaixo.")}</p>}
+        {folderFiles.length > 0 && collectionRecording && !candidateFiles && !file && <p>{t("Esta gravação não foi localizada pelo nome no plano.")}</p>}
       </>}
-      <label>Vídeo original <input type="file" disabled={busy || (collection && !collectionRecording)} accept="video/*,.mov"
+      <label>{t("Vídeo original ")}<input type="file" disabled={busy || (collection && !collectionRecording)} accept="video/*,.mov"
         onChange={event => {
           const original = event.target.files?.[0];
           if (original) {
@@ -357,81 +357,81 @@ export function HumanReferenceEditor({ experimentId }: { experimentId?: string }
           }
           event.target.value = "";
         }} /></label>
-      {!collection && planExperiments.length > 1 && <SelectMenu label="Gravação do plano" value={experimentId ?? ""} onChange={id => navigate({ name: "validation", experimentId: id })}
+      {!collection && planExperiments.length > 1 && <SelectMenu label={t("Gravação do plano")} value={experimentId ?? ""} onChange={id => navigate({ name: "validation", experimentId: id })}
         options={planExperiments.map(item => ({ value: item.id, label: item.title }))} />}
-      {hashProgress !== null && <span role="status">Verificando SHA-256 do vídeo · {hashProgress}%</span>}
-      {cacheSha && !fromCache && <span>Verificando o original no cache local…</span>}
-      {fromCache?.url && <span>Original verificado no cache local.</span>}
-      {fromCache && !fromCache.url && !file && <span>Selecione o arquivo original para abrir esta gravação.</span>}
-      {videoSha && recording && <small>SHA-256 verificado · {videoSha}</small>}
-      {pilot && !recording && videoSha && <p>{collection ? "O SHA-256 do arquivo difere do original desta gravação."
-        : "O nome, tamanho, hash, protocolo ou dimensões do vídeo não correspondem ao experimento e ao plano importado."}</p>}
-      {recording && <p>{recording.videoId} · {recording.protocol} · {partitionLabels[recording.partition]} · PTS obtido por FFprobe</p>}
+      {hashProgress !== null && <span role="status">{t("Verificando SHA-256 do vídeo · ")}{hashProgress}%</span>}
+      {cacheSha && !fromCache && <span>{t("Verificando o original no cache local…")}</span>}
+      {fromCache?.url && <span>{t("Original verificado no cache local.")}</span>}
+      {fromCache && !fromCache.url && !file && <span>{t("Selecione o arquivo original para abrir esta gravação.")}</span>}
+      {videoSha && recording && <small>{t("SHA-256 verificado · ")}{videoSha}</small>}
+      {pilot && !recording && videoSha && <p>{collection ? t("O SHA-256 do arquivo difere do original desta gravação.")
+        : t("O nome, tamanho, hash, protocolo ou dimensões do vídeo não correspondem ao experimento e ao plano importado.")}</p>}
+      {recording && <p>{recording.videoId} · {recording.protocol} · {t(partitionLabels[recording.partition])}{t(" · PTS obtido por FFprobe")}</p>}
       {collectionRecordings.length > 0 && <div className="validation-actions">
         <Button variant="secondary" disabled={busy || !developmentReferences.length}
-          onClick={() => void exportCollection("development", developmentReferences)}>Exportar referências de desenvolvimento</Button>
+          onClick={() => void exportCollection("development", developmentReferences)}>{t("Exportar referências de desenvolvimento")}</Button>
         <Button variant="secondary" disabled={busy || !testReferences.length}
-          onClick={() => void exportCollection("test", testReferences)}>Exportar referências de teste</Button>
-        {!developmentReferences.length && !testReferences.length && <p>Carregue um plano com os animais e as partições definidos para exportar o conjunto.</p>}
+          onClick={() => void exportCollection("test", testReferences)}>{t("Exportar referências de teste")}</Button>
+        {!developmentReferences.length && !testReferences.length && <p>{t("Carregue um plano com os animais e as partições definidos para exportar o conjunto.")}</p>}
       </div>}
     </section>
     {recording && <div className="validation-layout">
       <section className="panel">
         <div className="validation-controls">
-          <SelectMenu label="Trecho" value={mode} onChange={setMode} options={[{value:"frames",label:`Frames do piloto (${recording.frames.length})`},...recording.clips.map(item=>({value:String(item.clipIndex),label:`Clipe ${item.clipIndex+1} · ${item.startSec.toFixed(1)}–${item.endSec.toFixed(1)} s`}))]}/>
-          <Button variant="secondary" disabled={busy || framePosition === 0} onClick={() => setFramePosition(index => index - 1)}>Frame anterior</Button>
-          <Button variant="secondary" disabled={busy || framePosition >= frames.length - 1} onClick={() => setFramePosition(index => index + 1)}>Próximo frame</Button>
-          {plannedPoints.length > 0 && <Button variant="secondary" disabled={busy || !nextPending} onClick={goToPendingPoint}>Próximo ponto pendente</Button>}
+          <SelectMenu label={t("Trecho")} value={mode} onChange={setMode} options={[{value:"frames",label:t("Frames do piloto ({0})", recording.frames.length)},...recording.clips.map(item=>({value:String(item.clipIndex),label:t("Clipe {0} · {1}–{2} s", item.clipIndex+1, item.startSec.toFixed(1), item.endSec.toFixed(1))}))]}/>
+          <Button variant="secondary" disabled={busy || framePosition === 0} onClick={() => setFramePosition(index => index - 1)}>{t("Frame anterior")}</Button>
+          <Button variant="secondary" disabled={busy || framePosition >= frames.length - 1} onClick={() => setFramePosition(index => index + 1)}>{t("Próximo frame")}</Button>
+          {plannedPoints.length > 0 && <Button variant="secondary" disabled={busy || !nextPending} onClick={goToPendingPoint}>{t("Próximo ponto pendente")}</Button>}
           <span>Frame {current?.frameIndex ?? "—"} · {current?.timestampSec.toFixed(3) ?? "—"} s · {framePosition + 1}/{frames.length}</span>
         </div>
         <div className="validation-video-stage" style={{ aspectRatio: `${recording.width} / ${recording.height}` }}>
           {videoUrl && <video ref={videoRef} src={videoUrl} playsInline muted
             onLoadedMetadata={event => { event.currentTarget.currentTime = seekTime ?? 0; }}
             onLoadedData={confirmPresentedFrame} onSeeked={confirmPresentedFrame}
-            onError={() => { setFrameConfirmed(false); setMessage("Não foi possível reproduzir o original neste dispositivo."); }} />}
+            onError={() => { setFrameConfirmed(false); setMessage(t("Não foi possível reproduzir o original neste dispositivo.")); }} />}
           <svg ref={overlayRef} viewBox={`0 0 ${recording.width} ${recording.height}`}
-            preserveAspectRatio="xMidYMid meet" onPointerDown={placePoint} aria-label="Marcar ponto de referência humana">
+            preserveAspectRatio="xMidYMid meet" onPointerDown={placePoint} aria-label={t("Marcar ponto de referência humana")}>
             {point && visibility === "visible" && <circle cx={point.x} cy={point.y} r={Math.max(4, recording.width / 160)} fill="#f5c64d" stroke="#141a17" strokeWidth="2" />}
           </svg>
         </div>
-        <p>{frameConfirmed ? "Frame apresentado confirmado no tempo PTS selecionado." : "Aguardando apresentação do frame selecionado. Anotação bloqueada."}</p>
+        <p>{frameConfirmed ? t("Frame apresentado confirmado no tempo PTS selecionado.") : t("Aguardando apresentação do frame selecionado. Anotação bloqueada.")}</p>
       </section>
       <aside className="panel validation-form">
-        <h2>Anotação independente</h2>
-        <label>Identificador do anotador <input value={annotatorId} disabled={busy} onChange={event => setAnnotatorId(event.target.value)} placeholder="observador_1" /></label>
+        <h2>{t("Anotação independente")}</h2>
+        <label>{t("Identificador do anotador ")}<input value={annotatorId} disabled={busy} onChange={event => setAnnotatorId(event.target.value)} placeholder={t("observador_1")} /></label>
         <label>Animal <input value={recording.animalId ?? animalId} readOnly={Boolean(recording.animalId)} disabled={busy}
           onChange={event => setAnimalId(event.target.value)} /></label>
-        {plannedPoints.length > 0 && <p>{plannedPoints.length - pending.length}/{plannedPoints.length} pontos enviados ou aprovados para este anotador.</p>}
-        <SelectMenu label="Ponto" disabled={busy} value={customKeypoint || !keypoints.includes(keypoint) ? "custom" : keypoint}
+        {plannedPoints.length > 0 && <p>{plannedPoints.length - pending.length}/{plannedPoints.length}{t(" pontos enviados ou aprovados para este anotador.")}</p>}
+        <SelectMenu label={t("Ponto")} disabled={busy} value={customKeypoint || !keypoints.includes(keypoint) ? "custom" : keypoint}
           onChange={value=>{setCustomKeypoint(value === "custom");if(value !== "custom")setKeypoint(value);}}
-          options={[...keypoints.map(value=>({value,label:anatomyPlan ? wistarAnatomy[value as keyof typeof wistarAnatomy][0] : value})),{value:"custom",label:"Outro ponto…"}]}/>
-        {(customKeypoint || !keypoints.includes(keypoint)) && <label>Nome do ponto <input value={keypoint} onChange={event=>setKeypoint(event.target.value)}/></label>}
-        <small>{anatomyPlan ? anatomyPoint?.[1] ?? "Registre a definição do ponto adicional junto com o protocolo." : <>Use uma definição fixa por protocolo. <code>box_center</code> é o centro geométrico de uma caixa e <code>body_center</code> é anatômico.</>}</small>
-        <SelectMenu label="Visibilidade" disabled={busy} value={visibility} onChange={value=>{setVisibility(value as Visibility);setPoint(null);}} options={Object.entries(visibilityLabels).map(([value,label])=>({value,label:anatomyPlan && value === "not_visible" ? "Fora do quadro" : label}))}/>
-        {visibility === "visible" ? <p>{point ? `x ${point.x.toFixed(1)} · y ${point.y.toFixed(1)} px` : "Clique no vídeo para marcar o ponto."}</p>
-          : <p>Sem coordenada: a visibilidade ficará registrada sem inventar uma posição.</p>}
-        <p>Status: <strong>{selected?.status ?? "não anotado"}</strong>{selected && ` · revisão ${selected.revision}`}</p>
-        {frameRows.length > 0 && <div className="validation-observers"><strong>Anotações neste frame</strong>
+          options={[...keypoints.map(value=>({value,label:anatomyPlan ? t(wistarAnatomy[value as keyof typeof wistarAnatomy][0]) : value})),{value:"custom",label:t("Outro ponto…")}]}/>
+        {(customKeypoint || !keypoints.includes(keypoint)) && <label>{t("Nome do ponto ")}<input value={keypoint} onChange={event=>setKeypoint(event.target.value)}/></label>}
+        <small>{anatomyPlan ? t(anatomyPoint?.[1] ?? "Registre a definição do ponto adicional junto com o protocolo.") : <>{t("Use uma definição fixa por protocolo. ")}<code>box_center</code>{t(" é o centro geométrico de uma caixa e ")}<code>body_center</code>{t(" é anatômico.")}</>}</small>
+        <SelectMenu label={t("Visibilidade")} disabled={busy} value={visibility} onChange={value=>{setVisibility(value as Visibility);setPoint(null);}} options={Object.entries(visibilityLabels).map(([value,label])=>({value,label:anatomyPlan && value === "not_visible" ? t("Fora do quadro") : t(label)}))}/>
+        {visibility === "visible" ? <p>{point ? `x ${point.x.toFixed(1)} · y ${point.y.toFixed(1)} px` : t("Clique no vídeo para marcar o ponto.")}</p>
+          : <p>{t("Sem coordenada: a visibilidade ficará registrada sem inventar uma posição.")}</p>}
+        <p>{t("Status: ")}<strong>{selected?.status ?? t("não anotado")}</strong>{selected && t(" · revisão {0}", selected.revision)}</p>
+        {frameRows.length > 0 && <div className="validation-observers"><strong>{t("Anotações neste frame")}</strong>
           {frameRows.map(row => <button type="button" key={row.id}
             onClick={() => { setAnnotatorId(row.annotatorId); setAnimalId(row.animalId); setKeypoint(row.keypoint); }}>
             {row.annotatorId} · {row.animalId} · {row.keypoint} · {row.status}
           </button>)}</div>}
-        <div className="validation-actions"><Button disabled={busy || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal} onClick={() => void save(false)}>Salvar rascunho</Button>
+        <div className="validation-actions"><Button disabled={busy || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal} onClick={() => void save(false)}>{t("Salvar rascunho")}</Button>
           <Button disabled={busy || !frameConfirmed || !rowsReady || !annotatorId.trim() || !currentAnimal} onClick={() => void save(true)}>
-            {anatomyPoint && mode === "frames" && nextPending ? "Enviar e avançar" : "Enviar para revisão"}
+            {anatomyPoint && mode === "frames" && nextPending ? t("Enviar e avançar") : t("Enviar para revisão")}
           </Button></div>
-        <label>Identificador do revisor <input value={reviewerId} onChange={event => setReviewerId(event.target.value)} placeholder="revisor_1" /></label>
-        <div className="validation-actions"><Button disabled={!canReview} onClick={() => void review(true)}>Aprovar</Button>
-          <Button variant="secondary" disabled={!canReview} onClick={() => void review(false)}>Rejeitar</Button></div>
-        <p>{rows.length} anotações neste vídeo · {rows.filter(row => row.status === "approved").length} aprovadas. Dois observadores podem anotar o mesmo frame; o comparador exigirá escolha explícita quando houver duplicatas.</p>
-        <div className="validation-actions"><Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.csv`, humanReferenceCsv(rows), "text/csv;charset=utf-8")}>Exportar CSV</Button>
+        <label>{t("Identificador do revisor ")}<input value={reviewerId} onChange={event => setReviewerId(event.target.value)} placeholder={t("revisor_1")} /></label>
+        <div className="validation-actions"><Button disabled={!canReview} onClick={() => void review(true)}>{t("Aprovar")}</Button>
+          <Button variant="secondary" disabled={!canReview} onClick={() => void review(false)}>{t("Rejeitar")}</Button></div>
+        <p>{rows.length}{t(" anotações neste vídeo · ")}{rows.filter(row => row.status === "approved").length}{t(" aprovadas. Dois observadores podem anotar o mesmo frame; o comparador exigirá escolha explícita quando houver duplicatas.")}</p>
+        <div className="validation-actions"><Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.csv`, humanReferenceCsv(rows), "text/csv;charset=utf-8")}>{t("Exportar CSV")}</Button>
           <Button variant="secondary" disabled={!rows.length} onClick={() => downloadText(`human-reference-${recording.videoId}.json`, JSON.stringify({
             schemaVersion: 1, anatomySchema: pilot?.anatomySchema, selectionVersion: pilot?.selectionVersion, recording, annotations: rows,
-          }, null, 2), "application/json")}>Exportar JSON</Button>
-          <Button variant="secondary" onClick={() => void exportHistory()}>Exportar histórico</Button></div>
+          }, null, 2), "application/json")}>{t("Exportar JSON")}</Button>
+          <Button variant="secondary" onClick={() => void exportHistory()}>{t("Exportar histórico")}</Button></div>
       </aside>
     </div>}
     {message && <p role="status" className="validation-message">{message}</p>}
-    {!isTauriRuntime() && <p>Salvamento de referências humanas disponível no aplicativo desktop.</p>}
+    {!isTauriRuntime() && <p>{t("Salvamento de referências humanas disponível no aplicativo desktop.")}</p>}
   </div>;
 }

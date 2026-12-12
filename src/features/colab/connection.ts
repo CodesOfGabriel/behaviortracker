@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { invoke } from "@tauri-apps/api/core";
 
 export const COLAB_PROFILE_ID = "local-default";
@@ -43,7 +44,7 @@ export async function loadColabSummary() {
     return await Promise.race([
       invoke<OAuthProfileSummary>("get_google_oauth_config", { profileId: COLAB_PROFILE_ID }),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error("A verificação da sessão Google demorou demais. Você pode tentar entrar novamente.")), GOOGLE_SESSION_CHECK_TIMEOUT_MS);
+        timeout = setTimeout(() => reject(new Error(t("A verificação da sessão Google demorou demais. Você pode tentar entrar novamente."))), GOOGLE_SESSION_CHECK_TIMEOUT_MS);
       }),
     ]);
   } finally {
@@ -62,17 +63,17 @@ export function parseGoogleDesktopCredentials(text: string, managedClientId?: st
   try {
     document = JSON.parse(text);
   } catch {
-    throw new Error("Selecione o JSON de credenciais baixado do Google Cloud.");
+    throw new Error(t("Selecione o JSON de credenciais baixado do Google Cloud."));
   }
 
   const clientId = document?.installed?.client_id;
   const clientSecret = document?.installed?.client_secret;
   if (typeof clientId !== "string" || !clientId.trim().endsWith(".apps.googleusercontent.com")
     || typeof clientSecret !== "string" || !clientSecret.trim()) {
-    throw new Error("O JSON deve conter o Client ID e o Client Secret de um cliente OAuth do tipo Aplicativo para computador.");
+    throw new Error(t("O JSON deve conter o Client ID e o Client Secret de um cliente OAuth do tipo Aplicativo para computador."));
   }
   if (managedClientId && clientId.trim() !== managedClientId) {
-    throw new Error("O JSON pertence a outro cliente OAuth. Selecione o arquivo do cliente usado por esta versão do aplicativo.");
+    throw new Error(t("O JSON pertence a outro cliente OAuth. Selecione o arquivo do cliente usado por esta versão do aplicativo."));
   }
   return { clientId: clientId.trim(), clientSecret: clientSecret.trim() };
 }

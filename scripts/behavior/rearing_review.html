@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisão de rearing · Campo Aberto</title>
+<style>
+  :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#121919;color:#f1f7f5}
+  *{box-sizing:border-box}body{margin:0}main{max-width:1000px;margin:auto;padding:14px}
+  h1{margin:0 0 8px;font-size:clamp(1.35rem,3vw,1.75rem)}p{margin:7px 0;color:#d1e2de}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+  video{display:block;width:100%;height:min(48vh,500px);background:#080c0b;border-radius:8px}
+  button,input,select,textarea{font:inherit;color:inherit;background:#21332f;border:1px solid #69877d;border-radius:7px;padding:8px;min-height:44px}
+  button{cursor:pointer}button:disabled{opacity:.55;cursor:default}button.primary{background:#a9e7ce;color:#112821;font-weight:650}
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #8af5cd;outline-offset:3px}
+  #queue{max-width:100%;flex:1}#timeline{width:100%;padding:0;accent-color:#a9e7ce}
+  #status{min-height:24px;margin-bottom:0}output{font-variant-numeric:tabular-nums}
+  textarea{width:100%}summary{padding:8px 0;cursor:pointer}#saved{max-width:100%}
+</style>
+<main>
+  <h1>Revisão de rearing</h1>
+  <p>Marque o primeiro quadro em que o animal se ergue sobre as patas traseiras e o primeiro quadro em que volta ao chão. Use “Incerto” se a postura estiver encoberta ou ambígua.</p>
+  <div class="row">
+    <label for="reviewer">Anotador</label><input id="reviewer" autocomplete="off">
+    <label for="queue">Trecho</label><select id="queue"></select>
+    <button id="previousTask" aria-label="Trecho anterior">‹</button><button id="nextTask" aria-label="Próximo trecho">›</button>
+  </div>
+  <video id="video" playsinline preload="metadata" aria-label="Vídeo original sem marcações"></video>
+  <input id="timeline" type="range" min="0" value="0" step="1" aria-label="Posição no vídeo">
+  <div class="row">
+    <button id="play">Reproduzir</button><button id="prev">Quadro anterior</button><button id="next">Próximo quadro</button>
+    <label for="speed">Velocidade</label><select id="speed"><option value=".25">0,25×</option><option value=".5" selected>0,5×</option><option value="1">1×</option></select>
+    <output id="clock"></output>
+  </div>
+  <div class="row">
+    <button id="start">Marcar início</button><button id="end">Marcar fim</button><button id="last">Fim do vídeo</button>
+    <output id="bounds"></output>
+  </div>
+  <div class="row">
+    <label for="label">Comportamento</label><select id="label">
+      <option value="REARING_UNSPECIFIED">Rearing</option><option value="NON_REARING">Não rearing</option><option value="UNKNOWN">Incerto</option>
+    </select>
+    <label for="example">Contexto</label><select id="example">
+      <option value="">Sem categoria</option><option value="walking">Caminhada / farejamento</option><option value="grooming">Grooming</option>
+      <option value="turning">Giro</option><option value="wall">Investigação da parede</option><option value="reflection">Reflexo / sombra</option>
+      <option value="intervention">Entrada do pesquisador</option><option value="other">Outro</option>
+    </select>
+    <button class="primary" id="save">Salvar trecho</button>
+  </div>
+  <div class="row">
+    <label for="saved">Trechos salvos</label><select id="saved"></select><button id="remove">Remover trecho</button>
+    <label><input id="complete" type="checkbox"> Revisei a gravação inteira</label>
+  </div>
+  <p id="status" role="status"></p>
+  <div class="row">
+    <button id="json">Baixar JSON</button><button id="csv">Baixar CSV</button>
+    <label for="restore">Restaurar JSON</label><input id="restore" type="file" accept=".json,application/json">
+  </div>
+  <details><summary>Copiar anotações se o navegador bloquear o download</summary>
+    <div class="row"><button id="showJson">Mostrar JSON</button><button id="showCsv">Mostrar CSV</button></div>
+    <textarea id="copy" readonly rows="4" aria-label="Anotações para copiar"></textarea>
+  </details>
+</main>
+<script id="bundle" type="application/json">__OFT_REARING_REVIEW_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("bundle").textContent);
+$("bundle").remove();
+const video = $("video");
+const sourceById = new Map(data.videos.map(source => [source.videoId, source]));
+const key = "oft-rearing-v1:" + data.videos.map(source => source.videoSha256).join(":");
+const empty = {annotatorId:"", intervals:[], completed:[]};
+let review;
+try { review = JSON.parse(localStorage.getItem(key)) || empty; } catch { review = empty; }
+let item = 0, source, frame = 0, first = null, end = null, objectUrl = null, seekGeneration = 0;
+const types = {REARING_UNSPECIFIED:"Rearing", NON_REARING:"Não rearing", UNKNOWN:"Incerto"};
+const seconds = time => time?.toFixed(3).replace(".", ",") ?? "—";
+const note = message => {$("status").textContent = message;};
+function persist() {
+  review.annotatorId = $("reviewer").value.trim();
+  try { localStorage.setItem(key, JSON.stringify(review)); return true; }
+  catch { note("Armazenamento indisponível. Exporte o JSON antes de sair."); return false; }
+}
+function nearest(time) {
+  let a=0, b=source.displayTimes.length;
+  while (a<b) {
+    const middle=(a+b)>>1;
+    if (source.displayTimes[middle]<=time+1e-7) a=middle+1; else b=middle;
+  }
+  return Math.max(0,a-1);
+}
+function draw() {
+  $("timeline").value = frame;
+  $("clock").textContent = seconds(source.times[frame])+" s · "+(frame+1)+" / "+source.times.length;
+  $("prev").disabled = frame===0;
+  $("next").disabled = frame===source.times.length-1;
+  $("bounds").textContent = seconds(first)+"–"+seconds(end)+" s";
+  $("previousTask").disabled = item===0;
+  $("nextTask").disabled = item===data.tasks.length-1;
+}
+function seek(index) {
+  video.pause();
+  frame=Math.max(0,Math.min(index,source.times.length-1));
+  const start=source.displayTimes[frame], stop=source.displayTimes[frame+1]??source.displayDuration;
+  const at=(start+stop)/2, generation=++seekGeneration;
+  if (!video.readyState) {
+    video.addEventListener("loadedmetadata",()=>{if(generation===seekGeneration) video.currentTime=at;},{once:true});
+  } else video.currentTime=at;
+  draw();
+}
+function showSaved() {
+  const saved=review.intervals.filter(row=>row.videoId===source.videoId);
+  $("saved").replaceChildren(...saved.map(row=>new Option(seconds(row.startSec)+"–"+seconds(row.endSec)+" · "+types[row.label],row.id)));
+  $("remove").disabled = !saved.length;
+  $("complete").checked = review.completed.includes(source.videoId);
+}
+function choose(index) {
+  if (index<0 || index>=data.tasks.length) return;
+  item=index;
+  const task=data.tasks[index], selected=sourceById.get(task.videoId);
+  if (selected!==source) {
+    video.pause();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    source=selected;
+    const clips=[];
+    for (let i=0;i<selected.media.length;i+=65536) {
+      clips.push(Uint8Array.from(atob(selected.media.slice(i,i+65536)), c=>c.charCodeAt(0)));
+    }
+    objectUrl=URL.createObjectURL(new Blob(clips,{type:"video/mp4"}));
+    video.src=objectUrl;
+    video.load();
+    $("timeline").max=source.times.length-1;
+  }
+  $("queue").value=String(index);
+  first=end=null; showSaved();
+  seek(task.kind==="peak" ? nearest(Math.max(0,source.displayTimes[task.frame]-.7)) : task.frame);
+}
+function bounds(which) {
+  if (video.seeking || !video.readyState) {note("Aguarde a imagem do quadro.");return;}
+  if (!video.paused && !video.requestVideoFrameCallback) frame=nearest(video.currentTime);
+  video.pause();
+  if (which==="start") first=source.times[frame]; else end=source.times[frame];
+  draw();
+}
+function save() {
+  const annotatorId=$("reviewer").value.trim(), label=$("label").value;
+  if (!annotatorId) {note("Informe o nome ou código do anotador.");$("reviewer").focus();return;}
+  if (first===null || end===null || end<=first) {note("Marque o início e um fim posterior.");return;}
+  if (review.intervals.some(row=>row.videoId===source.videoId && row.startSec<end && first<row.endSec)) {
+    note("Este trecho já contém uma anotação. Revise os limites ou remova o trecho anterior.");return;
+  }
+  const task=data.tasks[item];
+  const peakId=label==="REARING_UNSPECIFIED" && task.peakId && first<=source.times[task.frame] && source.times[task.frame]<end ? task.peakId : null;
+  review.intervals.push({id:Date.now()+"-"+Math.random().toString(36).slice(2,8),videoId:source.videoId,videoSha256:source.videoSha256,
+    trackingJobId:source.trackingJobId,startSec:first,endSec:end,label,exampleKind:label==="REARING_UNSPECIFIED" ? "" : $("example").value,peakId,annotatorId});
+  const saved=persist(); first=end=null; draw(); showSaved();
+  if (saved) note("Trecho salvo.");
+}
+function exportData() {
+  const annotatorId=$("reviewer").value.trim();
+  if (review.completed.length && !annotatorId) throw new Error("Informe o nome ou código do anotador.");
+  const intervals=[...review.intervals];
+  for (const id of review.completed) {
+    const s=sourceById.get(id), marked=intervals.filter(row=>row.videoId===id).sort((a,b)=>a.startSec-b.startSec);
+    let from=0;
+    for (const span of [...marked,{startSec:s.duration,endSec:s.duration}]) {
+      if (span.startSec>from) intervals.push({videoId:id,videoSha256:s.videoSha256,trackingJobId:s.trackingJobId,startSec:from,
+        endSec:span.startSec,label:"NON_REARING",exampleKind:"",peakId:null,annotatorId,completionDerived:true});
+      from=span.endSec;
+    }
+  }
+  intervals.sort((a,b)=>a.videoId.localeCompare(b.videoId)||a.startSec-b.startSec);
+  return {schemaVersion:1,mode:data.mode,annotatorId,completed:review.completed,intervals,manualIntervals:review.intervals};
+}
+function serialize(kind) {
+  const result=exportData();
+  if (kind==="json") return JSON.stringify(result,null,2);
+  const header=["video_id","video_sha256","tracking_job_id","start_sec","end_sec","label","example_kind","peak_annotation_id","annotator_id","completion_derived"];
+  const csvCell=value=>{
+    let text=String(value??"");
+    if (/^[=+@\-\t\r]/.test(text)) text="'"+text;
+    return '"'+text.replaceAll('"','""')+'"';
+  };
+  const lines=result.intervals.map(row=>[row.videoId,row.videoSha256,row.trackingJobId,row.startSec,row.endSec,row.label,row.exampleKind,row.peakId,row.annotatorId,
+    row.completionDerived===true ? "true" : "false"].map(csvCell).join(","));
+  return [header.join(","),...lines].join("\r\n")+"\r\n";
+}
+function exportFile(kind, copy=false) {
+  try {
+    const value=serialize(kind);
+    if (copy) {
+      $("copy").value=value;$("copy").focus();$("copy").select();return;
+    }
+    const url=URL.createObjectURL(new Blob([value],{type:kind==="csv"?"text/csv;charset=utf-8":"application/json"}));
+    const link=document.createElement("a");
+    link.href=url;link.download="OFT-rearing-"+data.mode+"."+kind;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  } catch(error) {note(error.message);}
+}
+async function restore(file) {
+  if (!file) return;
+  try {
+    const saved=JSON.parse(await file.text());
+    if (saved.schemaVersion!==1 || saved.mode!==data.mode || !Array.isArray(saved.manualIntervals) ||
+        !Array.isArray(saved.completed) || typeof saved.annotatorId!=="string") throw new Error();
+    const bySource=new Map();
+    for (const row of saved.manualIntervals) {
+      const s=sourceById.get(row.videoId);
+      if (!s || row.videoSha256!==s.videoSha256 || row.trackingJobId!==s.trackingJobId ||
+          !Number.isFinite(row.startSec) || !Number.isFinite(row.endSec) || row.startSec<0 ||
+          row.endSec<=row.startSec || row.endSec>s.duration || !Object.hasOwn(types,row.label) ||
+          typeof row.id!=="string" || typeof row.annotatorId!=="string" || !row.annotatorId.trim()) throw new Error();
+      if (!bySource.has(row.videoId)) bySource.set(row.videoId,[]);
+      bySource.get(row.videoId).push(row);
+    }
+    for (const rows of bySource.values()) {
+      rows.sort((a,b)=>a.startSec-b.startSec);
+      if (rows.some((row,i)=>i>0 && row.startSec<rows[i-1].endSec)) throw new Error();
+    }
+    if (saved.completed.some(id=>!sourceById.has(id))) throw new Error();
+    review={annotatorId:saved.annotatorId,intervals:saved.manualIntervals,completed:[...new Set(saved.completed)]};
+    $("reviewer").value=review.annotatorId;
+    const restored=persist();showSaved();
+    if (restored) note("Anotações restauradas.");
+  } catch {note("O JSON não corresponde a este pacote de revisão.");}
+}
+$("queue").replaceChildren(...data.tasks.map((task,i)=>{
+  const s=sourceById.get(task.videoId);
+  return new Option(s.name+" · "+(task.kind==="session"?"Vídeo completo":(task.kind==="peak"?"Ápice salvo":"Trecho de comparação")+" · "+seconds(s.times[task.frame])+" s"),i);
+}));
+$("reviewer").value=review.annotatorId;
+$("reviewer").onchange=persist;
+$("queue").onchange=e=>choose(Number(e.target.value));
+$("previousTask").onclick=()=>choose(item-1);
+$("nextTask").onclick=()=>choose(item+1);
+$("timeline").oninput=e=>seek(Number(e.target.value));
+$("play").onclick=()=>{if(video.paused) video.play().catch(()=>note("Não foi possível reproduzir o vídeo."));else video.pause();};
+video.addEventListener("play",()=>{$("play").textContent="Pausar";});
+for (const event of ["pause","ended"]) video.addEventListener(event,()=>{$("play").textContent="Reproduzir";});
+if (video.requestVideoFrameCallback) {
+  const presented=(_, metadata)=>{
+    if(source && !video.paused && !video.seeking){frame=nearest(metadata.mediaTime);draw();}
+    video.requestVideoFrameCallback(presented);
+  };
+  video.requestVideoFrameCallback(presented);
+} else {
+  video.addEventListener("timeupdate",()=>{if(!video.paused){frame=nearest(video.currentTime);draw();}});
+}
+video.addEventListener("loadedmetadata",()=>{video.playbackRate=Number($("speed").value);});
+video.addEventListener("error",()=>note("Não foi possível abrir o vídeo neste navegador."));
+$("speed").onchange=e=>{video.playbackRate=Number(e.target.value);};
+$("prev").onclick=()=>seek(frame-1);$("next").onclick=()=>seek(frame+1);
+$("start").onclick=()=>bounds("start");$("end").onclick=()=>bounds("end");
+$("last").onclick=()=>{end=source.duration;draw();};
+$("save").onclick=save;
+$("saved").onchange=e=>{const row=review.intervals.find(r=>r.id===e.target.value);if(row)seek(nearest(row.startSec));};
+$("remove").onclick=()=>{review.intervals=review.intervals.filter(r=>r.id!==$("saved").value);const saved=persist();showSaved();if(saved)note("Trecho removido.");};
+$("complete").onchange=e=>{
+  if (e.target.checked && !confirm("Os trechos sem marcação serão exportados como “Não rearing”. Confirme apenas se você revisou o vídeo inteiro.")) {
+    e.target.checked=false;return;
+  }
+  review.completed=review.completed.filter(id=>id!==source.videoId);
+  if(e.target.checked)review.completed.push(source.videoId);
+  persist();
+};
+$("restore").onchange=e=>{void restore(e.target.files[0]); e.target.value="";};
+for (const kind of ["json","csv"]) $(kind).onclick=()=>exportFile(kind);
+$("showJson").onclick=()=>exportFile("json",true);$("showCsv").onclick=()=>exportFile("csv",true);
+choose(0);
+</script>
+</html>

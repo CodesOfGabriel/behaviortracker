@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "../results/AnalysisDetailsLayout";
 import { ResultMotionChart } from "../results/ResultMotionChart";
 import { Card, CardHeader, CardTitle, CardContent } from "../../components/ui/card";
@@ -43,7 +44,7 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   const hasAnatomy = useMemo(() => samples.some(row => row.wistarLab), [samples]);
   const rewardRemovals = useMemo(() => confirmedRamRewardRemovals(experiment, job.videoSha256), [experiment, job.videoSha256]);
   const issues = useMemo(() => samples.map((s, i) => ({ s, i })).filter(({s}) => s.status !== "valid" || s.source === "predicted"), [samples]);
-  const issueOptions = useMemo(() => issues.slice(0,300).map(({s,i}) => ({value:String(i),label:`${s.frameIndex} · ${s.reason??"Incerto"}`})), [issues]);
+  const issueOptions = useMemo(() => issues.slice(0,300).map(({s,i}) => ({value:String(i),label:`${s.frameIndex} · ${s.reason??t("Incerto")}`})), [issues]);
   const width = experiment.video.width, height = experiment.video.height;
   const staleMask = job.config.walkableMaskVersion !== experiment.geometry.walkableMaskVersion;
   const walkableFloor = experiment.geometry.walkablePolygonPx;
@@ -77,7 +78,7 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
       reviewStatus: "pending", raw, corrected: samples, correctionHistory: events,
       confirmedRewardRemovals: rewardRemovals,
       derived: staleMask ? null : { ...result, rewardRemoval: rewardRemovals.length ? "CONFIRMED_BY_VIDEO_REVIEW" : result.rewardRemoval },
-      derivedUnavailableReason: staleMask ? "Máscara alterada após o tracking" : result.eventError };
+      derivedUnavailableReason: staleMask ? t("Máscara alterada após o tracking") : result.eventError };
     downloadText(`${experiment.id}-${job.jobId}-ram-review.json`, JSON.stringify(payload), "application/json");
   }
   const trajectory = useMemo(() => boxCenterTrajectory(samples.slice(Math.max(0,index-150), index+1), width, height),
@@ -86,24 +87,24 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
   const displacementChart = useMemo(() => {
     const graphStride = Math.max(1, Math.ceil(result.displacement.length / 1000));
     const graphMax = result.displacement.reduce((maximum, point) => Math.max(maximum, point.distancePx ?? 0), 1);
-    return <Card><CardHeader><CardTitle>Deslocamento por quadro</CardTitle></CardHeader><CardContent>
-      <svg viewBox="0 0 1000 140" className="ram-displacement-chart" role="img" aria-label="Deslocamento observado com lacunas">
+    return <Card><CardHeader><CardTitle>{t("Deslocamento por quadro")}</CardTitle></CardHeader><CardContent>
+      <svg viewBox="0 0 1000 140" className="ram-displacement-chart" role="img" aria-label={t("Deslocamento observado com lacunas")}>
         {result.displacement.filter((_, i) => i % graphStride === 0).map(point => point.distancePx == null
           ? <line key={point.frameIndex} x1={point.timestampSec / duration * 1000} x2={point.timestampSec / duration * 1000} y1={0} y2={140} stroke="#ffb84c" opacity=".35"/>
           : <circle key={point.frameIndex} cx={point.timestampSec / duration * 1000} cy={135 - point.distancePx / graphMax * 130} r={2} fill="#51ddce"/>)}
       </svg>
-      <p>Tempo: 0–{duration.toFixed(1)} s · deslocamento: 0–{graphMax.toFixed(1)} px por frame. Trechos em amarelo não entram nas métricas.</p>
+      <p>{t("Tempo: 0–")}{duration.toFixed(1)}{t(" s · deslocamento: 0–")}{graphMax.toFixed(1)}{t(" px por frame. Trechos em amarelo não entram nas métricas.")}</p>
     </CardContent></Card>;
   }, [result.displacement, duration]);
   const allowedBox = box !== emptyBox && [box.x,box.y,box.width,box.height].every(Number.isFinite)
     && box.x >= 0 && box.y >= 0 && box.width > 0 && box.height > 0 && box.x + box.width <= width && box.y + box.height <= height;
-  return <AnalysisDetailsLayout className="ram-review-panel" video={<DetailsVideoCard description="Caixa corporal, trajetória e revisão por quadro.">
-    {!videoUrl&&<p className="details-chart-note">Abra o vídeo original para sincronizar a revisão visual.</p>}
+  return <AnalysisDetailsLayout className="ram-review-panel" video={<DetailsVideoCard description={t("Caixa corporal, trajetória e revisão por quadro.")}>
+    {!videoUrl&&<p className="details-chart-note">{t("Abra o vídeo original para sincronizar a revisão visual.")}</p>}
     {sample && <>
       <DetailsVideoStage className="ram-review-video" canExpand={Boolean(videoUrl)}>
         {videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" controls controlsList="nofullscreen" playsInline />
           : <div style={{ aspectRatio: `${width}/${height}` }} />}
-        <svg viewBox={`0 0 ${width} ${height}`} onClick={move} style={{ pointerEvents: synchronized && editPosition ? "auto" : "none" }} aria-label="Caixa corporal e trajetória no frame atual">
+        <svg viewBox={`0 0 ${width} ${height}`} onClick={move} style={{ pointerEvents: synchronized && editPosition ? "auto" : "none" }} aria-label={t("Caixa corporal e trajetória no frame atual")}>
           {synchronized && <>
           <g ref={arenaOverlayRef} transform={videoUrl ? arenaVideoTransform(sample) : undefined}>
           {!staleMask && walkableFloor && job.report.cameraRegistration && sample.reason !== "camera_shift" &&
@@ -128,21 +129,21 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
       {job.report.wistarLab && <WistarLabCoverage summary={job.report.wistarLab} />}
       {videoUrl && job.report.wistarLab && <WistarLabLayerControls layers={anatomyLayers} onChange={setAnatomyLayers}/>}
       {videoUrl && (hasAnatomy || job.report.wistarLab) && <div className="ram-frame-note">
-        {pose ? <WistarLabFrameNote pose={pose} layers={anatomyLayers}/> : <p className="details-chart-note">Dados anatômicos indisponíveis neste quadro.</p>}
+        {pose ? <WistarLabFrameNote pose={pose} layers={anatomyLayers}/> : <p className="details-chart-note">{t("Dados anatômicos indisponíveis neste quadro.")}</p>}
       </div>}
-      <label>Frame {sample.frameIndex} · {sample.timestampSec.toFixed(3)} s<input aria-label="Navegar por frame" type="range" min={0} max={samples.length-1} value={index} onChange={e=>seek(Number(e.target.value))}/></label>
-      <p role="status">{sample.status} · {sample.reason ?? "Sem justificativa legada"} · incerteza: {sample.uncertaintyPx == null ? "indisponível" : `${sample.uncertaintyPx.toFixed(1)} px`}</p>
-      <div className="results-actions"><Button variant="secondary" onClick={()=>seek(index-1)}>Frame anterior</Button><Button variant="secondary" onClick={()=>seek(index+1)}>Próximo frame</Button>
-        <Button variant="secondary" onClick={()=>seek(issues.find(x=>x.i>index)?.i ?? issues[0]?.i ?? index)}>Próximo frame incerto ({issues.length})</Button></div>
-      <SelectMenu label="Ir para um frame incerto" value="" onChange={value=>seek(Number(value))}
+      <label>Frame {sample.frameIndex} · {sample.timestampSec.toFixed(3)} s<input aria-label={t("Navegar por frame")} type="range" min={0} max={samples.length-1} value={index} onChange={e=>seek(Number(e.target.value))}/></label>
+      <p role="status">{sample.status} · {t(sample.reason ?? "Sem justificativa legada")}{t(" · incerteza: ")}{sample.uncertaintyPx == null ? t("indisponível") : `${sample.uncertaintyPx.toFixed(1)} px`}</p>
+      <div className="results-actions"><Button variant="secondary" onClick={()=>seek(index-1)}>{t("Frame anterior")}</Button><Button variant="secondary" onClick={()=>seek(index+1)}>{t("Próximo frame")}</Button>
+        <Button variant="secondary" onClick={()=>seek(issues.find(x=>x.i>index)?.i ?? issues[0]?.i ?? index)}>{t("Próximo frame incerto (")}{issues.length})</Button></div>
+      <SelectMenu label={t("Ir para um frame incerto")} value="" onChange={value=>seek(Number(value))}
         options={issueOptions}/>
-      <details className="details-corrections"><summary>Corrigir posição ou caixa</summary>
-      <fieldset disabled={!loaded || saving || !videoUrl || !synchronized}><legend>Correção do frame observado</legend>
-        <div className="results-actions"><Button variant="secondary" onClick={()=>{ videoRef.current?.pause(); setEditPosition(v=>!v); }}>{editPosition ? "Cancelar ajuste" : "Marcar centro no vídeo"}</Button>
-          <Button variant="secondary" disabled={sample.source === "predicted" || sample.xPx == null} onClick={()=>void save("CONFIRM_POINT")}>Confirmar posição e identidade</Button>
-          <Button variant="secondary" onClick={()=>void save("MARK_MISSING")}>Marcar ausente / identidade incerta</Button></div>
-        <div className="ram-box-fields">{(["x","y","width","height"] as const).map(key=><label key={key}>{({ x: "X (px)", y: "Y (px)", width: "Largura (px)", height: "Altura (px)" })[key]}<input type="number" min={0} onFocus={()=>videoRef.current?.pause()} value={box[key]} onChange={e=>setBoxDraft({ frameIndex: sample.frameIndex, box: { ...box, [key]: Number(e.target.value) } })}/></label>)}</div>
-        <Button variant="secondary" disabled={!allowedBox} onClick={()=>void save("SET_BOX",{afterBox:box})}>Salvar caixa corporal</Button>
+      <details className="details-corrections"><summary>{t("Corrigir posição ou caixa")}</summary>
+      <fieldset disabled={!loaded || saving || !videoUrl || !synchronized}><legend>{t("Correção do frame observado")}</legend>
+        <div className="results-actions"><Button variant="secondary" onClick={()=>{ videoRef.current?.pause(); setEditPosition(v=>!v); }}>{editPosition ? t("Cancelar ajuste") : t("Marcar centro no vídeo")}</Button>
+          <Button variant="secondary" disabled={sample.source === "predicted" || sample.xPx == null} onClick={()=>void save("CONFIRM_POINT")}>{t("Confirmar posição e identidade")}</Button>
+          <Button variant="secondary" onClick={()=>void save("MARK_MISSING")}>{t("Marcar ausente / identidade incerta")}</Button></div>
+        <div className="ram-box-fields">{(["x","y","width","height"] as const).map(key=><label key={key}>{({ x: "X (px)", y: "Y (px)", width: t("Largura (px)"), height: t("Altura (px)") })[key]}<input type="number" min={0} onFocus={()=>videoRef.current?.pause()} value={box[key]} onChange={e=>setBoxDraft({ frameIndex: sample.frameIndex, box: { ...box, [key]: Number(e.target.value) } })}/></label>)}</div>
+        <Button variant="secondary" disabled={!allowedBox} onClick={()=>void save("SET_BOX",{afterBox:box})}>{t("Salvar caixa corporal")}</Button>
       </fieldset></details>
     </>}
     </DetailsVideoCard>}>
@@ -152,21 +153,21 @@ export function RamReviewPanel({ experiment, job, raw, samples, result, videoUrl
     }}/>
     {displacementChart}
     <Card><CardContent>
-    {staleMask ? <p>A máscara mudou após esta execução. Execute novamente para calcular métricas.</p> : <>
-      <p>Cobertura temporal observada: {result.temporalQuality.observedCoveragePct.toFixed(1)}%. Distância: {result.distanceCm == null ? "indisponível" : `${result.distanceCm.toFixed(2)} cm (trechos observados)`}. Retiradas confirmadas na revisão do vídeo: {rewardRemovals.length}.</p>
-      <p>Velocidade média nos trechos observados: {result.meanSpeedCmS == null ? "requer calibração" : `${result.meanSpeedCmS.toFixed(2)} cm/s`}.</p>
-      {result.eventError ? <p>Visitas por braço indisponíveis. {result.geometryError && experiment.geometry.walkablePolygonPx
-        ? "O contorno e os potes não forneceram referências suficientes para os oito braços." : result.eventError}</p> : <>
-      <p>{result.metrics?.confirmedChoices} escolhas confirmadas pelo critério · {result.metrics?.pendingChoices} pendentes · WME {result.metrics?.wme} · RME {result.metrics?.rme} · RWME {result.metrics?.rwme}.</p>
-      <p>Latência para primeira escolha: {result.metrics?.firstChoiceLatencySec == null ? "indisponível ou pendente" : `${result.metrics.firstChoiceLatencySec.toFixed(2)} s`}.</p>
-      <details><summary>Entradas, saídas e transições ({result.transitions.length})</summary><table><thead><tr><th>Frame</th><th>Origem</th><th>Destino</th><th>Estado</th></tr></thead><tbody>{result.transitions.slice(0,500).map((t,i)=><tr key={i}><td><button onClick={()=>seek(samples.findIndex(s=>s.frameIndex===t.frameIndex))}>{t.frameIndex}</button></td><td>{t.from}</td><td>{t.to}</td><td>{t.status}</td></tr>)}</tbody></table>{result.transitions.length>500 && <p>Primeiras 500 transições; o arquivo exportado contém todas.</p>}</details>
-      <table><thead><tr><th>Braço</th><th>Ocupação observada (s)</th></tr></thead><tbody>{experiment.geometry.arms.map(a=><tr key={a.id}><td>B{a.id} / P{a.id}</td><td>{((result.occupancySec[`ARM_${a.id}`]??0)+(result.occupancySec[`DISTAL_${a.id}`]??0)).toFixed(2)}</td></tr>)}</tbody></table>
-      <table><thead><tr><th>Frame</th><th>Braço</th><th>Estado</th><th>Classificação</th></tr></thead><tbody>{result.choices.map((c,i)=><tr key={i}><td><button onClick={()=>seek(samples.findIndex(s=>s.frameIndex===c.frameIndex))}>{c.frameIndex}</button></td><td>B{c.armId}</td><td>{c.status} {c.reason}</td><td>{c.classification}</td></tr>)}</tbody></table>
+    {staleMask ? <p>{t("A máscara mudou após esta execução. Execute novamente para calcular métricas.")}</p> : <>
+      <p>{t("Cobertura temporal observada: ")}{result.temporalQuality.observedCoveragePct.toFixed(1)}{t("%. Distância: ")}{result.distanceCm == null ? t("indisponível") : `${result.distanceCm.toFixed(2)} cm (trechos observados)`}{t(". Retiradas confirmadas na revisão do vídeo: ")}{rewardRemovals.length}.</p>
+      <p>{t("Velocidade média nos trechos observados: ")}{result.meanSpeedCmS == null ? t("requer calibração") : `${result.meanSpeedCmS.toFixed(2)} cm/s`}.</p>
+      {result.eventError ? <p>{t("Visitas por braço indisponíveis. ")}{result.geometryError && experiment.geometry.walkablePolygonPx
+        ? t("O contorno e os potes não forneceram referências suficientes para os oito braços.") : result.eventError}</p> : <>
+      <p>{result.metrics?.confirmedChoices}{t(" escolhas confirmadas pelo critério · ")}{result.metrics?.pendingChoices} pendentes · WME {result.metrics?.wme} · RME {result.metrics?.rme} · RWME {result.metrics?.rwme}.</p>
+      <p>{t("Latência para primeira escolha: ")}{result.metrics?.firstChoiceLatencySec == null ? t("indisponível ou pendente") : `${result.metrics.firstChoiceLatencySec.toFixed(2)} s`}.</p>
+      <details><summary>{t("Entradas, saídas e transições (")}{result.transitions.length})</summary><table><thead><tr><th>Frame</th><th>{t("Origem")}</th><th>{t("Destino")}</th><th>{t("Estado")}</th></tr></thead><tbody>{result.transitions.slice(0,500).map((t,i)=><tr key={i}><td><button onClick={()=>seek(samples.findIndex(s=>s.frameIndex===t.frameIndex))}>{t.frameIndex}</button></td><td>{t.from}</td><td>{t.to}</td><td>{t.status}</td></tr>)}</tbody></table>{result.transitions.length>500 && <p>{t("Primeiras 500 transições; o arquivo exportado contém todas.")}</p>}</details>
+      <table><thead><tr><th>{t("Braço")}</th><th>{t("Ocupação observada (s)")}</th></tr></thead><tbody>{experiment.geometry.arms.map(a=><tr key={a.id}><td>B{a.id} / P{a.id}</td><td>{((result.occupancySec[`ARM_${a.id}`]??0)+(result.occupancySec[`DISTAL_${a.id}`]??0)).toFixed(2)}</td></tr>)}</tbody></table>
+      <table><thead><tr><th>Frame</th><th>{t("Braço")}</th><th>{t("Estado")}</th><th>{t("Classificação")}</th></tr></thead><tbody>{result.choices.map((c,i)=><tr key={i}><td><button onClick={()=>seek(samples.findIndex(s=>s.frameIndex===c.frameIndex))}>{c.frameIndex}</button></td><td>B{c.armId}</td><td>{c.status} {c.reason && t(c.reason)}</td><td>{c.classification}</td></tr>)}</tbody></table>
       </>}
     </>}
-    <details><summary>Histórico de correções ({events.length})</summary>{events.map(e=><p key={e.id}>{e.createdAt} · frame {e.frameIndex} · {e.type} {e.type !== "REVERT_EVENT" && <button disabled={saving || !loaded} onClick={()=>{seek(samples.findIndex(s=>s.frameIndex===e.frameIndex)); void save("REVERT_EVENT",{frameIndex:e.frameIndex,timestampSec:e.timestampSec,targetEventId:e.id});}}>Reverter</button>}</p>)}</details>
+    <details><summary>{t("Histórico de correções (")}{events.length})</summary>{events.map(e=><p key={e.id}>{e.createdAt} · frame {e.frameIndex} · {e.type} {e.type !== "REVERT_EVENT" && <button disabled={saving || !loaded} onClick={()=>{seek(samples.findIndex(s=>s.frameIndex===e.frameIndex)); void save("REVERT_EVENT",{frameIndex:e.frameIndex,timestampSec:e.timestampSec,targetEventId:e.id});}}>{t("Reverter")}</button>}</p>)}</details>
     {(error || reviewError) && <p role="alert">{error || reviewError}</p>}
-    <Button disabled={!loaded} onClick={exportReview}>Exportar brutos, corrigidos, eventos e histórico</Button>
+    <Button disabled={!loaded} onClick={exportReview}>{t("Exportar brutos, corrigidos, eventos e histórico")}</Button>
     </CardContent></Card>
   </AnalysisDetailsLayout>;
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { FileVideo } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
@@ -42,18 +43,18 @@ export function ExperimentCardContent({ experiment, running, showProtocol }: {
   return <>
     <div className={`experiment-thumb${experiment.calibrationThumbnailDataUrl ? " has-image" : ""}`}>
       {experiment.calibrationThumbnailDataUrl
-        ? <img src={experiment.calibrationThumbnailDataUrl} alt={`Frame de calibração de ${experiment.title}`} />
-        : <><FileVideo size={20} /><span>Sem prévia</span></>}
+        ? <img src={experiment.calibrationThumbnailDataUrl} alt={t("Frame de calibração de {0}", experiment.title)} />
+        : <><FileVideo size={20} /><span>{t("Sem prévia")}</span></>}
     </div>
     <div className="experiment-main">
       <div className="experiment-title-row">
         <h3>{experiment.title}</h3>
-        <Badge tone={warning ? "warning" : status.tone} dot>{warning?.label ?? (running ? "Processando em segundo plano" : status.label)}</Badge>
+        <Badge tone={warning ? "warning" : status.tone} dot>{warning?.label ?? (running ? t("Processando em segundo plano") : t(status.label))}</Badge>
       </div>
       <p>{[subjects, experiment.group, protocol].filter(Boolean).join(" · ")}</p>
       <div className="experiment-meta">
         <span>{formatDate(experiment.updatedAt)}</span>
-        <span>{formatDuration(experiment.video.durationSec)} de vídeo</span>
+        <span>{formatDuration(experiment.video.durationSec)}{t(" de vídeo")}</span>
         <span>{experiment.video.width} × {experiment.video.height}</span>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 export type DesktopInstaller = "mac-intel" | "mac-silicon" | "windows" | "linux-appimage" | "linux-deb";
 export type DesktopRelease = {
   version: string;
@@ -32,20 +33,20 @@ function releaseForVersion(version: string): DesktopRelease {
 export const fallbackDesktopRelease = releaseForVersion("0.1.6");
 
 export function parseDesktopRelease(value: unknown): DesktopRelease {
-  if (!value || typeof value !== "object") throw new Error("Release inválida.");
+  if (!value || typeof value !== "object") throw new Error(t("Release inválida."));
   const data = value as Record<string, unknown>;
   const version = typeof data.tag_name === "string" ? /^v(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1] : undefined;
   if (!version || data.draft !== false || data.prerelease !== false || !Array.isArray(data.assets)) {
-    throw new Error("A release precisa ser uma versão estável publicada.");
+    throw new Error(t("A release precisa ser uma versão estável publicada."));
   }
   const release = releaseForVersion(version);
-  if (data.html_url !== release.releaseUrl) throw new Error("Repositório da release inválido.");
+  if (data.html_url !== release.releaseUrl) throw new Error(t("Repositório da release inválido."));
   for (const [installer, url] of Object.entries(release.installers)) {
     const name = `BehaviorTracker-v${version}-${installerSuffix[installer as DesktopInstaller]}`;
     const matches = data.assets.filter((asset: unknown) => asset && typeof asset === "object" && (asset as Record<string, unknown>).name === name);
     const asset = matches[0] as Record<string, unknown> | undefined;
     if (matches.length !== 1 || !asset || asset.state !== "uploaded" || typeof asset.size !== "number" || !Number.isFinite(asset.size) || asset.size <= 0 || asset.browser_download_url !== url) {
-      throw new Error(`Instalador publicado ausente ou inválido: ${installer}.`);
+      throw new Error(t("Instalador publicado ausente ou inválido: {0}.", installer));
     }
   }
   return release;
@@ -57,6 +58,6 @@ export async function fetchLatestDesktopRelease(signal?: AbortSignal): Promise<D
     cache: "no-store",
     signal,
   });
-  if (!response.ok) throw new Error(`Não foi possível consultar a release (${response.status}).`);
+  if (!response.ok) throw new Error(t("Não foi possível consultar a release ({0}).", response.status));
   return parseDesktopRelease(await response.json());
 }

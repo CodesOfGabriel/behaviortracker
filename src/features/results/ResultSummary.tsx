@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
@@ -16,11 +17,11 @@ export function ResultSummary({ metrics, extraMetric, analysisInfo, children }: 
   analysisInfo: ReactNode;
   children?: ReactNode;
 }) {
-  return <div className="result-summary" aria-label="Indicadores da execução selecionada">
-    <section className={`metric-grid${extraMetric ? " metric-grid-with-extra" : ""}`} aria-label="Principais métricas">
+  return <div className="result-summary" aria-label={t("Indicadores da execução selecionada")}>
+    <section className={`metric-grid${extraMetric ? " metric-grid-with-extra" : ""}`} aria-label={t("Principais métricas")}>
       {metrics.map(({ label, value, detail, icon: Icon, tone }) => <article key={label} className="metric-card">
         <div className={`metric-icon ${tone}`}><Icon size={20} aria-hidden="true"/></div>
-        <span>{label}</span><strong>{value ?? "Não mensurável"}</strong><small>{detail}</small>
+        <span>{label}</span><strong>{value ?? t("Não mensurável")}</strong><small>{detail}</small>
       </article>)}
       {extraMetric}
     </section>

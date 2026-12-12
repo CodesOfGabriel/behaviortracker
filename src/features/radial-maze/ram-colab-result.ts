@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { PoseSample, RadialMazeExperiment } from "../../types";
 import type { RamRewardAssessment } from "../../lib/radial-maze/rewards";
 
@@ -14,7 +15,7 @@ export function parseRamResult(text: string): RamTrackingResult {
     || value.engineId !== "wistar_ram_hybrid_v1" || value.analysisStatus !== "EXPERIMENTAL_NOT_FOR_METRICS"
     || value.behaviorMetrics !== null || !Array.isArray(value.frames) || value.frames.length !== value.frameCount
     || !Number.isFinite(value.fps) || value.fps <= 0 || !Array.isArray(value.geometry?.walkablePolygonPx)) {
-    throw new Error("O resultado RAM não corresponde ao contrato de tracking experimental.");
+    throw new Error(t("O resultado RAM não corresponde ao contrato de tracking experimental."));
   }
   return value;
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { BehaviorJob, BehaviorResult } from "./types";
 
 export type BehaviorSelection = {jobId: string; videoSha256: string};
@@ -13,6 +14,6 @@ export function selectedBehaviorRun(jobs: BehaviorJob[], videoSha256: string, se
 
 export function assertBehaviorSource(result: BehaviorResult, experimentId: string, trackingJobId: string, videoSha256: string) {
   if (result.manifest.experimentId !== experimentId || result.manifest.trackingJobId !== trackingJobId || result.manifest.videoSha256 !== videoSha256) {
-    throw new Error("O resultado comportamental não pertence ao vídeo e ao tracking selecionados.");
+    throw new Error(t("O resultado comportamental não pertence ao vídeo e ao tracking selecionados."));
   }
 }

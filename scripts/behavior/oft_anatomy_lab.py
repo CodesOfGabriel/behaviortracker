@@ -101,10 +101,11 @@ class Dataset(torch.utils.data.Dataset):
     def __getitem__(self, i):
         row = self.frames[i]
         image = cv.imread(str(self.root/row["image"]),cv.IMREAD_COLOR)
-        if image is None or image.shape[1::-1] != tuple(self.manifest["dimensions"]):
+        dimensions = row["dimensions"] if "dimensions" in row else self.manifest["dimensions"]
+        if image is None or image.shape[1::-1] != tuple(dimensions):
             raise ValueError("Imagem sem o tamanho nativo esperado")
         tensor, offset, scale = self.crop(image,row["cropBox"])
-        points = torch.zeros(len(POINTS),2)
+        points = torch.full((len(POINTS),2),torch.nan)
         visible = torch.zeros(len(POINTS),dtype=torch.bool)
         for idx, name in enumerate(POINTS):
             annotation = self.labels.get((row["frameIndex"],name))
@@ -167,12 +168,12 @@ def compute_loss(kind, model, columns, images, points, visible, anchors, axis_ok
         maps = model(images).sigmoid()
         stride = SIZE/maps.shape[-1]
         sigma = 1.5*stride
-    x, y = points.unbind(-1)
+    x, y = points[visible].unbind(-1)
     gx = (torch.arange(maps.shape[-1],device=maps.device)+.5)*stride
     gy = (torch.arange(maps.shape[-2],device=maps.device)+.5)*stride
-    truth = torch.exp(-((gx[None,None,None,:]-x[:,:,None,None])**2+(gy[None,None,:,None]-y[:,:,None,None])**2)/(2*sigma**2))
-    weights = 1+15*truth[visible]
-    return ((maps[visible]-truth[visible]).square()*weights).mean()
+    truth = torch.exp(-((gx[None,None,:]-x[:,None,None])**2+(gy[None,:,None]-y[:,None,None])**2)/(2*sigma**2))
+    weights = 1+15*truth
+    return ((maps[visible]-truth).square()*weights).mean()
 
 
 def predict(kind, model, columns, images, anchors, axis_ok):

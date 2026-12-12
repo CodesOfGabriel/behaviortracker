@@ -229,7 +229,7 @@ def run_detector(video, mask):
 
     def register(frame):
         frame, matrix, motion = camera.apply(frame, retry=len(arena_updates) % 6 == 0)
-        arena_updates.append((matrix, motion is None))
+        arena_updates.append((matrix, motion is None, camera.step_motion_px))
         return frame
     phase(f"Detector Wistar · GPU {gpu_name()} · carregando modelo")
     model = detector()
@@ -252,12 +252,18 @@ def run_detector(video, mask):
     phase(f"Detector Wistar · lote inicial {batch_size} · GPU {gpu_name()}")
     print(f"BEHAVETRACKER_DETECTOR_PROGRESS=0/{total or '?'}", flush=True)
 
-    def inside_enclosure(center):
-        x, y = center
-        return mask[int(y), int(x)] != 0 and cv2.pointPolygonTest(roi_poly, center, False) >= 0
-
-    def choose(prediction):
+    def choose(prediction, arena_to_video):
         frame_index = len(rows)
+
+        def inside_enclosure(center):
+            x, y = center
+            if mask[int(y), int(x)] == 0 or cv2.pointPolygonTest(roi_poly, center, False) < 0:
+                return False
+            if arena_to_video is None:
+                return True
+            a,b,c,d,e,f = arena_to_video
+            return 0 <= a*x + b*y + c < width and 0 <= d*x + e*y + f < height
+
         return select_detection(
             [{"score": score, "x1": x1, "y1": y1, "x2": x2, "y2": y2}
              for score, label, x1, y1, x2, y2 in prediction if label == 1],
@@ -274,10 +280,11 @@ def run_detector(video, mask):
     def append_prediction(prediction, input_tensor):
         nonlocal previous_box, previous_frame
         frame_index = len(rows)
-        matrix, camera_lost = arena_updates[frame_index] if camera else (None, False)
-        selected = choose(prediction[:0] if camera_lost else prediction)
+        matrix, camera_lost, step_motion = arena_updates[frame_index] if camera else (None, False, None)
+        selected = choose(prediction[:0] if camera_lost else prediction, matrix)
         camera_columns = {"arena_to_video": json.dumps(matrix) if matrix is not None else "",
-                          "camera_registration_lost": camera_lost} if camera else {}
+                          "camera_registration_lost": camera_lost,
+                          "arena_step_motion_px": step_motion if step_motion is not None else ""} if camera else {}
         attempts = [{"mask": "visible_arena", "minSize": 640, "audit": selected["audit"]}]
         selected_scale, selected_mask = 640, "visible_arena"
         if OFT_PRECISION and not camera_lost and not selected["observed"]:
@@ -287,7 +294,7 @@ def run_detector(video, mask):
                 original_min, original_max = model.transform.min_size, model.transform.max_size
                 try:
                     model.transform.min_size, model.transform.max_size = (retry_size,), retry_max
-                    candidate = choose(detector_predictions(model, [input_tensor])[0])
+                    candidate = choose(detector_predictions(model, [input_tensor])[0], matrix)
                 except RuntimeError as error:
                     if DEVICE.type != "cuda" or "out of memory" not in str(error).lower():
                         raise

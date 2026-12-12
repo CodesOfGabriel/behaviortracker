@@ -1,5 +1,6 @@
 //! Jobs locais isolados do Colab e dos resultados científicos selecionados.
 use crate::{
+    background_command,
     colab::{hybrid_bundle_files, hybrid_bundle_paths, new_uuid_v4, validate_local_id, AnalysisArena},
     oauth::{open_database, CommandResult},
     video,
@@ -11,19 +12,26 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::{AppHandle, Manager};
 
-static INSTALLING: AtomicBool = AtomicBool::new(false);
-static STARTING: AtomicBool = AtomicBool::new(false);
+#[path = "local_queue.rs"]
+mod queue;
+pub(crate) use queue::initialize as initialize_queue;
+
 static RENDERING_SAVED_VIDEO: AtomicBool = AtomicBool::new(false);
 const AUDIT_VIDEO_SCRIPT: &str = include_str!("../python/local_audit_video.py");
+const RESNET_PREVIEW_SCRIPT: &str = include_str!("../python/resnet_preview.py");
 const WISTAR_STRATEGY: &str = "wistar_hrnet";
 const WISTAR_LAB: &str = "wistar_lab_v1";
+const OFT_RESNET_D: &str = "oft_resnet50_d";
+const OFT_LANDMARK_REGION: &str = "learned_landmark_region_v1";
 const WISTAR_LAB_RUNTIME: &str = "1.24.3";
 const WISTAR_LAB_MANIFEST: &str = include_str!("../../models/wistar_lab_v1/manifest.json");
+const OFT_RESNET_D_MANIFEST: &str = include_str!("../../models/oft_resnet50_d/manifest.json");
+const OFT_LANDMARK_REGION_MANIFEST: &str = include_str!("../../models/oft_resnet50_d/landmark-region.json");
 
 struct OperationGuard(&'static AtomicBool);
 impl OperationGuard {
@@ -62,13 +70,16 @@ pub(crate) fn python(app: &AppHandle) -> CommandResult<PathBuf> {
 }
 fn environment(app: &AppHandle) -> CommandResult<Value> {
     let path = python(app)?;
-    let result = Command::new(path)
+    let result = background_command(path)
         .args([
             "-c",
             "import cv2,json\ncv2.ocl.setUseOpenCL(cv2.ocl.haveOpenCL())\ngpu=bool(cv2.ocl.useOpenCL() and hasattr(cv2.ocl,'Device') and cv2.ocl.Device.getDefault().type() & cv2.ocl.DEVICE_TYPE_GPU)\nprint(json.dumps({'ready':True,'version':cv2.__version__,'openclAvailable':gpu}))",
         ])
         .output();
-    Ok(result.ok().filter(|r|r.status.success()).and_then(|r|serde_json::from_slice(&r.stdout).ok()).unwrap_or(json!({"ready":false,"message":"Prepare o ambiente OpenCV local. Python 3 e ffprobe devem estar instalados."})))
+    let mut state = result.ok().filter(|r|r.status.success()).and_then(|r|serde_json::from_slice::<Value>(&r.stdout).ok())
+        .unwrap_or(json!({"ready":false,"message":"Prepare o ambiente OpenCV local. Python 3 e ffprobe devem estar instalados."}));
+    state["oftResnetD"] = oft_resnet_d_availability(app)?;
+    Ok(state)
 }
 #[tauri::command]
 pub async fn get_local_tracking_environment(app: AppHandle) -> CommandResult<Value> {
@@ -78,28 +89,27 @@ pub async fn get_local_tracking_environment(app: AppHandle) -> CommandResult<Val
 }
 #[tauri::command]
 pub async fn setup_local_tracking_environment(app: AppHandle) -> CommandResult<Value> {
-    let operation = OperationGuard::acquire(&STARTING)?;
-    if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("A preparação do OpenCV já está em andamento".into());
-    }
-    let result=tauri::async_runtime::spawn_blocking(move||{
-        let _operation=operation;
-        prepare_tables(&app)?;
-        let active:bool=open_database(&app)?.query_row("SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))",[],|row|row.get(0)).map_err(|_|"Consulta local indisponível")?;
-        if active{return Err("Aguarde ou cancele a análise local antes de preparar o ambiente".into());}
-        if std::env::var_os("BEHAVETRACKER_PYTHON").is_some(){return Err("BEHAVETRACKER_PYTHON está configurado: instale opencv-python-headless nesse ambiente, sem modificar o Python global".into());}
-        let base=std::env::var_os("BEHAVETRACKER_SYSTEM_PYTHON").map(PathBuf::from).unwrap_or_else(||PathBuf::from(if cfg!(windows){"python"}else{"python3"}));
-        let folder=root(&app)?.join("venv");
-        let created=Command::new(base).arg("-m").arg("venv").arg(&folder).output().map_err(|_|"Python 3 não encontrado. Instale Python 3 e abra novamente o app")?;
-        if !created.status.success(){return Err("Não foi possível criar um ambiente Python isolado para OpenCV".into());}
-        let log=File::create(root(&app)?.join("environment.log")).map_err(|_|"Log local indisponível")?;
-        let installed=Command::new(python(&app)?).args(["-m","pip","install","--only-binary=:all:","--disable-pip-version-check","opencv-python-headless==4.13.0.92"]).stdout(Stdio::from(log.try_clone().map_err(|_|"Log indisponível")?)).stderr(Stdio::from(log)).status().map_err(|_|"Não foi possível iniciar pip")?;
-        if !installed.success(){return Err("Não foi possível instalar OpenCV. Confira a conexão e o log environment.log no diretório de dados; não desative a verificação TLS".into());}
-        environment(&app)
-    }).await.map_err(|_|"Preparação interrompida".to_string());
-    INSTALLING.store(false, Ordering::SeqCst);
-    result?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = queue::PREPARATION.try_lock().map_err(|_| "Outra preparação local está em andamento")?;
+        let _engine = queue::idle_engine(&app)?;
+        setup_environment(&app)
+    }).await.map_err(|_| "Preparação interrompida".to_string())?
 }
+
+fn setup_environment(app: &AppHandle) -> CommandResult<Value> {
+    let current = environment(app)?;
+    if current["ready"] == true { return Ok(current); }
+    if std::env::var_os("BEHAVETRACKER_PYTHON").is_some(){return Err("BEHAVETRACKER_PYTHON está configurado: instale opencv-python-headless nesse ambiente, sem modificar o Python global".into());}
+    let base=std::env::var_os("BEHAVETRACKER_SYSTEM_PYTHON").map(PathBuf::from).unwrap_or_else(||PathBuf::from(if cfg!(windows){"python"}else{"python3"}));
+    let folder=root(app)?.join("venv");
+    let created=background_command(base).arg("-m").arg("venv").arg(&folder).output().map_err(|_|"Python 3 não encontrado. Instale Python 3 e abra novamente o app")?;
+    if !created.status.success(){return Err("Não foi possível criar um ambiente Python isolado para OpenCV".into());}
+    let log=File::create(root(app)?.join("environment.log")).map_err(|_|"Log local indisponível")?;
+    let installed=background_command(python(app)?).args(["-m","pip","install","--only-binary=:all:","--disable-pip-version-check","opencv-python-headless==4.13.0.92"]).stdout(Stdio::from(log.try_clone().map_err(|_|"Log indisponível")?)).stderr(Stdio::from(log)).status().map_err(|_|"Não foi possível iniciar pip")?;
+    if !installed.success(){return Err("Não foi possível instalar OpenCV. Confira a conexão e o log environment.log no diretório de dados; não desative a verificação TLS".into());}
+    environment(app)
+}
+
 fn folder(app: &AppHandle, job: &str) -> CommandResult<PathBuf> {
     validate_local_id(job, "Execução")?;
     Ok(root(app)?.join(job))
@@ -120,7 +130,7 @@ fn wistar_lab_directory(app: &AppHandle) -> CommandResult<PathBuf> {
     Ok(root(app)?.join("wistar-lab-v1"))
 }
 fn wistar_lab_runtime(app: &AppHandle) -> CommandResult<bool> {
-    Ok(Command::new(python(app)?)
+    Ok(background_command(python(app)?)
         .args(["-c", "import onnxruntime; print(onnxruntime.__version__)"])
         .output().ok().filter(|result| result.status.success())
         .is_some_and(|result| String::from_utf8_lossy(&result.stdout).trim() == WISTAR_LAB_RUNTIME))
@@ -131,19 +141,15 @@ fn wistar_lab_cached(app: &AppHandle, pinned: &Value) -> CommandResult<bool> {
         && video::sha256(&path).ok().as_deref() == pinned["sha256"].as_str())
 }
 
-fn install_wistar_lab_runtime(app: &AppHandle, progress: &tauri::ipc::Channel<Value>) -> CommandResult<()> {
+fn install_wistar_lab_runtime(app: &AppHandle, progress: &dyn Fn(Value)) -> CommandResult<()> {
     if wistar_lab_runtime(app)? { return Ok(()); }
     if std::env::var_os("BEHAVETRACKER_PYTHON").is_some() {
         return Err(format!("O Python local personalizado precisa de onnxruntime=={WISTAR_LAB_RUNTIME}."));
     }
-    let active: bool = open_database(app)?.query_row(
-        "SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))", [], |r| r.get(0),
-    ).map_err(|_| "Estado da análise local indisponível")?;
-    if active { return Err("Aguarde a análise local antes de instalar o runtime opcional.".into()); }
-    let _ = progress.send(json!({"phase":"runtime"}));
+    progress(json!({"phase":"runtime"}));
     let log = File::create(root(app)?.join("wistar-lab-runtime.log")).map_err(|_| "Log de instalação indisponível")?;
     let package = format!("onnxruntime=={WISTAR_LAB_RUNTIME}");
-    let status = Command::new(python(app)?)
+    let status = background_command(python(app)?)
         .args(["-m", "pip", "install", "--only-binary=:all:", "--disable-pip-version-check", &package])
         .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?)).stderr(Stdio::from(log)).status()
         .map_err(|_| "Não foi possível iniciar pip")?;
@@ -153,15 +159,15 @@ fn install_wistar_lab_runtime(app: &AppHandle, progress: &tauri::ipc::Channel<Va
     Ok(())
 }
 
-fn download_wistar_lab(app: &AppHandle, pinned: &Value, progress: &tauri::ipc::Channel<Value>) -> CommandResult<()> {
+fn download_wistar_lab(app: &AppHandle, pinned: &Value, progress: &dyn Fn(Value)) -> CommandResult<()> {
     if wistar_lab_cached(app, pinned)? { return Ok(()); }
     let directory = wistar_lab_directory(app)?;
     fs::create_dir_all(&directory).map_err(|_| "Cache do Wistar Lab indisponível")?;
     fs::write(directory.join("model_delivery.py"), include_str!("../python/model_delivery.py"))
         .map_err(|_| "Não foi possível preparar o download do Wistar Lab")?;
     let log = File::create(directory.join("download.log")).map_err(|_| "Log do download indisponível")?;
-    let _ = progress.send(json!({"phase":"weights","percent":0}));
-    let mut child = Command::new(python(app)?)
+    progress(json!({"phase":"weights","percent":0}));
+    let mut child = background_command(python(app)?)
         .current_dir(&directory)
         .args(["-X", "utf8", "-u", "-c",
             "import sys; from model_delivery import fetch_model; fetch_model(sys.argv[1], 'pose.onnx', int(sys.argv[2]), sys.argv[3])"])
@@ -176,7 +182,7 @@ fn download_wistar_lab(app: &AppHandle, pinned: &Value, progress: &tauri::ipc::C
                 .and_then(|line| line.split_once('/')) else { continue; };
             let (Ok(read), Ok(total)) = (read.parse::<u64>(), total.parse::<u64>()) else { continue; };
             if total > 0 {
-                let _ = progress.send(json!({"phase":"weights","percent":read.saturating_mul(100)/total}));
+                progress(json!({"phase":"weights","percent":read.saturating_mul(100)/total}));
             }
         }
     }
@@ -187,7 +193,7 @@ fn download_wistar_lab(app: &AppHandle, pinned: &Value, progress: &tauri::ipc::C
 }
 
 #[cfg(windows)]
-fn prepare_wistar_directml(app: &AppHandle, progress: &tauri::ipc::Channel<Value>) -> std::io::Result<()> {
+fn prepare_wistar_directml(app: &AppHandle, progress: &dyn Fn(Value)) -> std::io::Result<()> {
     let directory = wistar_lab_directory(app).map_err(std::io::Error::other)?
         .join("providers").join(format!("directml-{WISTAR_LAB_RUNTIME}"));
     let ready = directory.join("ready");
@@ -203,16 +209,16 @@ fn prepare_wistar_directml(app: &AppHandle, progress: &tauri::ipc::Channel<Value
     fs::create_dir_all(&directory)?;
     fs::write(&attempted, b"")?;
     let program = python(app).map_err(std::io::Error::other)?;
-    let _ = progress.send(json!({"phase":"accelerators"}));
+    progress(json!({"phase":"accelerators"}));
     let log = File::create(directory.join("install.log"))?;
     let package = format!("onnxruntime-directml=={WISTAR_LAB_RUNTIME}");
-    let installed = Command::new(&program)
+    let installed = background_command(&program)
         .args(["-m", "pip", "install", "--only-binary=:all:", "--no-deps", "--upgrade",
             "--disable-pip-version-check", "--timeout", "8", "--retries", "0", "--target"])
         .arg(&directory).arg(package)
         .stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log)).status()?;
     if installed.success() {
-        let verification = Command::new(&program).args(["-c",
+        let verification = background_command(&program).args(["-c",
             "import sys, numpy; sys.path.insert(0, sys.argv[1]); import onnxruntime as ort; assert ort.__version__ == sys.argv[2] and 'DmlExecutionProvider' in ort.get_available_providers()"])
             .arg(&directory).arg(WISTAR_LAB_RUNTIME).output()?;
         if verification.status.success() {
@@ -227,15 +233,124 @@ fn prepare_wistar_directml(app: &AppHandle, progress: &tauri::ipc::Channel<Value
 #[tauri::command]
 pub async fn prepare_wistar_lab(app: AppHandle, progress: tauri::ipc::Channel<Value>) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = OperationGuard::acquire(&STARTING)?;
-        install_wistar_lab_runtime(&app, &progress)?;
-        download_wistar_lab(&app, &wistar_lab_manifest()?["files"]["pose.onnx"], &progress)?;
-        #[cfg(windows)]
-        if let Err(error) = prepare_wistar_directml(&app, &progress) {
-            eprintln!("Wistar DirectML indisponível: {error}");
-        }
-        Ok(())
+        let _guard = queue::PREPARATION.try_lock().map_err(|_| "Outra preparação local está em andamento")?;
+        let _engine = queue::idle_engine(&app)?;
+        prepare_wistar(&app, &|value| { let _ = progress.send(value); })
     }).await.map_err(|_| "Preparação do Wistar Lab interrompida".to_string())?
+}
+
+fn prepare_wistar(app: &AppHandle, progress: &dyn Fn(Value)) -> CommandResult<()> {
+    install_wistar_lab_runtime(app, progress)?;
+    download_wistar_lab(app, &wistar_lab_manifest()?["files"]["pose.onnx"], progress)?;
+    #[cfg(windows)]
+    if let Err(error) = prepare_wistar_directml(app, progress) {
+        eprintln!("Wistar DirectML indisponível: {error}");
+    }
+    Ok(())
+}
+
+fn oft_resnet_d_directory(app: &AppHandle) -> CommandResult<PathBuf> {
+    Ok(root(app)?.join("oft-resnet50-d"))
+}
+
+fn oft_resnet_d_resource(app: &AppHandle, filename: &str) -> CommandResult<PathBuf> {
+    Ok(app.path().resource_dir().map_err(|_| "Recursos do ResNet-50 D indisponíveis.")?
+        .join("models").join(OFT_RESNET_D).join(filename))
+}
+
+fn oft_resnet_d_pose_pin() -> CommandResult<Value> {
+    let manifest: Value = serde_json::from_str(OFT_RESNET_D_MANIFEST)
+        .map_err(|_| "Manifesto ResNet-50 D inválido")?;
+    Ok(manifest["files"]["pose.onnx"].clone())
+}
+
+fn model_file_sized(file: &std::path::Path, pin: &Value) -> bool {
+    fs::metadata(file).ok().is_some_and(|meta| meta.is_file() && Some(meta.len()) == pin["sizeBytes"].as_u64())
+}
+
+fn model_file_matches(file: &std::path::Path, pin: &Value) -> bool {
+    model_file_sized(file, pin) && video::sha256(file).ok().as_deref() == pin["sha256"].as_str()
+}
+
+fn oft_resnet_d_availability(app: &AppHandle) -> CommandResult<Value> {
+    let cache = oft_resnet_d_directory(app)?;
+    let available = |filename, pin: &Value| {
+        model_file_sized(&cache.join(filename), pin) || oft_resnet_d_resource(app, filename)
+            .is_ok_and(|file| model_file_sized(&file, pin))
+    };
+    let pose = available("pose.onnx", &oft_resnet_d_pose_pin()?);
+    Ok(json!({"pose": pose, "learnedLocalizer": pose && available("localizer.onnx", &oft_landmark_region_pin()?)}))
+}
+
+fn oft_resnet_d_cached(app: &AppHandle) -> CommandResult<bool> {
+    let directory = oft_resnet_d_directory(app)?;
+    Ok(fs::read(directory.join("manifest.json")).ok().as_deref() == Some(OFT_RESNET_D_MANIFEST.as_bytes())
+        && model_file_matches(&directory.join("pose.onnx"), &oft_resnet_d_pose_pin()?))
+}
+
+fn oft_landmark_region_pin() -> CommandResult<Value> {
+    let manifest: Value = serde_json::from_str(OFT_LANDMARK_REGION_MANIFEST)
+        .map_err(|_| "Manifesto do localizador de Campo Aberto inválido")?;
+    Ok(manifest["files"]["localizer.onnx"].clone())
+}
+
+fn oft_landmark_region_cached(app: &AppHandle, pin: &Value) -> CommandResult<bool> {
+    Ok(model_file_matches(&oft_resnet_d_directory(app)?.join("localizer.onnx"), pin))
+}
+
+#[tauri::command]
+pub async fn prepare_oft_resnet50_d(
+    app: AppHandle,
+    learned_localizer: bool,
+    progress: tauri::ipc::Channel<Value>,
+) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = queue::PREPARATION.try_lock().map_err(|_| "Outra preparação local está em andamento")?;
+        let _engine = queue::idle_engine(&app)?;
+        prepare_resnet(&app, learned_localizer, &|value| { let _ = progress.send(value); })
+    }).await.map_err(|_| "Preparação do ResNet-50 D interrompida".to_string())?
+}
+
+fn prepare_resnet(app: &AppHandle, learned_localizer: bool, progress: &dyn Fn(Value)) -> CommandResult<()> {
+    let have_pose = oft_resnet_d_cached(app)?;
+    let pin = oft_landmark_region_pin()?;
+    let install_localizer = learned_localizer && !oft_landmark_region_cached(app, &pin)?;
+    if have_pose && !install_localizer {
+        return install_wistar_lab_runtime(app, progress);
+    }
+    let tools = root(app)?.join("oft-resnet50-d-delivery");
+    fs::create_dir_all(&tools).map_err(|_| "Cache do ResNet-50 D indisponível")?;
+    for (name, contents) in [
+        ("oft_resnet50_d.py", include_str!("../python/oft_resnet50_d.py")),
+        ("model_delivery.py", include_str!("../python/model_delivery.py")),
+        ("manifest.json", OFT_RESNET_D_MANIFEST),
+        ("landmark-region.json", OFT_LANDMARK_REGION_MANIFEST),
+    ] {
+        fs::write(tools.join(name), contents).map_err(|_| "Registro do ResNet-50 D indisponível")?;
+    }
+    progress(json!({"phase":"weights"}));
+    let cache = oft_resnet_d_directory(app)?;
+    if !have_pose {
+        let source = oft_resnet_d_resource(app, "pose.onnx")?;
+        let result = background_command(python(app)?).current_dir(&tools)
+            .args(["-c", "import sys; from oft_resnet50_d import install; install(*sys.argv[1:])"])
+            .arg(tools.join("manifest.json")).arg(&cache).arg(source)
+            .output().map_err(|_| "Não foi possível importar ResNet-50 D.")?;
+        if !result.status.success() || !oft_resnet_d_cached(app)? {
+            return Err("O modelo ResNet-50 D certificado está indisponível. Confira a instalação do aplicativo.".into());
+        }
+    }
+    if install_localizer {
+        let source = oft_resnet_d_resource(app, "localizer.onnx")?;
+        let result = background_command(python(app)?).current_dir(&tools)
+            .args(["-c", "import sys; from oft_resnet50_d import install_localizer; install_localizer(*sys.argv[1:])"])
+            .arg(source).arg(cache.join("localizer.onnx")).arg(tools.join("landmark-region.json"))
+            .output().map_err(|_| "Não foi possível importar o localizador de Campo Aberto.")?;
+        if !result.status.success() || !oft_landmark_region_cached(app, &pin)? {
+            return Err("O localizador de Campo Aberto certificado está indisponível. Confira a instalação do aplicativo.".into());
+        }
+    }
+    install_wistar_lab_runtime(app, progress)
 }
 fn validate_config(config: &Value) -> CommandResult<()> {
     let width = config["width"]
@@ -257,12 +372,21 @@ fn validate_config(config: &Value) -> CommandResult<()> {
         return Err("Estratégia local inválida".into());
     }
     if let Some(mode)=config.get("anatomyMode").filter(|v| !v.is_null()) {
-        if mode!=WISTAR_LAB || config["referenceApproved"]!=false || !matches!(config["protocol"].as_str(),Some("open_field"|"radial_arm_maze")) {
+        if mode == OFT_RESNET_D {
+            if config["protocol"] != "open_field" || config["referenceApproved"] != false || strategy != "classical_roi_v1" {
+                return Err("ResNet-50 D exige análise experimental de Campo Aberto com OpenCV.".into());
+            }
+        } else if mode!=WISTAR_LAB || config["referenceApproved"]!=false || !matches!(config["protocol"].as_str(),Some("open_field"|"radial_arm_maze")) {
             return Err("Anatomia Wistar Lab exige OFT ou RAM e análise experimental.".into());
         }
         if (config["protocol"]=="open_field" && strategy!="classical_roi_v1")
             || (config["protocol"]=="radial_arm_maze" && strategy!="ram_color_geometry_v2") {
             return Err("Detector corporal incompatível com o protocolo Wistar Lab.".into());
+        }
+    }
+    if let Some(source) = config.get("poseCropSource").filter(|v| !v.is_null()) {
+        if source != OFT_LANDMARK_REGION || config["anatomyMode"] != OFT_RESNET_D {
+            return Err("O localizador aprendido exige ResNet-50 D experimental em Campo Aberto.".into());
         }
     }
     if let Some(recovery) = config.get("orientationRecovery").filter(|v| !v.is_null()) {
@@ -477,116 +601,139 @@ pub async fn start_local_tracking(
     app: AppHandle,
     experiment_id: String,
     upload_id: String,
-    mut config: Value,
+    config: Value,
     optimize_video: Option<bool>,
     expected_video_sha256: Option<String>,
+    ram_fallback: Option<Value>,
 ) -> CommandResult<Value> {
-    validate_local_id(&experiment_id, "Experimento")?;
-    validate_local_id(&upload_id, "Upload")?;
     validate_config(&config)?;
-    prepare_tables(&app)?;
-    tauri::async_runtime::spawn_blocking(move||{
-        let _operation=OperationGuard::acquire(&STARTING)?;
-        if INSTALLING.load(Ordering::SeqCst)||environment(&app)?["ready"]!=true{return Err("Prepare o OpenCV local antes de iniciar".into());}
-        let ffprobe=video::binary("ffprobe").ok_or("ffprobe não encontrado. Instale FFmpeg para preservar os timestamps")?;
-        let ffmpeg=video::binary("ffmpeg").ok_or("FFmpeg não encontrado. Instale FFmpeg para decodificar o vídeo")?;
-        let connection=open_database(&app)?;
-        let active:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))",[],|r|r.get(0)).map_err(|_|"Consulta local indisponível")?;
-        if active{return Err("Aguarde ou cancele a análise local ativa".into());}
-        let wistar_lab=config["anatomyMode"]==WISTAR_LAB;
-        let optimize_video = !wistar_lab && optimize_video.unwrap_or(false);
-        let requested_id = upload_id;
-        let upload_id = if optimize_video || wistar_lab {
-            video::original_upload_id(&connection, &requested_id)?
-        } else {
-            requested_id.clone()
-        };
-        let (mut path,digest,size):(String,String,i64)=connection.query_row("SELECT local_path,sha256,expected_size FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",params![upload_id,experiment_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Selecione o vídeo original")?;
-        if size<=0||fs::metadata(&path).map_err(|_|"Cache do vídeo ausente")?.len()!=size as u64||video::sha256(std::path::Path::new(&path))?!=digest{return Err("Cache do vídeo alterado; selecione novamente o original".into());}
-        if expected_video_sha256.is_some_and(|expected| expected != digest) {
-            return Err("O SHA-256 não corresponde ao vídeo original do experimento.".into());
+    if let Some(fallback) = ram_fallback.as_ref() {
+        validate_config(fallback)?;
+        if config["protocol"] != "radial_arm_maze" || config["anatomyMode"] != WISTAR_LAB
+            || fallback["protocol"] != "radial_arm_maze" || !fallback["anatomyMode"].is_null()
+        {
+            return Err("Alternativa OpenCV inválida".into());
         }
-        if let Some(guidance) = config.get("guidance").filter(|value| !value.is_null()) {
-            let source = guidance["sourceJobId"].as_str().ok_or("Execução de origem ausente")?;
-            let (state,source_digest):(String,String)=connection.query_row(
-                "SELECT state,video_sha256 FROM local_tracking_jobs WHERE job_id=?1 AND experiment_id=?2",
-                params![source,experiment_id],|r|Ok((r.get(0)?,r.get(1)?)))
-                .map_err(|_|"Execução manual de origem não encontrada")?;
-            if state!="succeeded" || source_digest!=digest {return Err("A revisão manual não pertence a uma execução concluída deste vídeo".into());}
-            verify_guidance_frames(&folder(&app,source)?.join("samples.jsonl"),guidance["anchors"].as_array().unwrap())?;
-        }
-        if optimize_video && size as u64 > video::QUALITY_THRESHOLD_BYTES {
-            let width = config["width"].as_u64().unwrap() as u32;
-            let height = config["height"].as_u64().unwrap() as u32;
-            let prepared = video::prepare_staged_video_with_progress(
-                &app, &upload_id, width, height, false, &mut |phase, percent, remaining_sec| {
-                    video::emit_preparation_progress(&app, &requested_id, phase, percent, remaining_sec);
-                },
-            )?;
-            if prepared.status == "optimized" {
-                let (prepared_path, prepared_digest): (String, String) = connection.query_row(
-                    "SELECT local_path,sha256 FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",
-                    params![prepared.upload_id,experiment_id], |row| Ok((row.get(0)?,row.get(1)?)),
-                ).map_err(|_| "Cópia otimizada indisponível")?;
-                if video::sha256(std::path::Path::new(&prepared_path))? != prepared_digest {
-                    return Err("O cache da cópia otimizada está alterado.".into());
-                }
-                path = prepared_path;
+    }
+    queue::submit(app, experiment_id, upload_id, config, expected_video_sha256,
+        queue::Submission::TrackingV1 { optimize_video: optimize_video.unwrap_or(false), ram_fallback }).await
+}
+
+fn run_tracking(
+    app: &AppHandle, id: &str, experiment_id: &str, upload_id: String,
+    mut config: Value, optimize_video: bool, expected_video_sha256: String,
+) -> CommandResult<()> {
+    let ffprobe=video::binary("ffprobe").ok_or("ffprobe não encontrado. Instale FFmpeg para preservar os timestamps")?;
+    let ffmpeg=video::binary("ffmpeg").ok_or("FFmpeg não encontrado. Instale FFmpeg para decodificar o vídeo")?;
+    let connection=open_database(app)?;
+    let wistar_lab=config["anatomyMode"]==WISTAR_LAB;
+    let resnet_d=config["anatomyMode"]==OFT_RESNET_D;
+    let anatomy=wistar_lab||resnet_d;
+    let optimize_video = !anatomy && optimize_video;
+    let requested_id = upload_id;
+    let upload_id = if optimize_video || anatomy {
+        video::original_upload_id(&connection, &requested_id)?
+    } else {
+        requested_id.clone()
+    };
+    let (mut path,digest,size):(String,String,i64)=connection.query_row("SELECT local_path,sha256,expected_size FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",params![upload_id,experiment_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Selecione o vídeo original")?;
+    if size<=0||fs::metadata(&path).map_err(|_|"Cache do vídeo ausente")?.len()!=size as u64||video::sha256(std::path::Path::new(&path))?!=digest{return Err("Cache do vídeo alterado; selecione novamente o original".into());}
+    if expected_video_sha256 != digest {
+        return Err("O SHA-256 não corresponde ao vídeo original do experimento.".into());
+    }
+    if let Some(guidance) = config.get("guidance").filter(|value| !value.is_null()) {
+        let source = guidance["sourceJobId"].as_str().ok_or("Execução de origem ausente")?;
+        let (state,source_digest):(String,String)=connection.query_row(
+            "SELECT state,video_sha256 FROM local_tracking_jobs WHERE job_id=?1 AND experiment_id=?2",
+            params![source,experiment_id],|r|Ok((r.get(0)?,r.get(1)?)))
+            .map_err(|_|"Execução manual de origem não encontrada")?;
+        if state!="succeeded" || source_digest!=digest {return Err("A revisão manual não pertence a uma execução concluída deste vídeo".into());}
+        verify_guidance_frames(&folder(app,source)?.join("samples.jsonl"),guidance["anchors"].as_array().unwrap())?;
+    }
+    if optimize_video && size as u64 > video::QUALITY_THRESHOLD_BYTES {
+        let width = config["width"].as_u64().unwrap() as u32;
+        let height = config["height"].as_u64().unwrap() as u32;
+        let prepared = video::prepare_staged_video_with_progress(
+            app, &upload_id, width, height, false, &mut |phase, percent, remaining_sec| {
+                video::emit_preparation_progress(app, &requested_id, phase, percent, remaining_sec);
+            },
+        )?;
+        if prepared.status == "optimized" {
+            let (prepared_path, prepared_digest): (String, String) = connection.query_row(
+                "SELECT local_path,sha256 FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",
+                params![prepared.upload_id,experiment_id], |row| Ok((row.get(0)?,row.get(1)?)),
+            ).map_err(|_| "Cópia otimizada indisponível")?;
+            if video::sha256(std::path::Path::new(&prepared_path))? != prepared_digest {
+                return Err("O cache da cópia otimizada está alterado.".into());
             }
-            config["videoPreparation"] = json!(prepared);
+            path = prepared_path;
         }
-        let id=new_uuid_v4();let directory=folder(&app,&id)?;fs::create_dir_all(&directory).map_err(|_|"Pasta da execução indisponível")?;
-        let mut request=json!({"video":path,"config":config,"ffprobe":ffprobe,"ffmpeg":ffmpeg,"auditVideo":audit_video_path(&app,&id)?});
-        if wistar_lab {
-            let manifest = wistar_lab_manifest()?;
-            if !wistar_lab_runtime(&app)? || !wistar_lab_cached(&app, &manifest["files"]["pose.onnx"])? {
-                return Err("O Wistar Lab V1 ainda está indisponível. Clique em Analisar para preparar o modelo novamente.".into());
+        config["videoPreparation"] = json!(prepared);
+    }
+    let directory=folder(app,id)?;fs::create_dir_all(&directory).map_err(|_|"Pasta da execução indisponível")?;
+    let mut request=json!({"video":path,"config":config,"ffprobe":ffprobe,"ffmpeg":ffmpeg,"auditVideo":audit_video_path(app,id)?});
+    if resnet_d {
+        if !wistar_lab_runtime(app)? || !oft_resnet_d_cached(app)? {
+            return Err("Importe o ResNet-50 D certificado antes de iniciar a análise.".into());
+        }
+        request["oftResnetDDirectory"]=json!(oft_resnet_d_directory(app)?);
+        if config["poseCropSource"] == OFT_LANDMARK_REGION {
+            let pin = oft_landmark_region_pin()?;
+            if !oft_landmark_region_cached(app, &pin)? {
+                return Err("Importe o localizador de Campo Aberto certificado antes de iniciar a análise.".into());
             }
-            let model=wistar_lab_directory(&app)?;
-            fs::write(model.join("manifest.json"),WISTAR_LAB_MANIFEST).map_err(|_| "Manifesto Wistar Lab indisponível")?;
-            request["wistarLabDirectory"]=json!(model);
-            request["wistarLabCache"]=json!(model.join("pose-cache.sqlite3"));
-            request["sourceVideoSha256"]=json!(digest);
-            for (name,body) in [("wistar_lab.py",include_str!("../python/wistar_lab.py")),
-                ("wistar_hardware.py",include_str!("../python/wistar_hardware.py")),
-                ("model_delivery.py",include_str!("../python/model_delivery.py"))] {
-                fs::write(directory.join(name),body).map_err(|_| "Motor anatômico indisponível")?;
-            }
-            if config["orientationRecovery"] == "conservative_v2" {
-                fs::write(directory.join("wistar_orientation_recovery.py"), include_str!("../python/wistar_orientation_recovery.py"))
-                    .map_err(|_| "Motor de recuperação de orientação indisponível")?;
-            }
+            request["oftLandmarkRegionModel"] = json!({
+                "path": oft_resnet_d_directory(app)?.join("localizer.onnx"), "pin": pin
+            });
+            fs::write(directory.join("oft_landmark_region.py"), include_str!("../python/oft_landmark_region.py"))
+                .map_err(|_| "Motor do localizador de Campo Aberto indisponível")?;
         }
-        if config["protocol"] == "open_field" {
-            request["rearingModelDirectory"] = json!(crate::local_behavior::apex_model_path(&app)?);
+        for (name, body) in [
+            ("oft_resnet50_d.py", include_str!("../python/oft_resnet50_d.py")),
+            ("wistar_lab.py", include_str!("../python/wistar_lab.py")),
+            ("resnet_preview.py", RESNET_PREVIEW_SCRIPT),
+            ("wistar_hardware.py", include_str!("../python/wistar_hardware.py")),
+            ("model_delivery.py", include_str!("../python/model_delivery.py")),
+        ] {
+            fs::write(directory.join(name), body).map_err(|_| "Motor ResNet-50 D indisponível")?;
         }
-        fs::write(directory.join("request.json"),request.to_string()).map_err(|_|"Solicitação local indisponível")?;
-        fs::write(directory.join("local_audit_video.py"), AUDIT_VIDEO_SCRIPT).map_err(|_|"Gerador de vídeo de auditoria indisponível")?;
-        fs::write(directory.join("engine.py"),include_str!("../python/opencv_engine.py")).map_err(|_|"Motor local indisponível")?;
-        crate::local_behavior::materialize_tracking_quality(&directory)?;
-        fs::write(directory.join("ram_color.py"), include_str!("../python/ram_color.py"))
-            .map_err(|_| "Motor RAM Color indisponível")?;
-        if config["protocol"] == "radial_arm_maze" {
-            fs::write(directory.join("ram_rewards.py"), include_str!("../python/ram_rewards.py"))
-                .map_err(|_| "Observação de recompensas RAM indisponível")?;
+    }
+    if wistar_lab {
+        let manifest = wistar_lab_manifest()?;
+        if !wistar_lab_runtime(app)? || !wistar_lab_cached(app, &manifest["files"]["pose.onnx"])? {
+            return Err("O Wistar Lab V1 ainda está indisponível. Clique em Analisar para preparar o modelo novamente.".into());
         }
-        connection.execute("INSERT INTO local_tracking_jobs(job_id,experiment_id,upload_id,video_sha256,config_json,state) VALUES (?1,?2,?3,?4,?5,'queued')",params![id,experiment_id,upload_id,digest,config.to_string()]).map_err(|_|"Não foi possível registrar a execução")?;
-        let created_at:String=connection.query_row("SELECT created_at FROM local_tracking_jobs WHERE job_id=?1",[&id],|row|row.get(0)).map_err(|_|"Data da execução indisponível")?;
-        let task_app=app.clone();let task_id=id.clone();
-        tauri::async_runtime::spawn_blocking(move||{
-            let work=(||->CommandResult<()>{
-                let log=File::create(directory.join("engine.log")).map_err(|_|"Log indisponível")?;
-                open_database(&task_app)?.execute("UPDATE local_tracking_jobs SET state='running' WHERE job_id=?1",[&task_id]).map_err(|_|"Estado indisponível")?;
-                let status=Command::new(python(&task_app)?).arg("-u").arg(directory.join("engine.py")).arg(directory.join("request.json")).stdout(Stdio::from(log.try_clone().map_err(|_|"Log indisponível")?)).stderr(Stdio::from(log)).status().map_err(|_|"Não foi possível iniciar o motor local")?;
-                let report=read_json(&directory.join("status.json")).ok_or("Motor terminou sem confirmar resultado")?;
-                let state=report["state"].as_str().filter(|s|["succeeded","cancelled","failed"].contains(s)).ok_or("Estado terminal local inválido")?;
-                if !status.success()&&state!="failed"{return Err("Motor local interrompido".into());}
-                open_database(&task_app)?.execute("UPDATE local_tracking_jobs SET state=?2,error=?3 WHERE job_id=?1",params![task_id,state,report["error"].as_str()]).map_err(|_|"Não foi possível salvar resultado")?;Ok(())
-            })();
-            if let Err(error)=work {if let Ok(db)=open_database(&task_app){let _=db.execute("UPDATE local_tracking_jobs SET state='failed',error=?2 WHERE job_id=?1",params![task_id,error]);}}
-        });
-        Ok(json!({"jobId":id,"state":"queued","config":config,"videoSha256":digest,"experimentId":experiment_id,"createdAt":created_at,"uploadId":upload_id}))
-    }).await.map_err(|_|"Inicialização interrompida".to_string())?
+        let model=wistar_lab_directory(app)?;
+        fs::write(model.join("manifest.json"),WISTAR_LAB_MANIFEST).map_err(|_| "Manifesto Wistar Lab indisponível")?;
+        request["wistarLabDirectory"]=json!(model);
+        request["wistarLabCache"]=json!(model.join("pose-cache.sqlite3"));
+        request["sourceVideoSha256"]=json!(digest);
+        for (name,body) in [("wistar_lab.py",include_str!("../python/wistar_lab.py")),
+            ("wistar_hardware.py",include_str!("../python/wistar_hardware.py")),
+            ("model_delivery.py",include_str!("../python/model_delivery.py"))] {
+            fs::write(directory.join(name),body).map_err(|_| "Motor anatômico indisponível")?;
+        }
+        if config["orientationRecovery"] == "conservative_v2" {
+            fs::write(directory.join("wistar_orientation_recovery.py"), include_str!("../python/wistar_orientation_recovery.py"))
+                .map_err(|_| "Motor de recuperação de orientação indisponível")?;
+        }
+    }
+    if config["protocol"] == "open_field" {
+        request["rearingModelDirectory"] = json!(crate::local_behavior::apex_model_path(app)?);
+    }
+    fs::write(directory.join("request.json"),request.to_string()).map_err(|_|"Solicitação local indisponível")?;
+    fs::write(directory.join("local_audit_video.py"), AUDIT_VIDEO_SCRIPT).map_err(|_|"Gerador de vídeo de auditoria indisponível")?;
+    fs::write(directory.join("engine.py"),include_str!("../python/opencv_engine.py")).map_err(|_|"Motor local indisponível")?;
+    crate::local_behavior::materialize_tracking_quality(&directory)?;
+    fs::write(directory.join("ram_color.py"), include_str!("../python/ram_color.py"))
+        .map_err(|_| "Motor RAM Color indisponível")?;
+    if config["protocol"] == "radial_arm_maze" {
+        fs::write(directory.join("ram_rewards.py"), include_str!("../python/ram_rewards.py"))
+            .map_err(|_| "Observação de recompensas RAM indisponível")?;
+    }
+
+    queue::save_config(app, id, &config)?;
+    queue::run_engine(app, &directory, python(app)?, "engine.py", &[], false)
 }
 
 fn wistar_python(app: &AppHandle) -> CommandResult<PathBuf> {
@@ -611,121 +758,87 @@ pub async fn start_local_wistar(
     arena: AnalysisArena,
     model_bundle_id: String,
 ) -> CommandResult<Value> {
-    validate_local_id(&experiment_id, "Experimento")?;
-    validate_local_id(&upload_id, "Upload")?;
-    let model_hashes = hybrid_bundle_files(&model_bundle_id)?
-        .into_iter().map(|(name, _, digest)| (name, digest)).collect::<std::collections::BTreeMap<_, _>>();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _operation = OperationGuard::acquire(&STARTING)?;
-        let connection = open_database(&app)?;
-        let active: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))",
-            [], |row| row.get(0),
-        ).map_err(|_| "Consulta local indisponível")?;
-        if active { return Err("Aguarde ou cancele a análise local ativa".into()); }
-        let original_id = video::original_upload_id(&connection, &upload_id)?;
-        let (path, size, digest, source_digest, report): (String, i64, String, String, String) = connection.query_row(
-            "SELECT s.local_path,s.expected_size,s.sha256,o.sha256,p.report_json
-             FROM video_preparations p
-             JOIN video_staging s ON s.upload_id=p.prepared_upload_id
-             JOIN video_staging o ON o.upload_id=p.original_upload_id
-             WHERE p.original_upload_id=?1 AND s.upload_id=?2 AND s.experiment_id=?3
-               AND o.experiment_id=?3 AND s.ready=1 AND o.ready=1",
-            params![original_id, upload_id, experiment_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        ).map_err(|_| "Vídeo preparado do experimento indisponível")?;
-        if original_sha256 != source_digest {
-            return Err("O SHA-256 não corresponde ao vídeo original do experimento.".into());
-        }
-        if size <= 0 || fs::metadata(&path).map_err(|_| "Cache do vídeo ausente")?.len() != size as u64
-            || video::sha256(std::path::Path::new(&path))? != digest {
-            return Err("O cache do vídeo preparado foi alterado.".into());
-        }
-        let preparation: video::VideoPreparation = serde_json::from_str(&report)
-            .map_err(|_| "Metadados do vídeo preparado inválidos")?;
-        let upload_width = preparation.upload_width.unwrap_or(width);
-        let upload_height = preparation.upload_height.unwrap_or(height);
-        if width > 16384 || height > 16384 || upload_width > width || upload_height > height {
-            return Err("Resolução do vídeo preparado inválida".into());
-        }
-        arena.validate_geometry(upload_width, upload_height)?;
-        let ffmpeg = video::binary("ffmpeg").ok_or("FFmpeg não encontrado. Instale FFmpeg para gerar o vídeo anotado.")?;
-        let directory = root(&app)?;
-        let config = json!({"strategy": WISTAR_STRATEGY, "modelBundleId": model_bundle_id,
-            "width": width, "height": height, "arena": arena, "videoPreparation": preparation});
-        let id = new_uuid_v4();
-        let job_directory = folder(&app, &id)?;
-        fs::create_dir_all(job_directory.join("hybrid")).map_err(|_| "Pasta da execução indisponível")?;
-        for (filename, content) in [
-            ("local_wistar.py", include_str!("../python/local_wistar.py")),
-            ("hybrid_pipeline.py", include_str!("../python/hybrid_pipeline.py")),
-            ("hybrid/detector_wistar.py", include_str!("../python/hybrid/detector_wistar.py")),
-            ("hybrid_render.py", include_str!("../python/hybrid_render.py")),
-            ("model_delivery.py", include_str!("../python/model_delivery.py")),
-            ("bundle.json", include_str!("../../models/wistar_df_v2/manifest.json")),
-            ("pytorch_config.yaml", include_str!("../../models/wistar_df_v2/pytorch_config.yaml")),
-            ("engine.py", include_str!("../python/opencv_engine.py")),
-        ] {
-            fs::write(job_directory.join(filename), content).map_err(|_| "Motor Wistar local indisponível")?;
-        }
-        crate::local_behavior::materialize_tracking_quality(&job_directory)?;
-        connection.execute(
-            "INSERT INTO local_tracking_jobs(job_id,experiment_id,upload_id,video_sha256,config_json,state) VALUES (?1,?2,?3,?4,?5,'queued')",
-            params![id, experiment_id, original_id, source_digest, config.to_string()],
-        ).map_err(|_| "Não foi possível registrar a execução Wistar")?;
-        let created_at: String = connection.query_row(
-            "SELECT created_at FROM local_tracking_jobs WHERE job_id=?1", [&id], |row| row.get(0),
-        ).map_err(|_| "Data da execução indisponível")?;
-        let task_id = id.clone();
-        let task_config = config.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let work = (|| -> CommandResult<()> {
-                let db = open_database(&app)?;
-                db.execute("UPDATE local_tracking_jobs SET state='running' WHERE job_id=?1", [&task_id])
-                    .map_err(|_| "Estado da análise Wistar indisponível")?;
-                let models = hybrid_bundle_paths(&app, &model_bundle_id);
-                let model_dir = match models {
-                    Ok(files) => std::path::Path::new(&files[0].1).parent().map(std::path::Path::to_path_buf),
-                    Err(error) if model_bundle_id != "wistar_df_v2" => return Err(error),
-                    Err(_) => None,
-                };
-                let request = json!({"video": path, "config": task_config, "preparedSha256": digest,
-                    "appData": app.path().app_data_dir().map_err(|_| "Dados do app indisponíveis")?,
-                    "runtime": directory.join("wistar-venv"), "models": model_dir, "modelHashes": model_hashes,
-                    "rearingModelDirectory": crate::local_behavior::apex_model_path(&app)?,
-                    "ffmpeg": ffmpeg, "auditVideo": audit_video_path(&app, &task_id)?});
-                let request_file = job_directory.join("request.json");
-                fs::write(&request_file, request.to_string()).map_err(|_| "Solicitação Wistar indisponível")?;
-                let log = File::create(job_directory.join("engine.log")).map_err(|_| "Log indisponível")?;
-                let override_python = std::env::var_os("BEHAVETRACKER_WISTAR_PYTHON");
-                let (program, mode) = match override_python {
-                    Some(python) => (python, "analyze"),
-                    None => (std::env::var_os("BEHAVETRACKER_BOOTSTRAP_PYTHON").unwrap_or_else(|| {
-                        if cfg!(windows) { "python".into() } else { "python3".into() }
-                    }), "prepare"),
-                };
-                let status = Command::new(program).args(["-X", "utf8", "-u"])
-                    .arg(job_directory.join("local_wistar.py")).arg(request_file).arg(mode)
-                    .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?))
-                    .stderr(Stdio::from(log)).status()
-                    .map_err(|_| "Python não encontrado. Instale Python 3.10 a 3.13 de 64 bits para usar Wistar local.")?;
-                if !status.success() { return Err("O processo Wistar local foi interrompido. Consulte engine.log.".into()); }
-                let report = read_json(&job_directory.join("status.json")).ok_or("O motor Wistar terminou sem confirmar resultado")?;
-                let state = report["state"].as_str().filter(|state| ["succeeded", "cancelled", "failed"].contains(state))
-                    .ok_or("Estado terminal Wistar inválido")?;
-                db.execute("UPDATE local_tracking_jobs SET state=?2,error=?3 WHERE job_id=?1",
-                    params![task_id, state, report["error"].as_str()]).map_err(|_| "Não foi possível salvar resultado Wistar")?;
-                Ok(())
-            })();
-            if let Err(error) = work {
-                if let Ok(db) = open_database(&app) {
-                    let _ = db.execute("UPDATE local_tracking_jobs SET state='failed',error=?2 WHERE job_id=?1", params![task_id, error]);
-                }
-            }
-        });
-        Ok(json!({"jobId": id, "state": "queued", "config": config, "videoSha256": source_digest,
-            "experimentId": experiment_id, "createdAt": created_at, "uploadId": original_id}))
-    }).await.map_err(|_| "Inicialização Wistar interrompida".to_string())?
+    hybrid_bundle_files(&model_bundle_id)?;
+    let config = json!({"strategy": WISTAR_STRATEGY, "modelBundleId": model_bundle_id,
+        "width": width, "height": height, "arena": arena});
+    queue::submit(app, experiment_id, upload_id, config, Some(original_sha256),
+        queue::Submission::WistarV1 { width, height, arena, model_bundle_id }).await
+}
+
+fn run_wistar(
+    app: &AppHandle, id: &str, experiment_id: &str, upload_id: &str, original_sha256: String,
+    width: u32, height: u32, arena: AnalysisArena, model_bundle_id: String,
+) -> CommandResult<()> {
+    let model_hashes = hybrid_bundle_files(&model_bundle_id)?.into_iter()
+        .map(|(name, _, digest)| (name, digest)).collect::<std::collections::BTreeMap<_, _>>();
+    let connection = open_database(app)?;
+    let original_id = video::original_upload_id(&connection, &upload_id)?;
+    let (path, size, digest, source_digest, report): (String, i64, String, String, String) = connection.query_row(
+        "SELECT s.local_path,s.expected_size,s.sha256,o.sha256,p.report_json
+         FROM video_preparations p
+         JOIN video_staging s ON s.upload_id=p.prepared_upload_id
+         JOIN video_staging o ON o.upload_id=p.original_upload_id
+         WHERE p.original_upload_id=?1 AND s.upload_id=?2 AND s.experiment_id=?3
+           AND o.experiment_id=?3 AND s.ready=1 AND o.ready=1",
+        params![original_id, upload_id, experiment_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    ).map_err(|_| "Vídeo preparado do experimento indisponível")?;
+    if original_sha256 != source_digest {
+        return Err("O SHA-256 não corresponde ao vídeo original do experimento.".into());
+    }
+    if size <= 0 || fs::metadata(&path).map_err(|_| "Cache do vídeo ausente")?.len() != size as u64
+        || video::sha256(std::path::Path::new(&path))? != digest {
+        return Err("O cache do vídeo preparado foi alterado.".into());
+    }
+    let preparation: video::VideoPreparation = serde_json::from_str(&report)
+        .map_err(|_| "Metadados do vídeo preparado inválidos")?;
+    let upload_width = preparation.upload_width.unwrap_or(width);
+    let upload_height = preparation.upload_height.unwrap_or(height);
+    if width > 16384 || height > 16384 || upload_width > width || upload_height > height {
+        return Err("Resolução do vídeo preparado inválida".into());
+    }
+    arena.validate_geometry(upload_width, upload_height)?;
+    let ffmpeg = video::binary("ffmpeg").ok_or("FFmpeg não encontrado. Instale FFmpeg para gerar o vídeo anotado.")?;
+    let directory = root(app)?;
+    let config = json!({"strategy": WISTAR_STRATEGY, "modelBundleId": model_bundle_id,
+        "width": width, "height": height, "arena": arena, "videoPreparation": preparation});
+    let job_directory = folder(app, id)?;
+    fs::create_dir_all(job_directory.join("hybrid")).map_err(|_| "Pasta da execução indisponível")?;
+    for (filename, content) in [
+        ("local_wistar.py", include_str!("../python/local_wistar.py")),
+        ("hybrid_pipeline.py", include_str!("../python/hybrid_pipeline.py")),
+        ("hybrid/detector_wistar.py", include_str!("../python/hybrid/detector_wistar.py")),
+        ("hybrid_render.py", include_str!("../python/hybrid_render.py")),
+        ("model_delivery.py", include_str!("../python/model_delivery.py")),
+        ("bundle.json", include_str!("../../models/wistar_df_v2/manifest.json")),
+        ("pytorch_config.yaml", include_str!("../../models/wistar_df_v2/pytorch_config.yaml")),
+        ("engine.py", include_str!("../python/opencv_engine.py")),
+    ] {
+        fs::write(job_directory.join(filename), content).map_err(|_| "Motor Wistar local indisponível")?;
+    }
+    crate::local_behavior::materialize_tracking_quality(&job_directory)?;
+
+    queue::save_config(app, id, &config)?;
+    let model_dir = match hybrid_bundle_paths(app, &model_bundle_id) {
+        Ok(files) => std::path::Path::new(&files[0].1).parent().map(std::path::Path::to_path_buf),
+        Err(error) if model_bundle_id != "wistar_df_v2" => return Err(error),
+        Err(_) => None,
+    };
+    let request = json!({"video": path, "config": config, "preparedSha256": digest,
+        "appData": app.path().app_data_dir().map_err(|_| "Dados do app indisponíveis")?,
+        "runtime": directory.join("wistar-venv"), "models": model_dir, "modelHashes": model_hashes,
+        "rearingModelDirectory": crate::local_behavior::apex_model_path(app)?,
+        "ffmpeg": ffmpeg, "auditVideo": audit_video_path(app, id)?});
+    fs::write(job_directory.join("request.json"), request.to_string())
+        .map_err(|_| "Solicitação Wistar indisponível")?;
+    let (program, mode) = match std::env::var_os("BEHAVETRACKER_WISTAR_PYTHON") {
+        Some(python) => (python, "analyze"),
+        None => (std::env::var_os("BEHAVETRACKER_BOOTSTRAP_PYTHON").unwrap_or_else(|| {
+            if cfg!(windows) { "python".into() } else { "python3".into() }
+        }), "prepare"),
+    };
+
+    queue::run_engine(app, &job_directory, program, "local_wistar.py", &[mode], true)
 }
 
 #[tauri::command]
@@ -791,70 +904,39 @@ fn validate_fst_config(config: &Value) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub async fn start_local_fst(app: AppHandle, experiment_id: String, upload_id: String, config: Value) -> CommandResult<Value> {
-    validate_local_id(&experiment_id, "Experimento")?;
-    validate_local_id(&upload_id, "Upload")?;
+pub async fn start_local_fst(app: AppHandle, experiment_id: String, upload_id: String, config: Value,
+    expected_video_sha256: Option<String>) -> CommandResult<Value> {
     validate_fst_config(&config)?;
-    prepare_tables(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _operation = OperationGuard::acquire(&STARTING)?;
-        if INSTALLING.load(Ordering::SeqCst) || environment(&app)?["ready"] != true {
-            return Err("Prepare o OpenCV local antes de iniciar".into());
-        }
-        let ffprobe = video::binary("ffprobe").ok_or("ffprobe não encontrado")?;
-        let ffmpeg = video::binary("ffmpeg").ok_or("FFmpeg não encontrado")?;
-        let db = open_database(&app)?;
-        let active: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM local_tracking_jobs WHERE state IN ('queued','running'))", [], |r| r.get(0))
-            .map_err(|_| "Consulta local indisponível")?;
-        if active { return Err("Aguarde ou cancele a análise local ativa".into()); }
-        let (path, digest, size): (String, String, i64) = db.query_row(
-            "SELECT local_path,sha256,expected_size FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",
-            params![upload_id, experiment_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(|_| "Selecione o vídeo original")?;
-        if size <= 0 || fs::metadata(&path).map_err(|_| "Vídeo local ausente")?.len() != size as u64
-            || video::sha256(std::path::Path::new(&path))? != digest {
-            return Err("Vídeo local alterado; selecione novamente o original".into());
-        }
-        let id = new_uuid_v4();
-        let directory = folder(&app, &id)?;
-        fs::create_dir_all(&directory).map_err(|_| "Pasta local indisponível")?;
-        let mut run_config = config;
-        run_config["jobId"] = json!(id);
-        run_config["videoSha256"] = json!(digest);
-        let request = json!({"video":path,"config":run_config,"ffprobe":ffprobe,"ffmpeg":ffmpeg,"auditVideo":audit_video_path(&app,&id)?});
-        fs::write(directory.join("request.json"), request.to_string()).map_err(|_| "Solicitação local indisponível")?;
-        fs::write(directory.join("local_audit_video.py"), AUDIT_VIDEO_SCRIPT).map_err(|_|"Gerador de vídeo de auditoria indisponível")?;
-        fs::write(directory.join("fst_engine.py"), include_str!("../python/local_fst_engine.py")).map_err(|_| "Motor FST indisponível")?;
-        fs::write(directory.join("fst_presence.py"), include_str!("../python/fst_presence.py")).map_err(|_| "Presença FST indisponível")?;
-        fs::write(directory.join("engine.py"), include_str!("../python/opencv_engine.py")).map_err(|_| "Leitura de vídeo indisponível")?;
-        crate::local_behavior::materialize_tracking_quality(&directory)?;
-        db.execute("INSERT INTO local_tracking_jobs(job_id,experiment_id,upload_id,video_sha256,config_json,state) VALUES (?1,?2,?3,?4,?5,'queued')",
-            params![id, experiment_id, upload_id, digest, run_config.to_string()]).map_err(|_| "Não foi possível registrar FST local")?;
-        let created_at: String = db.query_row("SELECT created_at FROM local_tracking_jobs WHERE job_id=?1", [&id], |r| r.get(0))
-            .map_err(|_| "Data da execução indisponível")?;
-        let task_app = app.clone(); let task_id = id.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let work = (|| -> CommandResult<()> {
-                let log = File::create(directory.join("engine.log")).map_err(|_| "Log indisponível")?;
-                open_database(&task_app)?.execute("UPDATE local_tracking_jobs SET state='running' WHERE job_id=?1", [&task_id])
-                    .map_err(|_| "Estado local indisponível")?;
-                let status = Command::new(python(&task_app)?).arg("-u").arg(directory.join("fst_engine.py"))
-                    .arg(directory.join("request.json"))
-                    .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?)).stderr(Stdio::from(log))
-                    .status().map_err(|_| "Não foi possível iniciar FST local")?;
-                let report = read_json(&directory.join("status.json")).ok_or("Motor FST terminou sem estado")?;
-                let state = report["state"].as_str().filter(|s| ["succeeded","cancelled","failed"].contains(s)).ok_or("Estado FST inválido")?;
-                if !status.success() && state != "failed" { return Err("Motor FST interrompido".into()); }
-                open_database(&task_app)?.execute("UPDATE local_tracking_jobs SET state=?2,error=?3 WHERE job_id=?1",
-                    params![task_id, state, report["error"].as_str()]).map_err(|_| "Não foi possível salvar FST local")?;
-                Ok(())
-            })();
-            if let Err(error) = work { if let Ok(db) = open_database(&task_app) {
-                let _ = db.execute("UPDATE local_tracking_jobs SET state='failed',error=?2 WHERE job_id=?1", params![task_id,error]);
-            }}
-        });
-        Ok(json!({"jobId":id,"state":"queued","config":run_config,"videoSha256":digest,"experimentId":experiment_id,"createdAt":created_at}))
-    }).await.map_err(|_| "Inicialização FST interrompida".to_string())?
+    queue::submit(app, experiment_id, upload_id, config, expected_video_sha256, queue::Submission::FstV1).await
+}
+
+fn run_fst(app: &AppHandle, id: &str, experiment_id: &str, upload_id: &str, config: Value,
+    expected_video_sha256: String) -> CommandResult<()> {
+    let ffprobe = video::binary("ffprobe").ok_or("ffprobe não encontrado")?;
+    let ffmpeg = video::binary("ffmpeg").ok_or("FFmpeg não encontrado")?;
+    let db = open_database(app)?;
+    let (path, digest, size): (String, String, i64) = db.query_row(
+        "SELECT local_path,sha256,expected_size FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",
+        params![upload_id, experiment_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|_| "Selecione o vídeo original")?;
+    if digest != expected_video_sha256 || size <= 0 || fs::metadata(&path).map_err(|_| "Vídeo local ausente")?.len() != size as u64
+        || video::sha256(std::path::Path::new(&path))? != digest {
+        return Err("Vídeo local alterado; selecione novamente o original".into());
+    }
+    let directory = folder(app, id)?;
+    fs::create_dir_all(&directory).map_err(|_| "Pasta local indisponível")?;
+    let mut run_config = config;
+    run_config["jobId"] = json!(id);
+    run_config["videoSha256"] = json!(digest);
+    let request = json!({"video":path,"config":run_config,"ffprobe":ffprobe,"ffmpeg":ffmpeg,"auditVideo":audit_video_path(app,id)?});
+    fs::write(directory.join("request.json"), request.to_string()).map_err(|_| "Solicitação local indisponível")?;
+    fs::write(directory.join("local_audit_video.py"), AUDIT_VIDEO_SCRIPT).map_err(|_|"Gerador de vídeo de auditoria indisponível")?;
+    fs::write(directory.join("fst_engine.py"), include_str!("../python/local_fst_engine.py")).map_err(|_| "Motor FST indisponível")?;
+    fs::write(directory.join("fst_presence.py"), include_str!("../python/fst_presence.py")).map_err(|_| "Presença FST indisponível")?;
+    fs::write(directory.join("engine.py"), include_str!("../python/opencv_engine.py")).map_err(|_| "Leitura de vídeo indisponível")?;
+    crate::local_behavior::materialize_tracking_quality(&directory)?;
+    queue::save_config(app, id, &run_config)?;
+    queue::run_engine(app, &directory, python(app)?, "fst_engine.py", &[], false)
 }
 
 #[tauri::command]
@@ -898,7 +980,9 @@ pub async fn get_local_audit_video(app: AppHandle, job_id: String, render: bool)
                 let artifact=read_json(&directory.join("video_artifact.json")).unwrap_or(Value::Null);
                 artifact["visualization"]["version"] != "oft-layered-video-11"
             } else {
-                let (version, skeleton) = if config["anatomyMode"] == WISTAR_LAB
+                let (version, skeleton) = if config["anatomyMode"] == OFT_RESNET_D {
+                    ("local-audit-19", "wistar-lab-anatomy-1")
+                } else if config["anatomyMode"] == WISTAR_LAB
                     && (config["protocol"] != "radial_arm_maze" || directory.join("wistar-lab.jsonl").is_file()) {
                     ("local-audit-15", "wistar-lab-anatomy-1")
                 } else {
@@ -943,13 +1027,20 @@ pub async fn get_local_audit_video(app: AppHandle, job_id: String, render: bool)
                 .map_err(|_| "Renderizador Wistar indisponível")?;
             fs::write(directory.join("local_wistar.py"),include_str!("../python/local_wistar.py"))
                 .map_err(|_| "Renderizador Wistar indisponível")?;
-            Command::new(wistar_python(&app)?)
+            background_command(wistar_python(&app)?)
                 .args(["-X", "utf8"]).arg(directory.join("local_wistar.py"))
                 .arg(request_file).arg("render").arg(ffmpeg).output()
         } else {
-            Command::new(python(&app)?)
+            let script = directory.join("local_audit_video.py");
+            fs::write(&script, AUDIT_VIDEO_SCRIPT)
+                .map_err(|_| "Gerador de vídeo de auditoria indisponível")?;
+            if config["anatomyMode"] == OFT_RESNET_D {
+                fs::write(directory.join("resnet_preview.py"), RESNET_PREVIEW_SCRIPT)
+                    .map_err(|_| "Preparação dos landmarks do vídeo indisponível")?;
+            }
+            background_command(python(&app)?)
                 .current_dir(&directory)
-                .args(["-X", "utf8", "-c", AUDIT_VIDEO_SCRIPT])
+                .args(["-X", "utf8"]).arg(script)
                 .arg(request_file).arg(&destination).arg(ffmpeg).output()
         }.map_err(|_| "Não foi possível iniciar a renderização do vídeo")?;
         if !output.status.success() || !destination.is_file() {
@@ -973,7 +1064,7 @@ fn read_local_tracking_jobs(app: AppHandle, experiment_id: String) -> CommandRes
     validate_local_id(&experiment_id, "Experimento")?;
     prepare_tables(&app)?;
     let db = open_database(&app)?;
-    let mut query=db.prepare("SELECT job_id,state,error,video_sha256,config_json,created_at,upload_id FROM local_tracking_jobs WHERE experiment_id=?1 ORDER BY created_at DESC,rowid DESC").map_err(|_|"Histórico local indisponível")?;
+    let mut query=db.prepare("SELECT job_id,state,error,video_sha256,config_json,created_at,upload_id,started_at FROM local_tracking_jobs WHERE experiment_id=?1 ORDER BY created_at DESC,rowid DESC").map_err(|_|"Histórico local indisponível")?;
     let rows = query
         .query_map([&experiment_id], |r| {
             Ok((
@@ -984,10 +1075,17 @@ fn read_local_tracking_jobs(app: AppHandle, experiment_id: String) -> CommandRes
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(7)?,
             ))
         })
         .map_err(|_| "Histórico local indisponível")?;
-    rows.map(|row|{let(id,state,error,sha,config,date,upload_id)=row.map_err(|_|"Registro local inválido")?;let report=read_json(&folder(&app,&id)?.join("status.json")).unwrap_or(json!({}));Ok(json!({"jobId":id,"state":if ["queued","running"].contains(&state.as_str()){report["state"].as_str().unwrap_or(&state)}else{&state},"error":error.or_else(||report["error"].as_str().map(str::to_owned)),"report":report,"config":serde_json::from_str::<Value>(&config).unwrap_or(json!({})),"videoSha256":sha,"createdAt":date,"experimentId":experiment_id,"uploadId":upload_id}))}).collect()
+    rows.map(|row| {
+        let (id, state, error, sha, config, date, upload_id, started_at) = row.map_err(|_| "Registro local inválido")?;
+        let report = queue::job_report(&folder(&app, &id)?);
+        Ok(json!({"jobId":id,"state":state,"error":error.or_else(||report["error"].as_str().map(str::to_owned)),
+            "report":report,"config":serde_json::from_str::<Value>(&config).unwrap_or_default(),
+            "videoSha256":sha,"createdAt":date,"startedAt":started_at,"experimentId":experiment_id,"uploadId":upload_id}))
+    }).collect()
 }
 #[tauri::command]
 pub fn get_local_tracking_updates(
@@ -1096,6 +1194,11 @@ fn read_local_tracking_result(directory: &std::path::Path) -> CommandResult<Vec<
                 || pose["timestampSec"]!=sample["timestampSec"] || pose["modelSha256"]!=report["wistarLab"]["modelSha256"] {
                 return Err("A anatomia não corresponde ao tracking e ao relógio da sessão".into());
             }
+            if report["wistarLab"]["cropSource"] == OFT_LANDMARK_REGION
+                && ((pose["cropSource"] != OFT_LANDMARK_REGION && pose["cropSource"] != "observed_body_fallback")
+                    || pose["localizerSha256"] != report["wistarLab"]["localizerSha256"]) {
+                return Err("O recorte anatômico não corresponde ao localizador da sessão".into());
+            }
             sample["wistarLab"]=pose;
         }
         if rows.next().is_some() { return Err("Série anatômica contém quadros extras".into()); }
@@ -1128,9 +1231,15 @@ fn read_local_tracking_result(directory: &std::path::Path) -> CommandResult<Vec<
 }
 #[tauri::command]
 pub fn cancel_local_tracking(app: AppHandle, job_id: String) -> CommandResult<()> {
-    fs::write(folder(&app, &job_id)?.join("cancel"), b"cancel")
-        .map_err(|_| "Não foi possível solicitar cancelamento".into())
+    queue::cancel(&app, &job_id)
 }
+
+#[tauri::command]
+pub async fn list_local_analysis_queue(app: AppHandle, watched: Vec<String>) -> CommandResult<Vec<Value>> {
+    tauri::async_runtime::spawn_blocking(move || queue::snapshot(&app, &watched))
+        .await.map_err(|_| "Carregamento da fila interrompido".to_string())?
+}
+
 #[tauri::command]
 pub async fn local_frame_index(
     app: AppHandle,
@@ -1143,17 +1252,21 @@ pub async fn local_frame_index(
     tauri::async_runtime::spawn_blocking(move||{let path:String=open_database(&app)?.query_row("SELECT local_path FROM video_staging WHERE experiment_id=?1 AND upload_id=?2 AND ready=1",params![experiment_id,upload_id],|r|r.get(0)).map_err(|_|"Selecione o vídeo original")?;video::frame_at_time(std::path::Path::new(&path),time)}).await.map_err(|_|"Indexação interrompida".to_string())?
 }
 pub(crate) fn recover(app: &AppHandle) -> CommandResult<()> {
-    prepare_tables(app)?;
     let db = open_database(app)?;
+    recover_interrupted(&db, &root(app)?)
+}
+
+fn recover_interrupted(db: &rusqlite::Connection, local_root: &std::path::Path) -> CommandResult<()> {
     let ids: Vec<String> = db
-        .prepare("SELECT job_id FROM local_tracking_jobs WHERE state IN ('queued','running')")
+        .prepare("SELECT job_id FROM local_tracking_jobs WHERE state='running' OR (state='queued' AND submission_json IS NULL)")
         .map_err(|_| "Recuperação local indisponível")?
         .query_map([], |r| r.get(0))
         .map_err(|_| "Recuperação indisponível")?
         .collect::<Result<_, _>>()
         .map_err(|_| "Recuperação indisponível")?;
     for id in ids {
-        let directory = folder(app, &id)?;
+        validate_local_id(&id, "Execução")?;
+        let directory = local_root.join(&id);
         let report = read_json(&directory.join("status.json")).unwrap_or(json!({}));
         if let Some(state) = report["state"]
             .as_str()
@@ -1223,7 +1336,7 @@ pub async fn assess_saved_ram_rewards(app: AppHandle, job_id: String, mask_versi
         if video::sha256(std::path::Path::new(&path))? != digest {
             return Err("O vídeo salvo foi alterado desde a execução.".into());
         }
-        let output = Command::new(python(&app)?).current_dir(&directory).args(["-B", "-c", SCANNER]).arg(path)
+        let output = background_command(python(&app)?).current_dir(&directory).args(["-B", "-c", SCANNER]).arg(path)
             .arg(directory.join("samples.jsonl")).arg(request).output().map_err(|_| "Não foi possível abrir o detector de recompensas.")?;
         if !output.status.success() { return Err("Não foi possível observar os potes no vídeo salvo.".into()); }
         let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| "Resultado dos potes ilegível.")?;
@@ -1410,6 +1523,29 @@ mod tests {
         config["referenceApproved"] = json!(false);
         config["mode"] = json!("background");
         config["backgroundFrameIndex"] = json!(0);
+        assert!(validate_config(&config).is_err());
+    }
+    #[test]
+    fn resnet_d_is_only_available_as_an_experimental_open_field_option() {
+        let mut config = valid_config();
+        config["strategy"] = json!("classical_roi_v1");
+        config["mode"] = json!("auto");
+        config["protocol"] = json!("open_field");
+        config["anatomyMode"] = json!(OFT_RESNET_D);
+        config["referenceApproved"] = json!(false);
+        assert!(validate_config(&config).is_ok());
+        config["protocol"] = json!("radial_arm_maze");
+        assert!(validate_config(&config).is_err());
+        config["protocol"] = json!("open_field");
+        config["orientationRecovery"] = json!("conservative_v2");
+        assert!(validate_config(&config).is_err());
+        config["orientationRecovery"] = Value::Null;
+        config["poseCropSource"] = json!(OFT_LANDMARK_REGION);
+        assert!(validate_config(&config).is_ok());
+        config["anatomyMode"] = Value::Null;
+        assert!(validate_config(&config).is_err());
+        config["anatomyMode"] = json!(OFT_RESNET_D);
+        config["referenceApproved"] = json!(true);
         assert!(validate_config(&config).is_err());
     }
     #[test]

@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { arenaVideoTransform } from "../../lib/arena-motion";
 import {
   AlertCircle,
@@ -83,7 +84,7 @@ const statusInfo: Record<PoseStatus, { label: string; tone: "success" | "warning
 };
 
 const keypointLabels: Record<string, string> = {
-  ...Object.fromEntries(Array.from({length:7},(_,i)=>[`body_axis_${i}`,`Eixo corporal ${i+1}`])),
+  ...Object.fromEntries(Array.from({length:7},(_,i)=>[`body_axis_${i}`,t("Eixo corporal {0}", i+1)])),
   head_midpoint: "Centro da cabeça",
   box_center: "Centro da caixa · referência 2D",
   silhouette_center: "Centroide da silhueta",
@@ -124,10 +125,10 @@ function jobElapsedSeconds(job: ColabJob, now: number) {
 }
 
 function jobStatusLabel(job: ColabJob) {
-  if (job.status === "succeeded") return "Concluída";
-  if (job.status === "failed") return "Falhou";
-  if (job.status === "queued") return "Na fila";
-  return "Processando";
+  if (job.status === "succeeded") return t("Concluída");
+  if (job.status === "failed") return t("Falhou");
+  if (job.status === "queued") return t("Na fila");
+  return t("Processando");
 }
 
 export function TrackingEditor({ experimentId, mode = "review" }: { experimentId: string; mode?: "review" | "reference" }) {
@@ -204,12 +205,12 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
       : samples;
   }, [experimentId, videoWidth, videoHeight]);
   const applySource = useCallback((selection:TrackingSelection,samples:PoseSample[]) => {
-    if (!samples.length) throw new Error("A execução não contém frames para revisão.");
+    if (!samples.length) throw new Error(t("A execução não contém frames para revisão."));
     videoRef.current?.pause(); setPlaying(false); dragRef.current=null;setDrag(null);setPlacingPoint(false);setDrawingBox(false);
     setTrackingData(experimentId,samples);
     updateExperiment(experimentId,current=>selectTrackingReview(current,selection,samples));
     setCurrentTime(samples[0].timestampSec);setSelectedKeypoint(samples.some(s=>s.keypoint==="box_center")?"box_center":samples.some(s=>s.keypoint==="mouse_center")?"mouse_center":samples.some(s=>s.keypoint==="body_center")?"body_center":samples[0].keypoint);
-    setViewMode("reviewed");setCsvError(null);setCorrectionMessage("Fonte carregada. Cada execução mantém suas próprias correções.");
+    setViewMode("reviewed");setCsvError(null);setCorrectionMessage(t("Fonte carregada. Cada execução mantém suas próprias correções."));
   },[experimentId,setTrackingData,updateExperiment]);
 
   useEffect(() => {
@@ -227,7 +228,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     const token=++sourceRequestRef.current;setSourceLoading(true);
     const promise=selection.engine==="opencv"?loadLocalOpenFieldResult(selection.jobId):loadColabSamples(selection.jobId);
     void promise.then(samples=>{if(!cancelled&&token===sourceRequestRef.current)applySource(selection,samples);})
-      .catch(error=>{if(!cancelled&&token===sourceRequestRef.current)setCsvError(`A fonte salva não pôde ser carregada. Correções preservadas. ${String(error)}`);})
+      .catch(error=>{if(!cancelled&&token===sourceRequestRef.current)setCsvError(t("A fonte salva não pôde ser carregada. Correções preservadas. {0}", String(error)));})
       .finally(()=>{if(!cancelled&&token===sourceRequestRef.current)setSourceLoading(false);});
     return()=>{cancelled=true;};
   }, [experimentId,experiment?.trackingSelection?.engine,experiment?.trackingSelection?.jobId,latestSuccessfulJobId,!!trackingData[experimentId],applySource,loadColabSamples]);
@@ -428,7 +429,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
 
   if (!experiment) {
     return (
-      <div className="page not-found"><h1>Experimento não encontrado</h1><Button onClick={() => navigate({ name: "dashboard" })}>Voltar</Button></div>
+      <div className="page not-found"><h1>{t("Experimento não encontrado")}</h1><Button onClick={() => navigate({ name: "dashboard" })}>{t("Voltar")}</Button></div>
     );
   }
 
@@ -438,7 +439,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
       {...event, reviewSource: source, runId: experiment.trackingSelection?.jobId,
         algorithmVersion: inputSamples[0]?.processingVersion,
         sourceVideoSha256: experiment.video.sha256}], status: "review" }));
-    if(event.type==="REVERT_EVENT")setCorrectionMessage("Correção desfeita. Trajeto e métricas revisados foram recalculados.");
+    if(event.type==="REVERT_EVENT")setCorrectionMessage(t("Correção desfeita. Trajeto e métricas revisados foram recalculados."));
   };
 
   const switchSource = async (key:string) => {
@@ -449,7 +450,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     try {
       const samples=selection.engine==="opencv"?await loadLocalOpenFieldResult(selection.jobId):await loadColabSamples(selection.jobId);
       if(token===sourceRequestRef.current)applySource(selection,samples);
-    }catch(error){if(token===sourceRequestRef.current)setCsvError(`Não foi possível trocar a fonte. O resultado atual e suas correções foram mantidos. ${String(error)}`);}
+    }catch(error){if(token===sourceRequestRef.current)setCsvError(t("Não foi possível trocar a fonte. O resultado atual e suas correções foram mantidos. {0}", String(error)));}
     finally{if(token===sourceRequestRef.current)setSourceLoading(false);}
   };
 
@@ -457,12 +458,12 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     if(!currentFrameSample)return;
     appendEvent({id:crypto.randomUUID(),type:"SET_BOX",createdAt:new Date().toISOString(),source:"manual",keypoint:"box_center",
       frameIndex:currentFrame,timestampSec:currentFrameSample.timestampSec,beforeBox:currentReference?.bbox??null,afterBox:box});
-    setCorrectionMessage(`Quadro-chave no frame ${currentFrame} salvo. Entre dois quadros-chave, o trajeto é apenas uma previsão para revisão; não entra nas métricas.`);
+    setCorrectionMessage(t("Quadro-chave no frame {0} salvo. Entre dois quadros-chave, o trajeto é apenas uma previsão para revisão; não entra nas métricas.", currentFrame));
   };
 
   const pointFromPointer = (event: ReactPointerEvent<SVGSVGElement | SVGGElement>): Point => {
     const matrix = arenaOverlayRef.current?.getScreenCTM();
-    if (!matrix) throw new Error("O vídeo ainda não está pronto para posicionar pontos.");
+    if (!matrix) throw new Error(t("O vídeo ainda não está pronto para posicionar pontos."));
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     return {
       x: Math.max(0, Math.min(experiment.video.width, point.x)),
@@ -503,7 +504,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
       after,
       source: "manual",
     });
-    setCorrectionMessage(`${keypointLabels[value.keypoint]??value.keypoint} corrigido no frame ${value.frameIndex}. ${value.keypoint===referenceKeypoint?"Trajeto e métricas recalculados.":`O trajeto usa ${keypointLabels[referenceKeypoint]??referenceKeypoint}; corrija esse ponto se necessário.`}`);
+    setCorrectionMessage(`${t("{0} corrigido no frame {1}.", t(keypointLabels[value.keypoint] ?? value.keypoint), value.frameIndex)} ${value.keypoint===referenceKeypoint?t("Trajeto e métricas recalculados."):t("O trajeto usa {0}; corrija esse ponto se necessário.", t(keypointLabels[referenceKeypoint] ?? referenceKeypoint))}`);
   };
 
   const undo = () => {
@@ -562,7 +563,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     if (!file) return;
     if (file.size !== experiment.video.sizeBytes) {
       setCsvError(
-        `O arquivo selecionado tem ${file.size} bytes, mas o vídeo do experimento tem ${experiment.video.sizeBytes} bytes.`,
+        t("O arquivo selecionado tem {0} bytes, mas o vídeo do experimento tem {1} bytes.", file.size, experiment.video.sizeBytes),
       );
       event.target.value = "";
       return;
@@ -584,15 +585,15 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
   const runColabAnalysis = async (selectedFile?: File) => {
     if (analysisStarting) return;
     if (!isTauriRuntime()) {
-      setCsvError("A análise Colab só pode ser iniciada no aplicativo desktop Tauri.");
+      setCsvError(t("A análise Colab só pode ser iniciada no aplicativo desktop Tauri."));
       return;
     }
     if (!colabSummary.connected) {
-      setCsvError("Conecte sua conta Google Colab antes de iniciar a análise.");
+      setCsvError(t("Conecte sua conta Google Colab antes de iniciar a análise."));
       return;
     }
     const videoFile = selectedFile ?? asset?.file;
-    setAnalysisActivity(experimentId, { starting: true, message: "Verificando a conexão com o Colab", error: null, videoProgress: null });
+    setAnalysisActivity(experimentId, { starting: true, message: t("Verificando a conexão com o Colab"), error: null, videoProgress: null });
     setAnalysisJob(null);
     setSelectedJobId(null);
     setJobClock(Date.now());
@@ -601,23 +602,23 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     try {
       const connection = await loadColabSummary();
       setColabSummary(connection);
-      if (!connection.connected) throw new Error("A Conta Google não está conectada. Abra Configurações pelo menu do usuário.");
+      if (!connection.connected) throw new Error(t("A Conta Google não está conectada. Abra Configurações pelo menu do usuário."));
       if (connection.providerError) throw new Error(connection.providerError);
-      if (connection.eligibleGpuCount < 1) throw new Error("Sua conta não possui um runtime GPU elegível neste momento.");
+      if (connection.eligibleGpuCount < 1) throw new Error(t("Sua conta não possui um runtime GPU elegível neste momento."));
       const bundleId = experiment.modelBundleId ?? "wistar_df_v1";
       if (bundleId !== "wistar_df_v1" && bundleId !== "wistar_df_v2") {
-        throw new Error(`Modelo de análise desconhecido: ${bundleId}`);
+        throw new Error(t("Modelo de análise desconhecido: {0}", bundleId));
       }
       if ((experiment.analysisEngine ?? "wistar_superanimal_hybrid_v1") === "wistar_superanimal_hybrid_v1") {
         const bundle = await getHybridBundleStatus(bundleId);
-        if (!bundle.installed && !bundle.remoteAvailable) throw new Error(bundle.error || `Bundle ${bundleId} ausente`);
+        if (!bundle.installed && !bundle.remoteAvailable) throw new Error(bundle.error || t("Bundle {0} ausente", bundleId));
       }
       const media = await prepareColabVideo(experiment.id, experiment.video, videoFile, (percent, message, detail) =>
         setAnalysisActivity(experimentId, { message, videoProgress: detail
           ? { phase: detail.phase, percent: detail.percent, remainingSec: detail.remainingSec }
           : percent === 100 ? { phase: "complete", percent: 100, remainingSec: 0 } : null }));
       if (!media) {
-        setCsvError("O vídeo não está mais no cache. Selecione novamente o original; o experimento e suas correções foram preservados.");
+        setCsvError(t("O vídeo não está mais no cache. Selecione novamente o original; o experimento e suas correções foram preservados."));
         analysisRequestedRef.current = true;
         videoFileRef.current?.click();
         return;
@@ -642,15 +643,15 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
         setAnalysisHistory((jobs) => [job, ...jobs.filter((item) => item.jobId !== job.jobId)]);
       });
       if (completed.status === "failed") {
-        if (!completed.resultsReady) throw new Error(completed.error || "O job Colab falhou sem detalhes.");
-        setCsvError(`Poses preservadas para revisão. A execução parou após a inferência: ${completed.error || completed.message}`);
+        if (!completed.resultsReady) throw new Error(completed.error || t("O job Colab falhou sem detalhes."));
+        setCsvError(t("Poses preservadas para revisão. A execução parou após a inferência: {0}", completed.error || completed.message));
       }
       const samples = await loadColabSamples(completed.jobId);
       if(sourceRequestRef.current===sourceAtStart)applySource({engine:"colab",jobId:completed.jobId},samples);
-      else setAnalysisActivity(experimentId, { message: "Execução concluída e salva. A fonte que você está revisando não foi alterada; selecione o novo resultado quando quiser." });
+      else setAnalysisActivity(experimentId, { message: t("Execução concluída e salva. A fonte que você está revisando não foi alterada; selecione o novo resultado quando quiser.") });
       updateExperiment(experiment.id,current=>({video:{...current.video,preparation},status:"review"}));
     } catch (error) {
-      const message = error instanceof Error ? error.message : typeof error === "string" ? error : "Não foi possível executar a análise no Colab.";
+      const message = error instanceof Error ? error.message : typeof error === "string" ? error : t("Não foi possível executar a análise no Colab.");
       setCsvError(message);
       setAnalysisActivity(experimentId, { error: message, message });
       updateExperiment(experiment.id, { status: "failed" });
@@ -661,9 +662,9 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
 
   const severityCount = referenceSamples.filter((sample) => sample.status !== "valid" || sample.source === "recovered").length;
   const currentStatus = currentReference?.status ?? "missing";
-  const qualityInfo = macroMode ? currentReference?.source === "predicted" ? {label:"Previsão · não observada",tone:"warning" as const}
-    : currentStatus === "valid" ? {label:"Caixa observada",tone:"success" as const} : currentStatus === "low_confidence" ? {label:"Caixa parcial · revisar",tone:"warning" as const} : statusInfo[currentStatus]
-    : currentReference?.source === "recovered" ? { label: "Recuperado · revisar", tone: "warning" as const } : statusInfo[currentStatus];
+  const qualityInfo = macroMode ? currentReference?.source === "predicted" ? {label:t("Previsão · não observada"),tone:"warning" as const}
+    : currentStatus === "valid" ? {label:t("Caixa observada"),tone:"success" as const} : currentStatus === "low_confidence" ? {label:t("Caixa parcial · revisar"),tone:"warning" as const} : statusInfo[currentStatus]
+    : currentReference?.source === "recovered" ? { label: t("Recuperado · revisar"), tone: "warning" as const } : statusInfo[currentStatus];
   const currentJob = analysisJob
     ? analysisHistory.find((job) => job.jobId === analysisJob.jobId) ?? analysisJob
     : analysisHistory[0] ?? null;
@@ -675,13 +676,13 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
   const hasExecutionRecord = analysisHistory.length > 0 || Boolean(experiment.trackingSelection);
   const sourceOptions = [
     ...analysisHistory.filter((job) => job.resultsReady || job.status === "succeeded")
-      .map((job) => ({ value: `colab:${job.jobId}`, label: `Colab · ${job.modelBundleId || "modelo legado"} · ${new Date(job.createdAt).toLocaleString()} · ${job.jobId.slice(0, 8)}` })),
+      .map((job) => ({ value: `colab:${job.jobId}`, label: `Colab · ${job.modelBundleId || t("modelo legado")} · ${new Date(job.createdAt).toLocaleString()} · ${job.jobId.slice(0, 8)}` })),
     ...localHistory.map(job => ({ value: `opencv:${job.jobId}`,
-      label: `Máquina local · ${job.config.strategy === "wistar_hrnet" ? "Wistar + HRNet" : "OpenCV"} · ${new Date(job.createdAt).toLocaleString("pt-BR")}` })),
+      label: t("Máquina local · {0} · {1}", job.config.strategy === "wistar_hrnet" ? "Wistar + HRNet" : "OpenCV", new Date(job.createdAt).toLocaleString(getAppLanguage())) })),
   ];
   const savedSource = trackingSourceKey(experiment.trackingSelection);
   if (!sourceOptions.some(option => option.value === savedSource)) {
-    sourceOptions.unshift({ value: savedSource, label: "Revisão anterior" });
+    sourceOptions.unshift({ value: savedSource, label: t("Revisão anterior") });
   }
   const editorLocked = viewMode === "raw" || sourceLoading;
   const positionLocked = editorLocked || !currentFrameSample;
@@ -692,38 +693,38 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
     <div className="tracking-page">
       <input ref={videoFileRef} type="file" accept="video/*" className="sr-only" onChange={attachVideoFile} />
       <header className="editor-header">
-        <button className="editor-home" onClick={() => navigate({ name: "dashboard" })}><ArrowLeft size={16} /><span><strong>Behavior Tracker</strong><small>Experimentos</small></span></button>
-        <div className="editor-title"><div><h1>{experiment.title}</h1><p>{experiment.subjectId}{experiment.group ? ` · ${experiment.group}` : ""} · Campo aberto · {experiment.modelBundleId || "modelo legado"}</p></div><Badge tone={rawSamples.length ? "warning" : "neutral"} dot>{rawSamples.length ? "Em revisão" : "Sem tracking"}</Badge></div>
+        <button className="editor-home" onClick={() => navigate({ name: "dashboard" })}><ArrowLeft size={16} /><span><strong>Behavior Tracker</strong><small>{t("Experimentos")}</small></span></button>
+        <div className="editor-title"><div><h1>{experiment.title}</h1><p>{experiment.subjectId}{experiment.group ? ` · ${experiment.group}` : ""}{t(" · Campo aberto · ")}{experiment.modelBundleId || t("modelo legado")}</p></div><Badge tone={rawSamples.length ? "warning" : "neutral"} dot>{rawSamples.length ? t("Em revisão") : t("Sem tracking")}</Badge></div>
         <div className="editor-context">
-          <EditorTabs<WorkspaceTab> id="workspace" label="Áreas do experimento" value={workspaceTab} onChange={changeWorkspace} items={[
-            {id:"review",label:"Revisar vídeo"},
-            ...(hasExecutionRecord ? [{id:"runs" as const,label:"Execuções"}] : []),
+          <EditorTabs<WorkspaceTab> id="workspace" label={t("Áreas do experimento")} value={workspaceTab} onChange={changeWorkspace} items={[
+            {id:"review",label:t("Revisar vídeo")},
+            ...(hasExecutionRecord ? [{id:"runs" as const,label:t("Execuções")}] : []),
           ]}/>
-          {sourceOptions.length > 1 && <SelectMenu label="Resultado em revisão" value={trackingSourceKey(experiment.trackingSelection)}
+          {sourceOptions.length > 1 && <SelectMenu label={t("Resultado em revisão")} value={trackingSourceKey(experiment.trackingSelection)}
             options={sourceOptions} disabled={sourceLoading} onChange={(value) => void switchSource(value)} />}
         </div>
         <div className="editor-header-actions">
-          <Button className="analyze-button header-analyze" disabled={analysisBusy || !colabSummary.connected} icon={<CloudCog size={16} />} onClick={() => void runColabAnalysis()}>{rawSamples.length ? "Reprocessar no Colab" : "Analisar no Colab"}</Button>
-          <Button disabled={!rawSamples.length||sourceLoading} icon={<BarChart3 size={16} />} onClick={() => navigate({ name: "results", experimentId })}>Análise Completa</Button>
-          <Button variant="secondary" icon={<Plus size={16} />} onClick={() => navigate({ name: "new-experiment" })}>Novo experimento</Button>
+          <Button className="analyze-button header-analyze" disabled={analysisBusy || !colabSummary.connected} icon={<CloudCog size={16} />} onClick={() => void runColabAnalysis()}>{rawSamples.length ? t("Reprocessar no Colab") : t("Analisar no Colab")}</Button>
+          <Button disabled={!rawSamples.length||sourceLoading} icon={<BarChart3 size={16} />} onClick={() => navigate({ name: "results", experimentId })}>{t("Análise Completa")}</Button>
+          <Button variant="secondary" icon={<Plus size={16} />} onClick={() => navigate({ name: "new-experiment" })}>{t("Novo experimento")}</Button>
         </div>
       </header>
-      {experiment.legacyReviewSource&&experiment.legacyReviewSource!=="legacy"&&experiment.corrections.some(event=>!event.reviewSource&&["MOVE_POINT","SET_BOX","CONFIRM_POINT","MARK_MISSING"].includes(event.type))&&<div className="editor-error"><Button size="sm" variant="ghost" disabled={sourceLoading} onClick={()=>updateExperiment(experiment.id,{legacyReviewSource:"legacy"})}>Reassociar correções antigas</Button></div>}
+      {experiment.legacyReviewSource&&experiment.legacyReviewSource!=="legacy"&&experiment.corrections.some(event=>!event.reviewSource&&["MOVE_POINT","SET_BOX","CONFIRM_POINT","MARK_MISSING"].includes(event.type))&&<div className="editor-error"><Button size="sm" variant="ghost" disabled={sourceLoading} onClick={()=>updateExperiment(experiment.id,{legacyReviewSource:"legacy"})}>{t("Reassociar correções antigas")}</Button></div>}
       {hasUnassignedCorrections(experiment)&&<div className="editor-error">
-        <span>Há correções antigas sem identificação da execução. Selecione o resultado Colab que você corrigiu para associá-las.</span>
-        {experiment.trackingSelection?.engine==="colab"&&<Button size="sm" variant="secondary" disabled={sourceLoading} onClick={()=>updateExperiment(experiment.id,{legacyReviewSource:trackingSourceKey(experiment.trackingSelection)})}>Associar correções antigas a este Colab</Button>}
+        <span>{t("Há correções antigas sem identificação da execução. Selecione o resultado Colab que você corrigiu para associá-las.")}</span>
+        {experiment.trackingSelection?.engine==="colab"&&<Button size="sm" variant="secondary" disabled={sourceLoading} onClick={()=>updateExperiment(experiment.id,{legacyReviewSource:trackingSourceKey(experiment.trackingSelection)})}>{t("Associar correções antigas a este Colab")}</Button>}
       </div>}
 
       <div>
       {csvError && csvError !== visibleJob?.error && <div className="editor-error"><AlertCircle size={16} /> {csvError}</div>}
-      {latestResultJob?.customModel&&<div className="editor-error"><AlertCircle size={16}/>Modelo personalizado experimental: confiança anatômica não calibrada. Os pontos exigem revisão humana e não entram automaticamente nas métricas.</div>}
-      {inputSamples[0]?.recoveryState === "unavailable" && <div className="editor-error"><AlertCircle size={16} /> A segunda passagem visual não estava disponível neste runtime. As detecções originais foram preservadas; consulte o diário da execução antes de considerar a recuperação concluída.</div>}
-      {inputSamples[0]?.recoveryState === "limited" && <div className="editor-error"><AlertCircle size={16} /> A recuperação atingiu seu limite de tentativas ou tempo. Lacunas restantes foram preservadas para revisão, sem inventar posições.</div>}
+      {latestResultJob?.customModel&&<div className="editor-error"><AlertCircle size={16}/>{t("Modelo personalizado experimental: confiança anatômica não calibrada. Os pontos exigem revisão humana e não entram automaticamente nas métricas.")}</div>}
+      {inputSamples[0]?.recoveryState === "unavailable" && <div className="editor-error"><AlertCircle size={16} />{t(" A segunda passagem visual não estava disponível neste runtime. As detecções originais foram preservadas; consulte o diário da execução antes de considerar a recuperação concluída.")}</div>}
+      {inputSamples[0]?.recoveryState === "limited" && <div className="editor-error"><AlertCircle size={16} />{t(" A recuperação atingiu seu limite de tentativas ou tempo. Lacunas restantes foram preservadas para revisão, sem inventar posições.")}</div>}
       </div>
       <section hidden={workspaceTab!=="runs"} role="tabpanel" id="workspace-runs-panel" aria-labelledby="workspace-runs-tab" className="execution-workspace">
-        <h2>Execuções no Colab</h2>
+        <h2>{t("Execuções no Colab")}</h2>
         <AnalysisWorkflow job={visibleJob} preparing={preparingAnalysis} message={analysisMessage} localError={!visibleJob ? analysisError ?? csvError : null} elapsedSec={elapsedSec} localProgress={analysisActivity[experimentId]?.videoProgress}/>
-        {!analysisHistory.length&&!analysisStarting&&<p>Nenhuma execução registrada. Use “Analisar no Colab” para começar.</p>}
+        {!analysisHistory.length&&!analysisStarting&&<p>{t("Nenhuma execução registrada. Use “Analisar no Colab” para começar.")}</p>}
         <div className="analysis-history-list">{analysisHistory.map((job)=><button type="button" className={`analysis-run analysis-run-${job.status}`} key={job.jobId} aria-pressed={visibleJob?.jobId===job.jobId} onClick={()=>setSelectedJobId(job.jobId)}>
           <div className="analysis-run-status">{job.status==="succeeded"?<CheckCircle2 size={16}/>:job.status==="failed"?<AlertCircle size={16}/>:<CloudCog size={16}/>}</div>
           <div><strong>{jobStatusLabel(job)}</strong><span>{displayAnalysisMessage(job.error||job.message)}</span></div><time><Clock3 size={13}/>{formatDuration(jobElapsedSeconds(job,jobClock))}</time>
@@ -733,33 +734,31 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
       {workspaceTab==="review" && (!rawSamples.length ? (
         <section className="tracking-empty tracking-processing panel" role="tabpanel" id={`workspace-${workspaceTab}-panel`} aria-labelledby={`workspace-${workspaceTab}-tab`}>
           <div className="tracking-empty-visual"><ScanSearch size={40} /><span /></div>
-          <h2>Processar o vídeo no Google Colab</h2>
-          <p>Acompanhe o envio, a GPU alocada e o rastreamento do animal. Cada checkpoint avança após uma confirmação real da execução.</p>
+          <h2>{t("Processar o vídeo no Google Colab")}</h2>
+          <p>{t("Acompanhe o envio, a GPU alocada e o rastreamento do animal. Cada checkpoint avança após uma confirmação real da execução.")}</p>
           <AnalysisWorkflow job={visibleJob} preparing={preparingAnalysis}
             message={analysisMessage} localError={!visibleJob ? analysisError ?? csvError : null} elapsedSec={elapsedSec} localProgress={analysisActivity[experimentId]?.videoProgress} />
           {!analysisBusy && (
             <div className="tracking-empty-actions">
-              <Button className="analyze-button" size="lg" disabled={!colabSummary.connected} icon={<CloudCog size={19} />} onClick={() => void runColabAnalysis()}>
-                Analisar no Colab
-              </Button>
+              <Button className="analyze-button" size="lg" disabled={!colabSummary.connected} icon={<CloudCog size={19} />} onClick={() => void runColabAnalysis()}>{t("Analisar no Colab")}</Button>
             </div>
           )}
           <small>
             {asset?.file
               ? `${asset.file.name} pronto para envio · perfil ${COLAB_PROFILE_ID}`
-              : "Ao reabrir o projeto, selecione novamente o vídeo original antes de analisar."}
+              : t("Ao reabrir o projeto, selecione novamente o vídeo original antes de analisar.")}
           </small>
-          <small>O SuperAnimal TopViewMouse foi desenvolvido para camundongos; resultados em ratos exigem validação manual.</small>
+          <small>{t("O SuperAnimal TopViewMouse foi desenvolvido para camundongos; resultados em ratos exigem validação manual.")}</small>
         </section>
       ) : (
         <div className="editor-workspace" role="tabpanel" id={`workspace-${workspaceTab}-panel`} aria-labelledby={`workspace-${workspaceTab}-tab`}>
           <section className="video-column">
             <div className="video-toolbar">
               <div className="toolbar-spacer" />
-              {!asset?.objectUrl&&<Button variant="secondary" size="sm" onClick={()=>{analysisRequestedRef.current=false;videoFileRef.current?.click();}}>Abrir vídeo original</Button>}
-              {macroMode&&<Button variant="secondary" size="sm" disabled={positionLocked} icon={<ScanSearch size={15}/>} onClick={()=>{videoRef.current?.pause();setPlaying(false);setDrawingBox(current=>!current);}}>{drawingBox?"Cancelar caixa":"Marcar caixa neste frame"}</Button>}
-              <button className={cn("tool-toggle", showTrajectory && "active")} onClick={() => setShowTrajectory((current) => !current)}>{showTrajectory ? <Eye size={16} /> : <EyeOff size={16} />} Trajetória</button>
-              <Button variant="secondary" size="sm" icon={<SkipForward size={15} />} onClick={nextIssue}>Próximo problema</Button>
+              {!asset?.objectUrl&&<Button variant="secondary" size="sm" onClick={()=>{analysisRequestedRef.current=false;videoFileRef.current?.click();}}>{t("Abrir vídeo original")}</Button>}
+              {macroMode&&<Button variant="secondary" size="sm" disabled={positionLocked} icon={<ScanSearch size={15}/>} onClick={()=>{videoRef.current?.pause();setPlaying(false);setDrawingBox(current=>!current);}}>{drawingBox?t("Cancelar caixa"):t("Marcar caixa neste frame")}</Button>}
+              <button className={cn("tool-toggle", showTrajectory && "active")} onClick={() => setShowTrajectory((current) => !current)}>{showTrajectory ? <Eye size={16} /> : <EyeOff size={16} />}{t(" Trajetória")}</button>
+              <Button variant="secondary" size="sm" icon={<SkipForward size={15} />} onClick={nextIssue}>{t("Próximo problema")}</Button>
             </div>
             <div className="video-stage">
               {asset?.objectUrl && (
@@ -780,7 +779,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                 className="tracking-overlay"
                 viewBox={`0 0 ${experiment.video.width} ${experiment.video.height}`}
                 preserveAspectRatio="xMidYMid meet"
-                aria-label="Vídeo com pontos editáveis"
+                aria-label={t("Vídeo com pontos editáveis")}
                 onPointerDown={(event) => {
                   if (editorLocked || macroMode || workspaceTab!=="review") return;
                   if (placingPoint || !drawablePose(selectedPoint)) beginDrag(event,selectedKeypoint,drawablePose(selectedPoint)?{x:selectedPoint.xPx,y:selectedPoint.yPx}:null,true);
@@ -826,7 +825,7 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                     <g
                       key={sample.keypoint}
                       data-keypoint={sample.keypoint}
-                      aria-label={`${keypointLabels[sample.keypoint]??sample.keypoint}${sample.source==="manual"?" · corrigido manualmente":sample.source==="recovered"||sample.source==="predicted"?" · estimativa para revisão":""}`}
+                      aria-label={`${t(keypointLabels[sample.keypoint] ?? sample.keypoint)}${sample.source==="manual"?t(" · corrigido manualmente"):sample.source==="recovered"||sample.source==="predicted"?t(" · estimativa para revisão"):""}`}
                       className="tracking-point"
                       transform={`translate(${point.x} ${point.y})`}
                       onPointerDown={(event) => {
@@ -835,12 +834,12 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                       }}
                     >
                       {corrected && <circle r="19" fill="none" stroke="#f7c96b" strokeWidth="3" strokeDasharray="4 4" />}
-                      <title>{keypointLabels[sample.keypoint] ?? sample.keypoint} · {poseSourceLabel(sample)}</title>
+                      <title>{t(keypointLabels[sample.keypoint] ?? sample.keypoint)} · {poseSourceLabel(sample)}</title>
                       <circle r={selected ? 12 : 9}
                         fill={sample.source === "recovered" || sample.source === "predicted" ? "none" : sample.status === "valid" ? "#a7adb2" : "#f7c96b"}
                         stroke={sample.source === "recovered" || sample.source === "predicted" ? "#f7c96b" : "#242628"}
                         strokeDasharray={sample.source === "predicted" ? "4 3" : undefined} strokeWidth="3" />
-                      {selected && experiment.testType!=="open_field" && <text y="-19" textAnchor="middle" fontSize="14" fontWeight="700" fill="#fff">{keypointLabels[sample.keypoint] ?? sample.keypoint}</text>}
+                      {selected && experiment.testType!=="open_field" && <text y="-19" textAnchor="middle" fontSize="14" fontWeight="700" fill="#fff">{t(keypointLabels[sample.keypoint] ?? sample.keypoint)}</text>}
                     </g>
                   );
                 })}
@@ -857,25 +856,25 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
                 </g>
                 {localTracking && <LocalMotionOverlay samples={displayedSamples} width={experiment.video.width} height={experiment.video.height} time={currentTime} />}
               </svg>
-              <div className="stage-badges"><Badge tone="neutral">Frame {currentFrame}</Badge><Badge tone={qualityInfo.tone}>{qualityInfo.label}</Badge>{estimatedPointCount > 0 && <Badge tone="warning">{estimatedPointCount} estimativas · revisar · fora das métricas</Badge>}{currentReference?.source && currentReference.source !== "detected" && currentReference.source !== "recovered" && <Badge tone="warning">{poseSourceLabel(currentReference)}</Badge>}</div>
-              {workspaceTab==="review"&&viewMode!=="raw"&&(!asset?.objectUrl&&experiment.video.timingSource!=="synthetic"?<div className="placement-hint">Abra o vídeo original para conferir a posição real do animal</div>:macroMode?(drawingBox&&<div className="placement-hint">Arraste de um canto ao outro ao redor do animal · Esc cancela</div>):(placingPoint||!drawablePose(selectedPoint))&&<div className="placement-hint">{currentFrameSample?`Clique e arraste para posicionar ${keypointLabels[selectedKeypoint] ?? selectedKeypoint}`:"Sem timestamp de origem para este frame · edição bloqueada para não corrigir o frame errado"}</div>)}
-              {viewMode === "raw" && <div className="raw-lock"><RotateCcw size={15} /> Visualização bruta · edição bloqueada</div>}
+              <div className="stage-badges"><Badge tone="neutral">Frame {currentFrame}</Badge><Badge tone={qualityInfo.tone}>{t(qualityInfo.label)}</Badge>{estimatedPointCount > 0 && <Badge tone="warning">{estimatedPointCount}{t(" estimativas · revisar · fora das métricas")}</Badge>}{currentReference?.source && currentReference.source !== "detected" && currentReference.source !== "recovered" && <Badge tone="warning">{poseSourceLabel(currentReference)}</Badge>}</div>
+              {workspaceTab==="review"&&viewMode!=="raw"&&(!asset?.objectUrl&&experiment.video.timingSource!=="synthetic"?<div className="placement-hint">{t("Abra o vídeo original para conferir a posição real do animal")}</div>:macroMode?(drawingBox&&<div className="placement-hint">{t("Arraste de um canto ao outro ao redor do animal · Esc cancela")}</div>):(placingPoint||!drawablePose(selectedPoint))&&<div className="placement-hint">{currentFrameSample?t("Clique e arraste para posicionar {0}", t(keypointLabels[selectedKeypoint] ?? selectedKeypoint)):t("Sem timestamp de origem para este frame · edição bloqueada para não corrigir o frame errado")}</div>)}
+              {viewMode === "raw" && <div className="raw-lock"><RotateCcw size={15} />{t(" Visualização bruta · edição bloqueada")}</div>}
             </div>
 
             <div className="playback-bar">
-              <button className="transport-button" onClick={() => stepFrame(-1)} title="Frame anterior"><ChevronLeft size={19} /></button>
+              <button className="transport-button" onClick={() => stepFrame(-1)} title={t("Frame anterior")}><ChevronLeft size={19} /></button>
               <button className="play-button" onClick={() => setPlaying((current) => !current)}>{playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}</button>
-              <button className="transport-button" onClick={() => stepFrame(1)} title="Próximo frame"><ChevronRight size={19} /></button>
+              <button className="transport-button" onClick={() => stepFrame(1)} title={t("Próximo frame")}><ChevronRight size={19} /></button>
               <div className="timecode"><strong>{formatDuration(currentTime)}</strong><span>/ {formatDuration(duration)}</span></div>
               <div className="playback-spacer" />
-              <div className="speed-control"><Gauge size={15} /><div className="speed-options" role="group" aria-label="Velocidade de reprodução">
+              <div className="speed-control"><Gauge size={15} /><div className="speed-options" role="group" aria-label={t("Velocidade de reprodução")}>
                 {([0.25, 0.5, 1, 2] as const).map((value) => <button key={value} type="button" aria-pressed={speed === value}
                   onClick={() => setSpeed(value)}>{String(value).replace(".", ",")}×</button>)}
               </div></div>
             </div>
 
             <div className="timeline-panel">
-              <div className="timeline-header"><div><strong>Timeline de qualidade</strong><span>{severityCount} amostras sinalizadas</span></div><div className="timeline-legend"><span className="ok">Confiável</span><span className="warn">Suspeito</span><span className="bad">Erro provável</span></div></div>
+              <div className="timeline-header"><div><strong>{t("Timeline de qualidade")}</strong><span>{severityCount}{t(" amostras sinalizadas")}</span></div><div className="timeline-legend"><span className="ok">{t("Confiável")}</span><span className="warn">{t("Suspeito")}</span><span className="bad">{t("Erro provável")}</span></div></div>
               <div
                 className="timeline-track"
                 onClick={(event) => {
@@ -888,83 +887,83 @@ function TrackingReviewEditor({ experimentId }: { experimentId: string }) {
               </div>
               <div className="timeline-times"><span>0:00</span><span>{formatDuration(duration * 0.25)}</span><span>{formatDuration(duration * 0.5)}</span><span>{formatDuration(duration * 0.75)}</span><span>{formatDuration(duration)}</span></div>
               {macroMode&&<div className="keyframe-lane">
-                <div className="keyframe-lane-heading"><strong>Caixas manuais</strong><span>{boxKeyframes.length} quadros-chave · {predictedFrameCount} frames previstos</span></div>
-                <div className="keyframe-lane-track" aria-label="Quadros-chave das caixas do animal">
+                <div className="keyframe-lane-heading"><strong>{t("Caixas manuais")}</strong><span>{boxKeyframes.length}{t(" quadros-chave · ")}{predictedFrameCount}{t(" frames previstos")}</span></div>
+                <div className="keyframe-lane-track" aria-label={t("Quadros-chave das caixas do animal")}>
                   {viewMode==="reviewed"&&boxKeyframes.slice(0,-1).map((start,index)=>{
                     const end=boxKeyframes[index+1];
-                    return <span key={`span-${start.frameIndex}`} className="keyframe-span" style={{left:`${duration?start.timestampSec/duration*100:0}%`,width:`${duration?(end.timestampSec-start.timestampSec)/duration*100:0}%`}} title={`Previsão entre frames ${start.frameIndex} e ${end.frameIndex}`}/>;
+                    return <span key={`span-${start.frameIndex}`} className="keyframe-span" style={{left:`${duration?start.timestampSec/duration*100:0}%`,width:`${duration?(end.timestampSec-start.timestampSec)/duration*100:0}%`}} title={t("Previsão entre frames {0} e {1}", start.frameIndex, end.frameIndex)}/>;
                   })}
                   {boxKeyframes.map((sample)=><button key={sample.frameIndex} type="button" className="keyframe-marker" style={{left:`${duration?sample.timestampSec/duration*100:0}%`}}
-                    title={`Quadro-chave manual · frame ${sample.frameIndex}`} aria-label={`Ir ao quadro-chave do frame ${sample.frameIndex}`}
+                    title={t("Quadro-chave manual · frame {0}", sample.frameIndex)} aria-label={t("Ir ao quadro-chave do frame {0}", sample.frameIndex)}
                     onClick={()=>{setPlaying(false);setTime(sample.timestampSec);setViewMode("reviewed");}}/>)}
                 </div>
-                <p>{boxKeyframes.length<2?"Marque a caixa no animal em dois frames diferentes. Os frames entre eles serão preenchidos automaticamente.":"Arraste uma caixa prevista para corrigir o caminho e criar outro quadro-chave. A linha roxa tracejada é estimada, não observada."}</p>
+                <p>{boxKeyframes.length<2?t("Marque a caixa no animal em dois frames diferentes. Os frames entre eles serão preenchidos automaticamente."):t("Arraste uma caixa prevista para corrigir o caminho e criar outro quadro-chave. A linha roxa tracejada é estimada, não observada.")}</p>
               </div>}
             </div>
             <div className="review-feedback">
-              <div><span>Trajeto: <strong>{keypointLabels[referenceKeypoint]??referenceKeypoint}</strong></span><span>Distância revisada <strong>{reviewedMetrics?.distanceCm==null?"Não mensurável":`${reviewedMetrics.distanceCm.toFixed(1)} cm`}</strong></span><span>Cobertura válida <strong>{(reviewedMetrics?.coveragePct??0).toFixed(1)}%</strong></span></div>
+              <div><span>{t("Trajeto: ")}<strong>{t(keypointLabels[referenceKeypoint] ?? referenceKeypoint)}</strong></span><span>{t("Distância revisada ")}<strong>{reviewedMetrics?.distanceCm==null?t("Não mensurável"):`${reviewedMetrics.distanceCm.toFixed(1)} cm`}</strong></span><span>{t("Cobertura válida ")}<strong>{(reviewedMetrics?.coveragePct??0).toFixed(1)}%</strong></span></div>
               {correctionMessage&&<p role="status">{correctionMessage}</p>}
             </div>
           </section>
 
           <aside className="inspector-panel">
             <div hidden={workspaceTab!=="review"}>
-            <EditorTabs id="inspector" label="Inspeção do tracking" value={inspectorTab} onChange={setInspectorTab} items={[{id:"points",label:"Correção"},{id:"history",label:"Histórico"}]}/>
+            <EditorTabs id="inspector" label={t("Inspeção do tracking")} value={inspectorTab} onChange={setInspectorTab} items={[{id:"points",label:t("Correção")},{id:"history",label:t("Histórico")}]}/>
             <div hidden={inspectorTab!=="points"} role="tabpanel" id="inspector-points-panel" aria-labelledby="inspector-points-tab">
             <section className="inspector-section">
-              <div className="inspector-label">{macroMode?"Animal inteiro · caixa":"Partes do animal"} · frame {currentFrame}</div>
-              <p className="correction-help">{macroMode?"Marque a caixa em dois frames pela timeline. O intervalo é previsto por interpolação; arraste uma caixa intermediária para criar outro quadro-chave e ajustar o caminho. A previsão não detecta partes ocultas nem entra nas métricas.":"Arraste os pontos no vídeo. Para uma parte ausente, selecione abaixo e clique e arraste na posição correta."}</p>
+              <div className="inspector-label">{macroMode?t("Animal inteiro · caixa"):t("Partes do animal")} · frame {currentFrame}</div>
+              <p className="correction-help">{macroMode?t("Marque a caixa em dois frames pela timeline. O intervalo é previsto por interpolação; arraste uma caixa intermediária para criar outro quadro-chave e ajustar o caminho. A previsão não detecta partes ocultas nem entra nas métricas."):t("Arraste os pontos no vídeo. Para uma parte ausente, selecione abaixo e clique e arraste na posição correta.")}</p>
               <div className="keypoint-list">
                 {keypoints.map((keypoint) => {
                   const point = currentPoints.find((sample) => sample.keypoint === keypoint);
-                  return <button key={keypoint} aria-pressed={keypoint===selectedKeypoint} data-keypoint-option={keypoint} title={poseSourceLabel(point)} className={keypoint === selectedKeypoint ? "active" : ""} onClick={() => {cancelDrag();setSelectedKeypoint(keypoint);setPlaying(false);}}><CircleDot size={16} /><span>{keypointLabels[keypoint] ?? keypoint}{keypoint===referenceKeypoint&&<em>Trajeto e métricas</em>}</span><small>{point?.source==="manual"?"Manual":!drawablePose(point)?"Ausente":latestResultJob?.customModel?"Não calibrada":confidenceLabel(point)}</small></button>;
+                  return <button key={keypoint} aria-pressed={keypoint===selectedKeypoint} data-keypoint-option={keypoint} title={poseSourceLabel(point)} className={keypoint === selectedKeypoint ? "active" : ""} onClick={() => {cancelDrag();setSelectedKeypoint(keypoint);setPlaying(false);}}><CircleDot size={16} /><span>{t(keypointLabels[keypoint] ?? keypoint)}{keypoint===referenceKeypoint&&<em>{t("Trajeto e métricas")}</em>}</span><small>{point?.source==="manual"?"Manual":!drawablePose(point)?t("Ausente"):latestResultJob?.customModel?t("Não calibrada"):confidenceLabel(point)}</small></button>;
                 })}
               </div>
             </section>
             <section className="inspector-section correction-actions">
-              <div className="inspector-label">Ações no frame {currentFrame}</div>
-              {macroMode?<Button variant="secondary" icon={<MousePointer2 size={16}/>} disabled={positionLocked} onClick={()=>{videoRef.current?.pause();setPlaying(false);setDrawingBox(current=>!current);}}>{drawingBox?"Cancelar desenho":"Desenhar caixa do animal"}</Button>:
-              <Button variant="secondary" icon={<MousePointer2 size={16} />} onClick={() => {videoRef.current?.pause();setPlaying(false);setPlacingPoint((current) => !current);}} disabled={positionLocked}>{placingPoint ? "Cancelar posicionamento" : drawablePose(selectedPoint)?"Reposicionar no vídeo":"Posicionar ponto ausente"}</Button>}
-              <Button variant="ghost" icon={<Flag size={16} />} onClick={markMissing} disabled={!drawablePose(selectedPoint) || editorLocked}>Marcar como ausente</Button>
-              <Button variant="secondary" onClick={confirmPoint} disabled={editorLocked || !drawablePose(selectedPoint) || selectedPoint?.source === "predicted"}>{macroMode?"Confirmar caixa após revisar":"Confirmar ponto após revisar"}</Button>
-              <div className="undo-row"><Button variant="ghost" size="sm" icon={<Undo2 size={15} />} onClick={undo} disabled={!activeEvents.length || editorLocked}>Desfazer</Button></div>
-              <small>{macroMode?"Caixas manuais salvas neste dispositivo. Entre dois quadros-chave, as caixas previstas aparecem apenas para revisão; os dados brutos e as métricas científicas não são preenchidos automaticamente.":"Salvo automaticamente neste dispositivo. A correção vale somente para este frame, sem preencher outros trechos."}</small>
+              <div className="inspector-label">{t("Ações no frame ")}{currentFrame}</div>
+              {macroMode?<Button variant="secondary" icon={<MousePointer2 size={16}/>} disabled={positionLocked} onClick={()=>{videoRef.current?.pause();setPlaying(false);setDrawingBox(current=>!current);}}>{drawingBox?t("Cancelar desenho"):t("Desenhar caixa do animal")}</Button>:
+              <Button variant="secondary" icon={<MousePointer2 size={16} />} onClick={() => {videoRef.current?.pause();setPlaying(false);setPlacingPoint((current) => !current);}} disabled={positionLocked}>{placingPoint ? t("Cancelar posicionamento") : drawablePose(selectedPoint)?t("Reposicionar no vídeo"):t("Posicionar ponto ausente")}</Button>}
+              <Button variant="ghost" icon={<Flag size={16} />} onClick={markMissing} disabled={!drawablePose(selectedPoint) || editorLocked}>{t("Marcar como ausente")}</Button>
+              <Button variant="secondary" onClick={confirmPoint} disabled={editorLocked || !drawablePose(selectedPoint) || selectedPoint?.source === "predicted"}>{macroMode?t("Confirmar caixa após revisar"):t("Confirmar ponto após revisar")}</Button>
+              <div className="undo-row"><Button variant="ghost" size="sm" icon={<Undo2 size={15} />} onClick={undo} disabled={!activeEvents.length || editorLocked}>{t("Desfazer")}</Button></div>
+              <small>{macroMode?t("Caixas manuais salvas neste dispositivo. Entre dois quadros-chave, as caixas previstas aparecem apenas para revisão; os dados brutos e as métricas científicas não são preenchidos automaticamente."):t("Salvo automaticamente neste dispositivo. A correção vale somente para este frame, sem preencher outros trechos.")}</small>
             </section>
-            <details className="correction-details"><summary>Qualidade e visibilidade</summary>
+            <details className="correction-details"><summary>{t("Qualidade e visibilidade")}</summary>
             <section className="inspector-section frame-quality">
-              <div className="inspector-label">Qualidade: {keypointLabels[referenceKeypoint] ?? referenceKeypoint}</div>
+              <div className="inspector-label">{t("Qualidade: ")}{t(keypointLabels[referenceKeypoint] ?? referenceKeypoint)}</div>
               <div className={`quality-card quality-${currentReference?.source === "recovered" ? "low_confidence" : currentStatus}`}>
                 {qualityInfo.tone === "success" ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
-                <div><strong>{qualityInfo.label}</strong><span>{macroMode?"Centro geométrico 2D · sem score anatômico":latestResultJob?.customModel&&currentReference?.source!=="manual"?"Confiança anatômica não calibrada":`Score do modelo: ${confidenceLabel(currentReference)}`}</span></div>
+                <div><strong>{t(qualityInfo.label)}</strong><span>{macroMode?t("Centro geométrico 2D · sem score anatômico"):latestResultJob?.customModel&&currentReference?.source!=="manual"?t("Confiança anatômica não calibrada"):t("Score do modelo: {0}", confidenceLabel(currentReference))}</span></div>
               </div>
-              <p>Flags indicam trechos para revisão; não provam que a estimativa esteja errada.</p>
-              <p>{poseSourceLabel(selectedPoint)}. Score não é probabilidade calibrada de acerto. Pontos recuperados e de baixa confiança só entram nas métricas depois de confirmados.</p>
-              {currentReference?.supportCount != null && currentReference.supportTotal != null && currentReference.supportTotal > 0 && currentReference.supportCount < currentReference.supportTotal && <p>Centro com suporte parcial: {currentReference.supportCount}/{currentReference.supportTotal} pontos do tronco. A posição pode variar com as partes visíveis; revise antes de usar métricas.</p>}
+              <p>{t("Flags indicam trechos para revisão; não provam que a estimativa esteja errada.")}</p>
+              <p>{poseSourceLabel(selectedPoint)}{t(". Score não é probabilidade calibrada de acerto. Pontos recuperados e de baixa confiança só entram nas métricas depois de confirmados.")}</p>
+              {currentReference?.supportCount != null && currentReference.supportTotal != null && currentReference.supportTotal > 0 && currentReference.supportCount < currentReference.supportTotal && <p>{t("Centro com suporte parcial: ")}{currentReference.supportCount}/{currentReference.supportTotal}{t(" pontos do tronco. A posição pode variar com as partes visíveis; revise antes de usar métricas.")}</p>}
             </section>
             <section className="inspector-section detection-context">
-              <div className="inspector-label">Visibilidade e contexto 2D</div>
-              <strong>{visiblePointCount}/{currentPoints.length} pontos disponíveis</strong>
-              {visiblePointCount > 0 && visiblePointCount < currentPoints.length && <p>Detecção parcial: os pontos disponíveis foram mantidos. Partes não detectadas não foram preenchidas.</p>}
-              <p>Ponto selecionado: {selectedPoint?.spatialRegion === "floor" ? "projeção do chão" : selectedPoint?.spatialRegion === "wall_projection" ? "projeção da parede/borda" : selectedPoint?.spatialRegion === "outside" ? "fora da projeção da caixa" : "contexto não disponível"}.</p>
-              <p>Borda e chão ajudam a delimitar a imagem, mas não medem altura nem classificam postura.</p>
+              <div className="inspector-label">{t("Visibilidade e contexto 2D")}</div>
+              <strong>{visiblePointCount}/{currentPoints.length}{t(" pontos disponíveis")}</strong>
+              {visiblePointCount > 0 && visiblePointCount < currentPoints.length && <p>{t("Detecção parcial: os pontos disponíveis foram mantidos. Partes não detectadas não foram preenchidas.")}</p>}
+              <p>{t("Ponto selecionado: ")}{selectedPoint?.spatialRegion === "floor" ? t("projeção do chão") : selectedPoint?.spatialRegion === "wall_projection" ? t("projeção da parede/borda") : selectedPoint?.spatialRegion === "outside" ? t("fora da projeção da caixa") : t("contexto não disponível")}.</p>
+              <p>{t("Borda e chão ajudam a delimitar a imagem, mas não medem altura nem classificam postura.")}</p>
             </section>
             </details>
             </div>
             <section hidden={inspectorTab!=="history"} role="tabpanel" id="inspector-history-panel" aria-labelledby="inspector-history-tab" className="inspector-section correction-history">
-              <h3>Correções salvas</h3><p>Selecione um registro para voltar ao frame. Os dados brutos permanecem intactos.</p>
-              {!activeEvents.length&&<p>Nenhuma correção ativa.</p>}
+              <h3>{t("Correções salvas")}</h3><p>{t("Selecione um registro para voltar ao frame. Os dados brutos permanecem intactos.")}</p>
+              {!activeEvents.length&&<p>{t("Nenhuma correção ativa.")}</p>}
               {activeEvents.slice().reverse().map((event)=><article key={event.id}>
                 <button onClick={()=>{setPlaying(false);setTime(event.timestampSec??frameTimeline.find((sample)=>sample.frameIndex===event.frameIndex)?.timestampSec??event.startSec??0);if(event.keypoint)setSelectedKeypoint(event.keypoint);}}>
-                  <strong>{event.type==="SET_BOX"?"Caixa corrigida":event.type==="MOVE_POINT"?"Ponto reposicionado":event.type==="MARK_MISSING"?"Marcado ausente":event.type==="CONFIRM_POINT"?"Ponto confirmado":event.type==="ANNOTATE_BEHAVIOR"?"Comportamento anotado":"Sugestão descartada"}</strong>
-                  <span>{event.keypoint?keypointLabels[event.keypoint]??event.keypoint:event.label} {event.frameIndex!=null?`· frame ${event.frameIndex}`:""}</span>
+                  <strong>{event.type==="SET_BOX"?t("Caixa corrigida"):event.type==="MOVE_POINT"?t("Ponto reposicionado"):event.type==="MARK_MISSING"?t("Marcado ausente"):event.type==="CONFIRM_POINT"?t("Ponto confirmado"):event.type==="ANNOTATE_BEHAVIOR"?t("Comportamento anotado"):t("Sugestão descartada")}</strong>
+                  <span>{event.keypoint?t(keypointLabels[event.keypoint] ?? event.keypoint):event.label} {event.frameIndex!=null?`· frame ${event.frameIndex}`:""}</span>
                   {event.after&&<small>x {event.after.x.toFixed(1)} · y {event.after.y.toFixed(1)} px</small>}
                 </button>
-                <Button size="sm" variant="ghost" disabled={editorLocked} onClick={()=>appendEvent({id:crypto.randomUUID(),type:"REVERT_EVENT",targetEventId:event.id,source:"manual",createdAt:new Date().toISOString()})}>Desfazer correção</Button>
+                <Button size="sm" variant="ghost" disabled={editorLocked} onClick={()=>appendEvent({id:crypto.randomUUID(),type:"REVERT_EVENT",targetEventId:event.id,source:"manual",createdAt:new Date().toISOString()})}>{t("Desfazer correção")}</Button>
               </article>)}
             </section>
             <section className="inspector-audit">
-              <div><History size={16} /><span>{activeEvents.length} intervenções ativas</span></div>
-              <small>Dados brutos preservados</small>
+              <div><History size={16} /><span>{activeEvents.length}{t(" intervenções ativas")}</span></div>
+              <small>{t("Dados brutos preservados")}</small>
             </section>
             </div>
           </aside>

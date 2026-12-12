@@ -1,8 +1,9 @@
+import { t } from "../../i18n";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { BehaviorAnnotation, BehaviorJob, BehaviorModelStatus, BehaviorResult, BehaviorReview, ProposalReviewInput } from "../../lib/behavior/types";
 import { sessionCache, withTimeout } from "../../lib/session-cache";
 export const cachedBehaviorModelStatus = () => sessionCache.peek<BehaviorModelStatus>(["behaviorModel"]);
-export const getBehaviorModelStatus = () => sessionCache.read(["behaviorModel"], () => withTimeout(invoke<BehaviorModelStatus>("get_behavior_model_status"), 5000, "A consulta do modelo demorou demais. Tente novamente na detecção automática."));
+export const getBehaviorModelStatus = () => sessionCache.read(["behaviorModel"], () => withTimeout(invoke<BehaviorModelStatus>("get_behavior_model_status"), 5000, t("A consulta do modelo demorou demais. Tente novamente na detecção automática.")));
 export const setupBehaviorEnvironment = async () => {
   await invoke<void>("setup_behavior_environment");
   sessionCache.invalidate(["behaviorModel"]);

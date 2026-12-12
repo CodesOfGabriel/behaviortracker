@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from local_audit_video import AXIS, OBSERVED, DisplacementChart, accepted_body, filled_rectangle, finalize, head_tail_markers, render, silhouette_axis, write_annotations
+from local_audit_video import AXIS, OBSERVED, UNCERTAIN, DisplacementChart, accepted_body, filled_rectangle, finalize, head_tail_markers, outline, rectangle, render, silhouette_axis, write_annotations
 from opencv_engine import write_json
 
 
@@ -22,6 +22,42 @@ def probe(filename):
 
 
 class WistarAuditOverlayTests(unittest.TestCase):
+    def test_resnet_audit_draws_observed_body_contour_and_omits_pose_crop_and_fragment(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            body = {"x": 50, "y": 50, "width": 120, "height": 60}
+            fragment = {"x": 65, "y": 55, "width": 30, "height": 25}
+            crop = {"x": 40, "y": 20, "width": 150, "height": 150}
+            contour = [(50, 80), (70, 50), (160, 55), (170, 80), (155, 110), (65, 105)]
+            samples = [
+                {"frameIndex": 0, "timestampSec": 0, "status": "valid", "source": "segmented", "bbox": body,
+                 "trackingAccepted": True, "contour": [{"x": x, "y": y} for x, y in contour]},
+                {"frameIndex": 1, "timestampSec": .04, "status": "valid", "source": "segmented",
+                 "bbox": fragment, "trackingAccepted": True},
+                {"frameIndex": 2, "timestampSec": .08, "status": "low_confidence", "source": "segmented", "bbox": body,
+                 "trackingAccepted": True, "contour": [{"x": x, "y": y} for x, y in contour],
+                 "localQuality": {"geometry": "boundary", "tracking": "observed", "identity": "consistent"}},
+            ]
+            poses = [dict(frameIndex=i, timestampSec=s["timestampSec"], modelId="oft_resnet50_d", cropSource="learned_landmark_region_v1",
+                          anatomicalSearchBox=crop, skeleton=None, orientation={"state": "observed"},
+                          landmarks={part: {"point": {"x": x, "y": 70}, "state": "observed", "score": .9}
+                                     for part, x in (("head_midpoint", 72), ("mid_back", 106), ("tail_base", 158))})
+                     for i, s in enumerate(samples)]
+            poses[2]["landmarks"] = {}
+            for name, rows in (("samples.jsonl", samples), ("wistar-lab.jsonl", poses)):
+                (root / name).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            target = root / "annotations.ass"
+            metadata = write_annotations(target, root, {"width": 320, "height": 240, "anatomyMode": "oft_resnet50_d",
+                                                        "protocol": "open_field"}, 320, 240, lambda: False)
+            ass = target.read_text(encoding="utf-8")
+            self.assertEqual(metadata["version"], "local-audit-19")
+            self.assertIn(outline(contour, OBSERVED, 2, (1, 1)), ass)
+            self.assertIn(outline(contour, UNCERTAIN, 2, (1, 1)), ass)
+            self.assertNotIn(rectangle(body, OBSERVED, 1, (1, 1)), ass)
+            self.assertNotIn(rectangle(fragment, OBSERVED, 1, (1, 1)), ass)
+            self.assertNotIn("m 40 20 l 190 20", ass)
+            self.assertIn("Contorno corporal indisponível", ass)
+
     def test_estimated_wistar_pose_has_landmarks_and_skeleton_without_direction_marker(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

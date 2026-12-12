@@ -1,18 +1,24 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::oauth::{migrate_credential_state, CommandResult};
 
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("../migrations/001_initial.sql"),
     include_str!("../migrations/002_validation_annotations.sql"),
     include_str!("../migrations/003_ram_review_events.sql"),
     include_str!("../migrations/004_oft_behavior.sql"),
+    include_str!("../migrations/005_local_analysis_queue.sql"),
+    include_str!("../migrations/006_local_queue_started_at.sql"),
 ];
 
-pub(crate) fn migrate(connection: &mut Connection) -> CommandResult<()> {
-    let current_version: i64 = connection
+fn schema_version(connection: &Connection) -> CommandResult<i64> {
+    connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|_| "Não foi possível ler a versão do banco local.".to_string())?;
+        .map_err(|_| "Não foi possível ler a versão do banco local.".to_string())
+}
+
+pub(crate) fn migrate(connection: &mut Connection) -> CommandResult<()> {
+    let current_version = schema_version(connection)?;
     if current_version > MIGRATIONS.len() as i64 {
         return Err(
             "Este banco local foi criado por uma versão mais recente do aplicativo.".into(),
@@ -25,11 +31,25 @@ pub(crate) fn migrate(connection: &mut Connection) -> CommandResult<()> {
             continue;
         }
         let transaction = connection
-            .transaction()
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| "Não foi possível iniciar a atualização do banco local.".to_string())?;
-        transaction.execute_batch(sql).map_err(|_| {
-            format!("Não foi possível aplicar a migration {version} do banco local.")
-        })?;
+        if schema_version(&transaction)? >= version {
+            continue;
+        }
+        let apply_error =
+            || format!("Não foi possível aplicar a migration {version} do banco local.");
+        // Early version 5 databases recorded the queue schema without started_at.
+        let has_queue_timestamp = version == 6
+            && transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_tracking_jobs') WHERE name='started_at')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(|_| apply_error())?;
+        if !has_queue_timestamp {
+            transaction.execute_batch(sql).map_err(|_| apply_error())?;
+        }
         if version == 1 {
             // Instalações antigas não tinham user_version nem todas as colunas OAuth.
             migrate_credential_state(&transaction)?;
@@ -64,7 +84,7 @@ mod tests {
             .execute_batch("PRAGMA foreign_keys = ON")
             .unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(version(&connection), 4);
+        assert_eq!(version(&connection), 6);
 
         let names: Vec<String> = connection
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -132,7 +152,7 @@ mod tests {
 
         migrate(&mut connection).unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(version(&connection), 4);
+        assert_eq!(version(&connection), 6);
         let (client, has_token, email): (String, bool, Option<String>) = connection.query_row(
             "SELECT google_client_id, has_refresh_token, account_email FROM google_oauth_profiles WHERE profile_id = ?1",
             params!["local-default"],
@@ -181,7 +201,7 @@ mod tests {
             [],
         ).unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(version(&connection), 4);
+        assert_eq!(version(&connection), 6);
         let count: i64 = connection.query_row(
             "SELECT COUNT(*) FROM google_oauth_profiles WHERE profile_id='local-default'", [], |row| row.get(0)
         ).unwrap();
@@ -200,7 +220,7 @@ mod tests {
         db.execute_batch("PRAGMA user_version=2; INSERT INTO local_tracking_jobs(job_id,experiment_id,upload_id,video_sha256,config_json,state) VALUES ('old','exp','upload','digest','{}','succeeded')").unwrap();
         migrate(&mut db).unwrap();
         migrate(&mut db).unwrap();
-        assert_eq!(version(&db),4);
+        assert_eq!(version(&db),6);
         assert_eq!(db.query_row("SELECT count(*) FROM local_tracking_jobs WHERE job_id='old'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         assert_eq!(db.query_row("SELECT count(*) FROM ram_review_events",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
@@ -225,10 +245,40 @@ mod tests {
     }
 
     #[test]
+    fn repairs_early_v5_queue_schema_without_losing_jobs() {
+        let mut db = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..4] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.execute_batch(
+            "ALTER TABLE local_tracking_jobs ADD COLUMN submission_json TEXT;
+             CREATE INDEX idx_local_tracking_pending ON local_tracking_jobs(state, experiment_id);
+             INSERT INTO local_tracking_jobs
+                 (job_id,experiment_id,upload_id,video_sha256,config_json,state,submission_json)
+             VALUES ('job','experiment','upload','digest','{}','queued','{}');
+             PRAGMA user_version=5;",
+        )
+        .unwrap();
+
+        migrate(&mut db).unwrap();
+        migrate(&mut db).unwrap();
+
+        let job: (String, String, Option<String>) = db
+            .query_row(
+                "SELECT state, submission_json, started_at FROM local_tracking_jobs WHERE job_id='job'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(job, ("queued".into(), "{}".into(), None));
+        assert_eq!(version(&db), 6);
+    }
+
+    #[test]
     fn refuses_database_from_newer_app_without_changes() {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("PRAGMA user_version = 5").unwrap();
+        connection.execute_batch("PRAGMA user_version = 7").unwrap();
         assert!(migrate(&mut connection).is_err());
-        assert_eq!(version(&connection), 5);
+        assert_eq!(version(&connection), 7);
     }
 }

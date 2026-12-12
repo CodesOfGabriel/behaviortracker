@@ -7,7 +7,8 @@ import type { Experiment, PoseSample } from "../../src/types";
 import type { RamRewardAssessment } from "../../src/lib/radial-maze/rewards";
 import type { HumanAnnotation } from "../../src/lib/validation";
 
-type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow" | "video-gallery";
+type Scenario = "many-proposals" | "proposal-review-error" | "saved-proposals" | "detection-error" | "empty" | "idle" | "running" | "start-error" | "stage-error" | "model-slow" | "model-error" | "cancel-error" | "annotation-error" | "startup-slow" | "context-error" | "fresh-login" | "tracking-slow" | "jobs-slow" | "video-gallery" | "local-queue";
+type VideoDraftScenario = "video-prepared";
 type Call = { command: string; args: Record<string, unknown> };
 type ResultFixtures = {
   experiments: Experiment[];
@@ -22,17 +23,24 @@ type ResultFixtures = {
 };
 declare global {
   interface Window {
-    __desktopTest: { calls: Call[]; unexpected: string[]; annotations: Record<string, unknown>[]; releaseContext?: () => void; contextLoaded?: boolean; connected?: boolean };
+    __desktopTest: { calls: Call[]; unexpected: string[]; annotations: Record<string, unknown>[]; releaseContext?: () => void; contextLoaded?: boolean; connected?: boolean;
+      finishLocalJob?: (jobId: string, terminal: "succeeded" | "failed" | "cancelled") => void };
   }
 }
 
 // Only the IPC boundary is simulated. Components, store, routing, CSS, native
 // dialog behavior, focus, keyboard, media decoding and click hit testing are real.
-export async function prepareDesktop(page: Page, scenario: Scenario = "idle", samples = sampleFixture(), annotations: Record<string,unknown>[] = [], results?: ResultFixtures) {
+export async function prepareDesktop(page: Page, scenario: Scenario | VideoDraftScenario = "idle", samples = sampleFixture(), annotations: Record<string,unknown>[] = [], results?: ResultFixtures) {
   const video = "data:video/mp4;base64," + readFileSync(new URL("../fixtures/arena.mp4", import.meta.url)).toString("base64");
   await page.addInitScript(({ experiment, job, samples, video, scenario, annotations, results }) => {
     if (scenario === "empty") { experiment.trackingSelection = undefined; }
-    localStorage.setItem("behavetracker.experiments.v1", JSON.stringify(results?.experiments ?? [experiment]));
+    const experimentsKey = "behavetracker.experiments.v1";
+    if (scenario !== "local-queue" || !localStorage.getItem(experimentsKey)) {
+      const experiments = scenario === "local-queue" ? [experiment, ...["B", "C"].map(suffix => ({
+        ...experiment, title: `Campo aberto ${suffix}`, id: `oft-${suffix}`, status: "draft", trackingSelection: undefined,
+      }))] : results?.experiments ?? [experiment];
+      localStorage.setItem(experimentsKey, JSON.stringify(experiments));
+    }
     localStorage.setItem("behavetracker.researcher.v1", JSON.stringify({ name: "Pesquisador de teste", laboratory: "Laboratório", university: "Universidade" }));
     const state: Window["__desktopTest"] = { calls: [], unexpected: [], annotations };
     window.__desktopTest = state;
@@ -42,9 +50,31 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
     }
     if(scenario==="many-proposals")job.report.rearing={state:"proposed",message:"Propostas para revisão.",candidates:Array.from({length:24},(_,i)=>({frameIndex:i*2,timestampSec:i*2/25}))};
     let currentJob = job;
+    const queueKey = "test-local-queue";
+    const queue: LocalJob[] = scenario === "local-queue" ? JSON.parse(sessionStorage.getItem(queueKey) ?? "[]") : [];
+    function advanceQueue() {
+      if (!queue.some(item => item.state === "running")) {
+        const next = queue.find(item => item.state === "queued");
+        if (next) Object.assign(next, { state: "running", startedAt: new Date().toISOString(), report: { phase: "tracking", framesProcessed: 1 } });
+      }
+      sessionStorage.setItem(queueKey, JSON.stringify(queue));
+    }
+    if (scenario === "local-queue") {
+      if (queue.some(item => item.state === "running")) {
+        const interrupted = queue.find(item => item.state === "running")!;
+        Object.assign(interrupted, { state: "failed", error: "Aplicativo reiniciado; execução interrompida." });
+      }
+      advanceQueue();
+      state.finishLocalJob = (id, terminal) => {
+        const item = queue.find(run => run.jobId === id);
+        if (!item) throw new Error(`Missing queue fixture ${id}`);
+        Object.assign(item, { state: terminal, report: terminal === "succeeded" ? job.report : item.report });
+        advanceQueue();
+      };
+    }
     const failure = "Falha de teste: não foi possível iniciar o processamento.";
     const validationReferences = results?.validationReferences ?? [];
-    const pendingVideoHashes = new Map<string, Uint8Array>();
+    const pendingVideoHashes = new Map<string, Uint8Array<ArrayBuffer>>();
     const invoke = async (command: string, args: Record<string, unknown> = {}, options?: {headers?: Record<string, string>}) => {
       if (command === "hash_validation_video_block") {
         const headers = options?.headers ?? {};
@@ -64,7 +94,15 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
       state.calls.push({ command, args });
       switch (command) {
         case "get_google_oauth_config": return { connected: scenario!=="fresh-login"||Boolean(state.connected), accountEmail: "researcher@example.test", eligibleGpuCount: 0, runtimes: [], profiles: [] };
+        case "list_local_analysis_queue": {
+          const watched = args.watched as string[];
+          if (scenario === "local-queue") {
+            return structuredClone(queue.filter(item => item.state === "running" || item.state === "queued" || watched.includes(item.jobId)));
+          }
+          return watched.includes(currentJob.jobId) ? [currentJob] : [];
+        }
         case "list_local_tracking_jobs":
+          if (scenario === "local-queue") return structuredClone(queue.filter(item => item.experimentId === args.experimentId).reverse());
           if (results) return results.localJobs.filter(run => run.experimentId === args.experimentId);
           if(scenario === "jobs-slow")return new Promise(()=>{});
           if(scenario === "video-gallery") return [currentJob,
@@ -89,11 +127,20 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "get_result_video_thumbnail": return `/results/${args.fileName}.jpg`;
         case "reveal_result_video": return null;
         case "get_staged_video_path": return video;
+        case "hybrid_bundle_available": return { installed: true, remoteAvailable: false };
+        case "begin_video_staging": return { uploadId: "test-upload" };
+        case "append_video_staging_raw": return null;
+        case "finish_video_staging": return scenario === "video-prepared" ? null : new Promise(() => {});
+        case "prepare_analysis_video": return {
+          uploadId: "optimized-upload", originalBytes: 1024, uploadBytes: 512, status: "optimized",
+          message: "Vídeo otimizado para análise", policyVersion: "quality-upload-4", pixelVerified: true, frameCount: 50,
+        };
         case "get_verified_validation_video":
           return results?.cachedValidationExperiments?.includes(String(args.experimentId)) ? video : null;
         case "cancel_validation_video_hash":
           pendingVideoHashes.delete(String(args.id)); return null;
-        case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false };
+        case "get_local_tracking_environment": return { ready: true, version: "4.13.0", openclAvailable: false,
+          ...(scenario === "local-queue" ? { oftResnetD: { pose: true, learnedLocalizer: true } } : {}) };
         case "prepare_wistar_lab": return null;
         case "get_behavior_model_status":
           if (scenario === "model-slow") return new Promise(() => {});
@@ -105,10 +152,21 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
           return { originalUploadId: "original-01", originalSha256: experiment.video.sha256 };
         case "start_local_tracking":
           if (scenario === "start-error") throw new Error(failure);
+          if (scenario === "local-queue") {
+            const item: LocalJob = { ...job, jobId: `queue-${queue.length + 1}`, experimentId: String(args.experimentId),
+              config: args.config as LocalJob["config"], state: "queued", createdAt: new Date().toISOString(), report: {} };
+            queue.push(item);
+            advanceQueue();
+            return structuredClone(item);
+          }
           currentJob = { ...currentJob, state: "running", report: { ...currentJob.report, framesProcessed: 1 } };
           return currentJob;
         case "cancel_local_tracking":
           if (scenario === "cancel-error") throw new Error("Falha de teste ao cancelar.");
+          if (scenario === "local-queue") {
+            state.finishLocalJob?.(String(args.jobId), "cancelled");
+            return null;
+          }
           currentJob = { ...currentJob, state: "cancelled" };
           return null;
         case "get_behavior_annotation_context":
@@ -182,6 +240,7 @@ export async function prepareDesktop(page: Page, scenario: Scenario = "idle", sa
         case "plugin:event|listen": return 1;
         case "plugin:event|unlisten": return null;
         case "plugin:window|is_maximized": case "plugin:window|is_fullscreen": return false;
+        case "app_info": return { app_version: "0.1.9" };
         default:
           state.unexpected.push(command);
           throw new Error(`Unexpected desktop command in test: ${command}`);

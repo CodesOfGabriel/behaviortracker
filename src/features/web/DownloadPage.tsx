@@ -1,8 +1,10 @@
+import { t } from "../../i18n";
 import { useEffect, useState } from "react";
 import { Download, LogIn } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { fallbackDesktopRelease, fetchLatestDesktopRelease } from "./downloads";
+import { ProjectCredits } from "../../components/ProjectCredits";
 import { SoftwareCitation } from "../../components/SoftwareCitation";
 
 function SystemIcon({ system }: { system: "mac" | "windows" | "linux" }) {
@@ -47,81 +49,83 @@ export function DownloadPage() {
     };
   }, []);
   return <div className="download-page">
-    <a className="download-skip" href="#downloads">Ir para downloads</a>
+    <a className="download-skip" href="#downloads">{t("Ir para downloads")}</a>
     <header className="download-header">
-      <a className="download-brand" href="#" aria-label="Behavior Tracker, página inicial">
+      <a className="download-brand" href="#" aria-label={t("Behavior Tracker, página inicial")}>
         <img src="/RatLogo_white.png" alt="" width="40" height="40" />
         <span>Behavior Tracker</span>
       </a>
-      <a className="download-login" href="#/login"><LogIn size={18} aria-hidden="true" /><span>Entrar</span></a>
+      <a className="download-login" href="#/login"><LogIn size={18} aria-hidden="true" /><span>{t("Entrar")}</span></a>
     </header>
     <main id="downloads" className="download-main">
       <div className="download-intro">
-        <div className="download-logo"><img src="/RatLogo_white.png" alt="Logo do Behavior Tracker" width="112" height="112" /></div>
+        <div className="download-logo"><img src="/RatLogo_white.png" alt={t("Logo do Behavior Tracker")} width="112" height="112" /></div>
         <p className="download-eyebrow">Behavior Tracker · Desktop</p>
-        <h1>Software para pesquisa</h1>
-        <p className="download-description">Ferramenta para análise comportamental de roedores.<br />Selecione o instalador compatível com seu sistema operacional.</p>
+        <h1>{t("Software para pesquisa")}</h1>
+        <p className="download-description">{t("Ferramenta para análise comportamental de roedores.")}<br />{t("Selecione o instalador compatível com seu sistema operacional.")}</p>
       </div>
-      <div className="download-platforms" aria-label="Instaladores por sistema operacional">
+      <div className="download-platforms" aria-label={t("Instaladores por sistema operacional")}>
         <Card className="download-card">
           <CardHeader className="download-card-heading">
             <span className="download-system-icon"><SystemIcon system="mac" /></span>
-            <CardTitle><h2>macOS</h2><p>Escolha o chip do seu Mac</p></CardTitle>
+            <CardTitle><h2>macOS</h2><p>{t("Escolha o chip do seu Mac")}</p></CardTitle>
           </CardHeader>
           <CardContent className="download-card-body">
             <Tabs value={macChip} onValueChange={setMacChip} className="download-mac-tabs">
-              <TabsList className="download-chip-tabs" aria-label="Processador do Mac">
+              <TabsList className="download-chip-tabs" aria-label={t("Processador do Mac")}>
                 <TabsTrigger value="silicon">Apple Silicon</TabsTrigger>
                 <TabsTrigger value="intel">Intel</TabsTrigger>
               </TabsList>
               {(["silicon", "intel"] as const).map(chip => <TabsContent key={chip} value={chip}>
                 <a className="download-button" href={release.installers[chip === "intel" ? "mac-intel" : "mac-silicon"]}
-                  aria-label={`Baixar para macOS ${chip === "intel" ? "Intel" : "Apple Silicon"}`}>
-                  <Download size={17} aria-hidden="true" />Baixar para Mac<span>.dmg</span>
+                  aria-label={t("Baixar para macOS {0}", chip === "intel" ? "Intel" : "Apple Silicon")}>
+                  <Download size={17} aria-hidden="true" />{t("Baixar para Mac")}<span>.dmg</span>
                 </a>
               </TabsContent>)}
             </Tabs>
-            <p className="download-card-note">Veja o chip em <strong> → Sobre Este Mac</strong>.</p>
+            <p className="download-card-note">{t("Veja o chip em ")}<strong>{t(" → Sobre Este Mac")}</strong>.</p>
           </CardContent>
         </Card>
         <Card className="download-card">
           <CardHeader className="download-card-heading">
             <span className="download-system-icon"><SystemIcon system="windows" /></span>
-            <CardTitle><h2>Windows</h2><p>Para computadores de 64 bits</p></CardTitle>
+            <CardTitle><h2>Windows</h2><p>{t("Para computadores de 64 bits")}</p></CardTitle>
           </CardHeader>
           <CardContent className="download-card-body">
-            <div className="download-format">Instalador para Windows <span>x64</span></div>
-            <a className="download-button" href={release.installers.windows} aria-label="Baixar para Windows x64">
-              <Download size={17} aria-hidden="true" />Baixar para Windows<span>.exe</span>
+            <div className="download-format">{t("Instalador para Windows ")}<span>x64</span></div>
+            <a className="download-button" href={release.installers.windows} aria-label={t("Baixar para Windows x64")}>
+              <Download size={17} aria-hidden="true" />{t("Baixar para Windows")}<span>.exe</span>
             </a>
-            <p className="download-card-note">Instale e abra o aplicativo no seu computador.</p>
+            <p className="download-card-note">{t("Instale e abra o aplicativo no seu computador.")}</p>
           </CardContent>
         </Card>
         <Card className="download-card">
           <CardHeader className="download-card-heading">
             <span className="download-system-icon"><SystemIcon system="linux" /></span>
-            <CardTitle><h2>Linux</h2><p>Para distribuições de 64 bits</p></CardTitle>
+            <CardTitle><h2>Linux</h2><p>{t("Para distribuições de 64 bits")}</p></CardTitle>
           </CardHeader>
           <CardContent className="download-card-body">
-            <div className="download-format">Aplicativo para Linux <span>x64</span></div>
-            <a className="download-button" href={release.installers["linux-appimage"]} aria-label="Baixar para Linux x64 AppImage">
-              <Download size={17} aria-hidden="true" />Baixar para Linux<span>.AppImage</span>
+            <div className="download-format">{t("Aplicativo para Linux ")}<span>x64</span></div>
+            <a className="download-button" href={release.installers["linux-appimage"]} aria-label={t("Baixar para Linux x64 AppImage")}>
+              <Download size={17} aria-hidden="true" />{t("Baixar para Linux")}<span>.AppImage</span>
             </a>
-            <p className="download-card-note">Ubuntu ou Debian? <a href={release.installers["linux-deb"]}>Baixar .deb</a></p>
+            <p className="download-card-note">{t("Ubuntu ou Debian? ")}<a href={release.installers["linux-deb"]}>{t("Baixar .deb")}</a></p>
           </CardContent>
         </Card>
       </div>
-      <p className="download-release"><span>Versão para download {release.version}</span><span aria-hidden="true">·</span><a href={release.releaseUrl} target="_blank" rel="noopener noreferrer">Notas da versão</a></p>
+      <p className="download-release"><span>{t("Versão para download ")}{release.version}</span><span aria-hidden="true">·</span><a href={release.releaseUrl} target="_blank" rel="noopener noreferrer">{t("Notas da versão")}</a></p>
+      <ProjectCredits>
+        <div className="download-institutions" role="group" aria-label={t("Instituições")}>
+          <span className="download-institution download-institution-ufpel"><img src="/ufpel.png" alt="Universidade Federal de Pelotas (UFPel)" width="72" height="72" /></span>
+          <span className="download-institution"><img src="/neurocell.png" alt="NeuroCell" width="168" height="56" /></span>
+          <span className="download-institution download-institution-neurolab"><img src="/neurolab.png" alt="NeuroLab" width="192" height="192" /></span>
+        </div>
+      </ProjectCredits>
       <SoftwareCitation />
-      <div className="download-institutions" role="group" aria-label="Instituições">
-        <span className="download-institution download-institution-ufpel"><img src="/ufpel.png" alt="Universidade Federal de Pelotas (UFPel)" width="72" height="72" /></span>
-        <span className="download-institution"><img src="/neurocell.png" alt="NeuroCell" width="168" height="56" /></span>
-        <span className="download-institution download-institution-neurolab"><img src="/neurolab.png" alt="NeuroLab" width="192" height="192" /></span>
-      </div>
     </main>
     <footer className="download-footer">
-      <span>Análise comportamental de roedores</span>
-      <nav aria-label="Documentos legais"><a href="/privacy/">Privacidade</a><a href="/terms/">Termos de serviço</a></nav>
+      <span>{t("Análise comportamental de roedores")}</span>
+      <nav aria-label={t("Documentos legais")}><a href="/privacy/">{t("Privacidade")}</a><a href="/terms/">{t("Termos de serviço")}</a></nav>
     </footer>
   </div>;
 }

@@ -46,6 +46,22 @@ O OpenCV de Campo Aberto também suspende a observação diante de uma intrusão
 
 ### Classificador de episódios
 
+O classificador por tracking salvo usa silhueta, deslocamento, distância à parede e pontos observados do ResNet-50 D em ±0,5 s. Os pontos são usados quando correspondem ao hash do modelo fixado e ao índice e PTS do tracking. O modelo roda como execução separada em **Rearing → Configurar detecção → Classificador de episódios completos e duração**. Os resultados entram em **Resultados e revisão** como episódios pendentes. A inferência funciona com tracking antigo, com os pontos anatômicos ausentes onde não há um resultado compatível.
+
+Use `package_rearing_review.py --desktop-profile <pasta-do-app> <arquivo.html>` para completar os ápices existentes em um navegador. Para revisão independente, use `--sessions <sessões.json>` com uma lista de campos `videoId`, `name`, `file`, `trackingDirectory`, `trackingJobId`, `videoSha256` e `autorotate`. O modo independente mostra vídeos completos sem sugestões. Exporte o CSV como `annotations/intervals.csv`. Marque trechos incertos explicitamente antes de confirmar que revisou o vídeo inteiro. Confirme a identidade de cada animal e sessão antes de atribuir as partições. Preserve `CAF BF 7.mov` como referência congelada do rastreamento.
+
+Para o classificador leve, inclua `tracking/{video_id}/wistar-lab.jsonl` onde houver pose compatível e a coluna `tracking_job_id` em `videos.csv`. Execute:
+
+```bash
+python scripts/behavior/build_oft_dataset.py /dados/OFT_Rearing /dados/rearing-snapshot --saved-tracking --pose-model-sha256 <hash-do-pose.onnx> --splits /dados/particoes.json
+python scripts/behavior/train_oft_baseline.py /dados/rearing-snapshot /treino/rearing-pose
+python scripts/behavior/train_oft_baseline.py /dados/rearing-snapshot /treino/rearing-silhueta --silhouette-only
+python scripts/behavior/export_onnx.py /treino/rearing-pose /modelos/rearing-pose --version 0.2.0
+python scripts/behavior/validate_oft_behavior.py /dados/rearing-snapshot /modelos/rearing-pose /relatorios/validacao --split validation
+```
+
+Exporte e avalie também a variante de silhueta com os mesmos comandos. O relatório inclui o detector geométrico como referência. Escolha o modelo, congele os arquivos e rode `--split test` uma vez em animais independentes. Se a qualidade em validação pedir imagem, execute a opção MobileNetV3 + TCN abaixo sobre as mesmas partições com `--binary-only`. Compare o custo com `benchmark_oft_cpu.py <request.json> <relatório.json> --warm-runs 3 --reference-machine "Intel Core i5-13600K"`.
+
 O notebook `scripts/behavior/BehaviorTracker_OFT_Rearing_Training_V1.ipynb` prepara as etapas para Colab. **Não foi executado no Colab nesta implementação.** PyTorch/torchvision, scikit-learn e bibliotecas de exportação pertencem ao treinamento; a inferência local requer somente OpenCV, NumPy e ONNX Runtime CPU.
 
 Organize o dataset:

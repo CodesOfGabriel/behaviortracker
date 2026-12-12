@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ArmId, RadialMazeGeometry, RamVisitPolicy } from "../../types";
 import { crossesGate, inferRamEventGeometry, newGeometryRevision, pointInAnalyzableCup, validateRadialArea, validateRadialCup, validateRadialCups, validateRadialGates, validateRadialGeometry, validateRadialRewards, validateRamEventGeometry, spatialRegion, walkableMaskVersion } from "./geometry";
 import { detectRamChoices, type RamFrame } from "./events";
+import { evaluateRamPassages } from "./experimental-events";
+import { compareRamBehavior } from "./experimental-validation";
 import { calculateRamMetrics } from "./metrics";
 import { migrateExperiment } from "../../store/AppStore";
 import type { RadialMazeExperiment } from "../../types";
@@ -23,6 +25,44 @@ const policy: RamVisitPolicy = { minimumArmDwellSec: 0.1, minimumCenterDwellSec:
   minimumDistalDwellSec: 0.1, unknownGapToleranceSec: 0, choiceCriterion: "arm_entry" };
 const frame = (frameIndex: number, timestampSec: number, x: number | null, y = 450): RamFrame => ({ frameIndex, timestampSec,
   center: x === null ? null : { x, y }, identity: x === null ? "uncertain" : "confirmed", source: x === null ? "missing" : "manual" });
+
+it("distinguishes nose investigation, body entry, and posterior-confirmed passage on the same RAM track", () => {
+  const center = { x: 440, y: 450 };
+  const near = { x: 75, y: 173 };
+  const inside = { x: 75, y: 145 };
+  const sequence = [[center, center, center], [center, near, center], [near, inside, center], [inside, inside, near],
+    [inside, inside, inside], [inside, inside, inside], [near, near, inside], [center, center, near], [center, center, center]];
+  const frames = sequence.map(([body, nose, tailBase], index) => ({ ...frame(index, index / 8, body.x, body.y), nose, tailBase }));
+  const shared = { ...policy, maxFrameGapSec: .25 };
+  const body = evaluateRamPassages(frames, geometry, { ...shared, entryCriterion: "body_center", exitCriterion: "body_center" }, 1.125);
+  const posterior = evaluateRamPassages(frames, geometry, { ...shared, entryCriterion: "body_and_posterior", exitCriterion: "body_and_posterior" }, 1.125);
+  expect(body.eventLog.map(event => [event.kind, event.frameIndex])).toEqual([["investigation", 2], ["entry", 3], ["exit", 7]]);
+  expect(posterior.eventLog.map(event => [event.kind, event.frameIndex])).toEqual([["investigation", 2], ["entry", 4], ["exit", 8]]);
+  expect(posterior.visits).toMatchObject({ confirmedChoices: 1, correct: 1 });
+  expect(posterior.occupancySec).toEqual({ CENTER: .5, ARM_1: .625 });
+  const scored = compareRamBehavior(posterior, {
+    events: [{ kind: "entry", armId: 1, timestampSec: .48 }, { kind: "entry", armId: 1, timestampSec: .51 },
+      { kind: "exit", armId: 2, timestampSec: 1 }], scoredKinds: ["entry", "exit"],
+    occupancySec: { CENTER: .5, ARM_1: .6 }, counts: { correct: 1, rme: 0, wme: 0, rwme: 0 }, visitSequence: [1, 3],
+    occupancy: [{ zone: "CENTER", startSec: 0, endSec: .25 }, { zone: "ARM_2", startSec: .25, endSec: .375 },
+      { zone: "ARM_1", startSec: .375, endSec: .875 }, { zone: "UNKNOWN", startSec: .875, endSec: 1.125 }],
+  }, .05);
+  expect(scored.byEvent.entry).toMatchObject({ matched: 1, precision: 1, recall: .5 });
+  expect(scored.byEvent.exit).toMatchObject({ matched: 0, falsePositive: 1, missed: 1 });
+  expect(scored.occupancyErrorSec.ARM_1).toBeCloseTo(.025);
+  expect(scored.zones).toMatchObject({ scoredSec: .875, correctSec: .75 });
+  expect(scored.sequence).toEqual({ editDistance: 1, annotated: [1, 3], predicted: [1] });
+  const gap = evaluateRamPassages(frames.filter(({ frameIndex }) => frameIndex !== 3), geometry,
+    { ...shared, entryCriterion: "body_and_posterior", exitCriterion: "body_and_posterior" }, 1.125);
+  expect(gap.eventLog.map(({ kind }) => kind)).toEqual(["investigation"]);
+  expect(gap.occupancySec.UNKNOWN).toBe(.25);
+  expect(gap.historyUncertain).toBe(true);
+  const recovered = evaluateRamPassages([frame(0, 0, null), ...frames.map(raw => ({
+    ...raw, frameIndex: raw.frameIndex + 1, timestampSec: raw.timestampSec + .125,
+  }))], geometry, { ...shared, entryCriterion: "body_and_posterior", exitCriterion: "body_and_posterior" }, 1.25);
+  expect(recovered.eventLog.map(({ kind }) => kind)).toEqual(["investigation", "entry", "exit"]);
+  expect(recovered.visits).toMatchObject({ definitive: false, confirmedChoices: 0, pendingChoices: 1 });
+});
 
 describe("RAM isolado por protocolo", () => {
   it("exige oito braços, potes internos, linhas válidas e quatro recompensas", () => {

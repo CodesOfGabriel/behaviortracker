@@ -16,6 +16,7 @@ import numpy as np
 PYTHON_SOURCE = Path(__file__).resolve().parents[2] / "src-tauri" / "python"
 sys.path.insert(0, str(PYTHON_SOURCE))
 
+from local_audit_video import video_point
 from oft_layers import digest
 from temporal_pose.kalman_smoother import smooth
 
@@ -61,6 +62,13 @@ def load_baseline(path, manifest, video_sha, times):
             raise ValueError(f"Índice ou PTS divergente no quadro {index}")
         if "visualization" not in (row.get("oftLayers") or {}):
             raise ValueError("O comparador requer amostras com as camadas de Campo Aberto")
+        motion = row.get("arenaToVideo")
+        if motion is not None and (
+            not isinstance(motion, list) or len(motion) != 6
+            or not all(type(value) in (int, float) and math.isfinite(value) for value in motion)
+            or motion[0]*motion[4] - motion[1]*motion[3] <= 0
+        ):
+            raise ValueError(f"Transformação da arena inválida no quadro {index}")
     return rows, samples_sha
 
 
@@ -75,7 +83,8 @@ def landmarks_in_baseline(row):
         value = visual.get(field)
         if value and math.isfinite(value["x"]) and math.isfinite(value["y"]):
             state = "estimated" if estimated else "silhouette_inference"
-            result[point] = (value["x"], value["y"], visual.get("supportScore"), state)
+            x, y = video_point((value["x"], value["y"]), row.get("arenaToVideo"))
+            result[point] = (x, y, visual.get("supportScore"), state)
     return result
 
 
@@ -93,8 +102,14 @@ def observed_box(row, provider, width, height, padding=None):
     # The Wistar detector already supplies a pose box with contextual padding.
     if padding is None:
         padding = .12 if provider == "local" else 0
-    left, top = max(0, math.floor(x - w*padding)), max(0, math.floor(y - h*padding))
-    right, bottom = min(width, math.ceil(x + w*(1+padding))), min(height, math.ceil(y + h*(1+padding)))
+    # The HRNet reads the displayed source frame. Project all four corners
+    # before taking its axis-aligned crop so rotation and shear are included.
+    motion = row.get("arenaToVideo")
+    crop_x, crop_y = zip(*(video_point((u, v), motion)
+                          for u in (x - w*padding, x + w*(1+padding))
+                          for v in (y - h*padding, y + h*(1+padding))))
+    left, top = max(0, math.floor(min(crop_x))), max(0, math.floor(min(crop_y)))
+    right, bottom = min(width, math.ceil(max(crop_x))), min(height, math.ceil(max(crop_y)))
     return (left, top, right-left, bottom-top) if right > left and bottom > top else None
 
 
@@ -167,14 +182,11 @@ def smooth_landmarks(rows, raw, boxes):
     return result
 
 
-def infer(video, rows, start, stopped, provider, models, device, batch_size, threads, threshold,
-          ffmpeg, ffprobe, padding=None, short_gap_crops=False):
+def load_hrnet(models, device, batch_size, threads):
     import cv2 as cv
     import torch
     from deeplabcut.pose_estimation_pytorch import get_pose_inference_runner
     from deeplabcut.pose_estimation_pytorch.config import PoseConfig
-    from hybrid.pose_refinement import point_usable
-    from layer_video import capture
 
     bundle = json.loads((PYTHON_SOURCE.parents[1] / "models/wistar_df_v2/manifest.json").read_text(encoding="utf-8"))
     names = ("pytorch_config.yaml", "snapshot-hrnet_w32-001.pt")
@@ -193,8 +205,21 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
     runner = get_pose_inference_runner(model_config=config, snapshot_path=str(models / names[1]),
                                        max_individuals=1, device=device, batch_size=batch_size,
                                        inference_cfg=settings)
-    load_seconds = perf_counter() - began
-    cap = capture(video, ffmpeg, ffprobe)
+    hardware = torch.cuda.get_device_name() if device == "cuda" else "CPU"
+    environment = dict(device=device, hardware=hardware, torch=torch.__version__, openCV=cv.__version__,
+                       deepLabCut=version("deeplabcut"), batchSize=batch_size, threads=threads, weights=hashes,
+                       keypointIndices=columns)
+    return runner, keypoints, columns, environment, perf_counter() - began
+
+
+def infer(video, rows, start, stopped, provider, models, device, batch_size, threads, threshold,
+          ffmpeg, ffprobe, padding=None, short_gap_crops=False):
+    import cv2 as cv
+    from hybrid.pose_refinement import point_usable
+    from layer_video import capture
+
+    runner, keypoints, columns, environment, load_seconds = load_hrnet(models, device, batch_size, threads)
+    cap = capture(video, ffmpeg, ffprobe, autorotate=True)
     raw = [{} for _ in rows]
     candidates = [{} for _ in rows]
     transforms = []
@@ -263,12 +288,8 @@ def infer(video, rows, start, stopped, provider, models, device, batch_size, thr
         flush()
     finally:
         cap.release()
-    hardware = torch.cuda.get_device_name() if device == "cuda" else "CPU"
     timings = dict(loadSeconds=load_seconds, seekPrefixSeconds=skip_seconds, decodeAndPrepareSeconds=decode_seconds,
                    inferenceSeconds=pose_seconds)
-    environment = dict(device=device, hardware=hardware, torch=torch.__version__, openCV=cv.__version__,
-                       deepLabCut=version("deeplabcut"), batchSize=batch_size, threads=threads, weights=hashes,
-                       keypointIndices=columns)
     if len(transforms) != sum(box is not None for box in boxes):
         raise ValueError("As transformações de recorte não correspondem aos quadros inferidos")
     transforms = iter(transforms)
@@ -416,7 +437,8 @@ def run(args, *, clock=frame_clock):
         videoSha256=video_sha, samplesSha256=samples_sha, sourceManifestSha256=digest(args.manifest),
         referenceSha256=digest(args.reference) if args.reference else None,
         provider=args.provider, baselineTemporalVersions=versions, startFrame=args.start_frame, endFrameExclusive=stop,
-        dimensions=dimensions, confidenceThreshold=args.confidence, maximumBridgeSeconds=MAX_BRIDGE_SECONDS,
+        dimensions=dimensions, coordinateSpace="original_display_pixels",
+        confidenceThreshold=args.confidence, maximumBridgeSeconds=MAX_BRIDGE_SECONDS,
         engine=environment, time=timings, cropMarginPerSide=args.crop_margin if args.crop_margin is not None
         else (.12 if args.provider == "local" else 0.),
         noObservedCrop=sum(state != "observed" for state, _ in crop_metadata),

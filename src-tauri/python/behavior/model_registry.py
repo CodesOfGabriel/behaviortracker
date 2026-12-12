@@ -3,17 +3,27 @@ import hashlib
 import json
 from pathlib import Path
 from model_delivery import fetch_model, verified, install_small_config
+from .contracts import CACHED_SCHEMA, SCHEMA
 
 
 def load_manifest(path, require_weights=True):
     value = json.loads(Path(path).read_text(encoding="utf-8"))
     if value.get("schemaVersion") != 1 or value.get("modelId") != "oft_rearing_v1" or value.get("protocol") != "open_field" or value.get("cameraView") != "top_down":
         raise ValueError("Incompatible behavior model")
-    if value.get("runtimeVersion") != "1.20.1" or value.get("featureSchema") != "oft-behavior-features-1":
+    schema = value.get("featureSchema")
+    if value.get("runtimeVersion") != "1.20.1" or schema not in {SCHEMA, CACHED_SCHEMA}:
         raise ValueError("Incompatible runtime or features")
     if value.get("architecture") not in {"random_forest", "visual", "visual_tcn", "hybrid_tcn"}:
         raise ValueError("Unsupported architecture")
-    if value.get("sampleRateHz") not in {10, 15, 30} or value.get("temporalWindow") != 31 or value.get("inputSize") != [128, 128]:
+    if schema == CACHED_SCHEMA:
+        if (value["architecture"] != "random_forest" or value.get("sampleRateHz") is not None
+                or not isinstance(value.get("poseFeatures"), bool) or value.get("subtypeTrained") is not False):
+            raise ValueError("Incompatible saved-tracking classifier")
+        pose_hash = value.get("poseModelSha256")
+        if value["poseFeatures"] and (not isinstance(pose_hash, str) or len(pose_hash) != 64
+                                      or any(c not in "0123456789abcdef" for c in pose_hash)):
+            raise ValueError("Saved pose model hash is required")
+    elif value.get("sampleRateHz") not in {10, 15, 30} or value.get("temporalWindow") != 31 or value.get("inputSize") != [128, 128]:
         raise ValueError("Unsupported temporal or crop configuration")
     files = value.get("files", {})
     required = {"feature_schema.json", "normalization.json", "decoder_config.json", "temporal_classifier.onnx"}

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { ArenaConfig, Point, PoseSample } from "../types";
 import { LAYERED_SKELETON_EDGES, visiblePose } from "./pose";
 import { anatomicalMarkerSize, headTriangle } from "./oft-layers";
@@ -105,18 +106,18 @@ export async function exportAnnotatedVideo(
   arena: ArenaConfig,
   filename = "behavetracker-revisado.webm",
 ) {
-  if (!window.MediaRecorder) throw new Error("Este navegador não suporta exportação de vídeo.");
+  if (!window.MediaRecorder) throw new Error(t("Este navegador não suporta exportação de vídeo."));
   const canvas = document.createElement("canvas");
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Não foi possível preparar o canvas de exportação.");
+  if (!context) throw new Error(t("Não foi possível preparar o canvas de exportação."));
   const stream = canvas.captureStream(30);
   const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9" });
   const chunks: Blob[] = [];
   recorder.ondataavailable = event => event.data.size && chunks.push(event.data);
   const finished = new Promise<Blob>((resolve, reject) => {
-    recorder.onerror = () => reject(new Error("A gravação do vídeo falhou."));
+    recorder.onerror = () => reject(new Error(t("A gravação do vídeo falhou.")));
     recorder.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
   });
   const byFrame = frameSamples(samples);

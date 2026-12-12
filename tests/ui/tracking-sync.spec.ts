@@ -35,6 +35,7 @@ test("An Open Field collection uses one folder and verifies each selected origin
   await prepareDesktop(page, "idle", [], [], {experiments: [], localJobs: [], colabJobs: [], tracking: {},
     forcedSwim: {}, colabResults: {}, validationReferences: [existing, {...existing, id:"draft-first", keypoint:"nose", status:"draft"}]});
   await page.goto("/");
+  await page.getByRole("button", {name: "Abrir menu do usuário"}).click();
   await page.getByRole("button", {name: "Anotar conjunto de vídeos"}).click();
   const plan = {schemaVersion: 1, selectionVersion: "oft-temporal-strata-1", anatomySchema: "wistar_anatomy_v1", seed: 42, recordings};
   await page.getByLabel("Plano de amostragem JSON").setInputFiles({name: "plan.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plan))});
@@ -213,7 +214,7 @@ test("Visual estimates fill axis and box gaps without resuming after interventio
     if(index===20||index===21)await expect(overlay).toHaveAttribute('data-visual-source','optical_flow');
   }
   await video.evaluate(v=>{(v as HTMLVideoElement).currentTime=1.24;});
-  await expect(page.locator('.tracking-details-player > svg')).toHaveCount(0);
+  await expect(page.locator(".tracking-details-player > svg :is(rect, polyline, [data-head-marker])")).toHaveCount(0);
 });
 
 test("Layered orientation stays identified and disappears after intervention",async({page})=>{
@@ -238,7 +239,7 @@ test("Layered orientation stays identified and disappears after intervention",as
   await expect(overlay.locator('text')).toHaveCount(0);
   await expect(overlay.locator('[data-orientation-source="temporal_estimate"]')).toHaveCount(1);
   await video.evaluate(v=>{(v as HTMLVideoElement).currentTime=1.24;});
-  await expect(page.locator(".tracking-details-player > svg")).toHaveCount(0);
+  await expect(page.locator(".tracking-details-player > svg :is(rect, polyline, [data-head-marker])")).toHaveCount(0);
 });
 
 test("Details overlay follows presented frames between timeupdate events and after a paused seek",async({page})=>{

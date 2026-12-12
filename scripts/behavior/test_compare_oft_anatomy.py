@@ -6,7 +6,10 @@ import unittest
 
 import numpy as np
 
-from compare_oft_anatomy import digest, load_baseline, observed_box, pose_boxes, read_reference, smooth_landmarks, statistics
+from compare_oft_anatomy import (
+    digest, landmarks_in_baseline, load_baseline, observed_box, pose_boxes, read_reference,
+    smooth_landmarks, statistics,
+)
 
 
 def sample(index, timestamp, **fields):
@@ -38,6 +41,20 @@ class AnatomyComparisonTest(unittest.TestCase):
         row.update(source="predicted", detectorBox=None)
         self.assertIsNone(observed_box(row, "local", 100, 100))
         self.assertIsNone(observed_box(row, "colab", 100, 100))
+
+    def test_projects_registered_landmarks_and_crops_to_the_source_frame(self):
+        box = dict(x=10, y=15, width=30, height=20)
+        row = sample(0, 0, bbox=box, detectorBox=box, source="segmented", contour=[{}],
+                     arenaToVideo=[0, -1, 65, 1, 0, -13])
+        row["oftLayers"]["visualization"] = {"head": {"x": 25, "y": 20}, "supportScore": .8}
+        points = landmarks_in_baseline(row)
+        self.assertEqual(points["head_midpoint"], (45, 12, .8, "silhouette_inference"))
+        self.assertEqual(observed_box(row, "local", 100, 100, 0), (30, 0, 20, 27))
+        self.assertEqual(observed_box(row, "colab", 100, 100), (30, 0, 20, 27))
+        scored = statistics([row], [points], {0: {"head_midpoint": ("visible", (45, 12))}},
+                            [observed_box(row, "local", 100, 100, 0)])
+        self.assertEqual(scored["points"]["head_midpoint"]["medianErrorPx"], 0)
+        self.assertEqual(scored["points"]["head_midpoint"]["visibleOutsideCrop"], 0)
 
     def test_short_gaps_are_estimated_and_stop_at_occlusion_and_cuts(self):
         times = [.0, .05, .1, .15, .2, .25, .9, .95, 1.]

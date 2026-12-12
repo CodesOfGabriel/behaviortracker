@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { BoundingBox, Point } from "../../types";
 import { boxFromPoints, translateBox } from "../../lib/boxes";
@@ -21,7 +22,7 @@ export function BoxOverlay({ box, width, height, drawing, editable, predicted, m
   });
   const position = (event: PointerEvent<SVGElement>): Point => {
     const matrix = group.current?.getScreenCTM();
-    if (!matrix) throw new Error("Vídeo ainda não disponível");
+    if (!matrix) throw new Error(t("Vídeo ainda não disponível"));
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     return { x: Math.max(0, Math.min(width, point.x)), y: Math.max(0, Math.min(height, point.y)) };
   };
@@ -52,12 +53,12 @@ export function BoxOverlay({ box, width, height, drawing, editable, predicted, m
       if (validBox(next) && next.width >= 3 && next.height >= 3 && (!box || Object.keys(next).some(key => Math.abs(next[key as keyof BoundingBox] - box[key as keyof BoundingBox]) > .01))) onCommit(next);
     }}
     onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current) cancel(); }}>
-    {visible && validBox(visible) && <g data-tracking-box="animal" aria-label={predicted?"Previsão · não observada":manual?"Caixa manual":"Animal · caixa observada"}>
+    {visible && validBox(visible) && <g data-tracking-box="animal" aria-label={predicted?t("Previsão · não observada"):manual?t("Caixa manual"):t("Animal · caixa observada")}>
       <rect {...visible} fill={manual ? "#f0f0ed12" : "none"} stroke={predicted ? "#f7c96b" : manual ? "#f0f0ed" : "#a7adb2"}
         strokeWidth={Math.max(2, width * .002)} strokeDasharray={predicted ? "10 7" : undefined}
         style={{ cursor: editable ? "move" : "default", pointerEvents: editable ? "all" : "none" }} onPointerDown={event => begin(event, visible)} />
       {showLabel&&<text x={visible.x} y={Math.max(15, visible.y - 8)} fill="#fff" fontSize={Math.max(12, width * .012)}>
-        {predicted ? "Previsão · não observada" : manual ? "Caixa manual" : "Animal · caixa observada"}
+        {predicted ? t("Previsão · não observada") : manual ? t("Caixa manual") : t("Animal · caixa observada")}
       </text>}
       {editable && !drawing && [
         [visible.x, visible.y, visible.x + visible.width, visible.y + visible.height],

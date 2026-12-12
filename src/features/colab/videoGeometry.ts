@@ -1,10 +1,11 @@
+import { t } from "../../i18n";
 import type { ArenaConfig, BoundingBox, Point, PoseSample, TankConfig, VideoMetadata, VideoPreparation } from "../../types";
 
 export function preparedGeometry(video: Pick<VideoMetadata, "width" | "height">, preparation: VideoPreparation) {
   const width = preparation.uploadWidth ?? video.width;
   const height = preparation.uploadHeight ?? video.height;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > video.width || height > video.height) {
-    throw new Error("Resolução do vídeo preparado inválida.");
+    throw new Error(t("Resolução do vídeo preparado inválida."));
   }
   return { width, height, scaleX: width / video.width, scaleY: height / video.height };
 }

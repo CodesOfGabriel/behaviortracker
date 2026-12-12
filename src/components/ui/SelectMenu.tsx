@@ -1,8 +1,9 @@
+import { t } from "../../i18n";
 import { useId, useRef, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select";
 
 type Option = { value: string; label: string; disabled?: boolean };
-export function SelectMenu({label,value,options,disabled,onChange,placeholder="Selecione uma opção"}: {
+export function SelectMenu({label,value,options,disabled,onChange,placeholder=t("Selecione uma opção")}: {
   label:string;value:string;options:Option[];disabled?:boolean;placeholder?:string;onChange:(value:string)=>void;
 }) {
   const id=useId();

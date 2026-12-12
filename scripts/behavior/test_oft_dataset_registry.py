@@ -43,6 +43,23 @@ class OftDatasetRegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Vazamento"):
                 load_frozen_splits(frozen, videos)
 
+    def test_external_test_policy_keeps_development_groups_intact(self):
+        videos = [row(i, prior_use="unknown", session_id="shared" if i in (0, 1) else f"session-{i}")
+                  for i in range(6)]
+        assignment = assign_splits(videos, 42, external_test=True)
+        self.assertEqual(set(assignment.values()), {"train", "validation"})
+        self.assertEqual(assignment["video-00"], assignment["video-01"])
+        self.assertEqual(assignment, assign_splits(list(reversed(videos)), 42, external_test=True))
+        with tempfile.TemporaryDirectory() as tmp:
+            frozen = Path(tmp)/"splits.json"
+            document = dict(schemaVersion=1, evaluationMode="external_test_pending", recordings=videos, videos=assignment)
+            frozen.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(load_frozen_splits(frozen, videos)["videos"], assignment)
+            document["videos"]["video-01"] = "test"
+            frozen.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Partições congeladas inválidas"):
+                load_frozen_splits(frozen, videos)
+
     def test_provisional_manifest_is_importable_and_does_not_claim_independence(self):
         original = dict(videoId="video-1", protocol="open_field", filename="input.mov", videoSha256="1"*64,
                         width=320, height=240, frameCount=120, timingSource="ffprobe_best_effort_pts",

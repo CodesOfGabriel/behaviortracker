@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useMemo, useState } from "react";
 import { boxCenterTrajectory, boxTrajectoryStyle, detectorTrajectory } from "../../lib/boxes";
 import { applyCorrections } from "../../lib/corrections";
@@ -69,21 +70,20 @@ export function RunTrajectory({ experiment, engine, jobId, currentSamples }: {
   const segments = showLocalBoxes ? data?.localBoxes?.segments.map(segment => segment.points)
     : showDetector ? data?.detector?.segments : data?.segments;
   const first = segments?.[0]?.[0], last = segments?.at(-1)?.at(-1);
-  const title = local ? "Trajetória · Máquina local" : "Trajetória · Google Colab";
+  const title = local ? t("Trajetória · Máquina local") : t("Trajetória · Google Colab");
   const color = showDetector ? "#218381" : local ? "#276b52" : "#644d91";
 
   return <section className="panel trajectory-card" aria-label={title}>
     <div className="panel-header"><div>
       <h2>{title}</h2>
-      {data && <p>{showLocalBoxes ? "Centro da caixa por quadro. Perdas e caixas rejeitadas fora do piso deixam lacunas."
-        : showDetector ? "Centro geométrico das caixas observadas pelo detector."
-        : "Ponto de referência da pose, com correções desta execução quando disponíveis."}</p>}
+      {data && <p>{showLocalBoxes ? t("Centro da caixa por quadro. Perdas e caixas rejeitadas fora do piso deixam lacunas.")
+        : showDetector ? t("Centro geométrico das caixas observadas pelo detector.")
+        : t("Ponto de referência da pose, com correções desta execução quando disponíveis.")}</p>}
     </div></div>
-    {showLocalBoxes && data?.localBoxes && <p>{data.localBoxes.boxFrames} frames com caixa · {data.localBoxes.uncertainFrames} incertos · {data.localBoxes.predictedFrames} previstos/recuperados
-      {data.localBoxes.excludedFrames > 0 && ` · ${data.localBoxes.excludedFrames} fora do traçado`}. A trajetória visual não aprova métricas.</p>}
-    {Boolean(data?.detector?.observedFrames) && <div className="trajectory-source-toggle" role="group" aria-label="Referência da trajetória">
-      <button type="button" className={showDetector || showLocalBoxes ? "active" : ""} aria-pressed={showDetector || showLocalBoxes} onClick={() => setView("detector")}>Centro da caixa</button>
-      <button type="button" className={!showDetector && !showLocalBoxes ? "active" : ""} aria-pressed={!showDetector && !showLocalBoxes} onClick={() => setView("anatomical")}>Ponto anatômico</button>
+    {showLocalBoxes && data?.localBoxes && <p>{data.localBoxes.boxFrames}{t(" frames com caixa · ")}{data.localBoxes.uncertainFrames}{t(" incertos · ")}{data.localBoxes.predictedFrames}{t(" previstos/recuperados")}{data.localBoxes.excludedFrames > 0 && t(" · {0} fora do traçado", data.localBoxes.excludedFrames)}{t(". A trajetória visual não aprova métricas.")}</p>}
+    {Boolean(data?.detector?.observedFrames) && <div className="trajectory-source-toggle" role="group" aria-label={t("Referência da trajetória")}>
+      <button type="button" className={showDetector || showLocalBoxes ? "active" : ""} aria-pressed={showDetector || showLocalBoxes} onClick={() => setView("detector")}>{t("Centro da caixa")}</button>
+      <button type="button" className={!showDetector && !showLocalBoxes ? "active" : ""} aria-pressed={!showDetector && !showLocalBoxes} onClick={() => setView("anatomical")}>{t("Ponto anatômico")}</button>
     </div>}
     <div className="trajectory-canvas">
       {segments?.length ? <>
@@ -101,13 +101,13 @@ export function RunTrajectory({ experiment, engine, jobId, currentSamples }: {
           {first && <circle cx={first.x} cy={first.y} r={Math.max(9, width / 260)} fill="#a7adb2" stroke="#242628" strokeWidth="3" />}
           {last && <circle cx={last.x} cy={last.y} r={Math.max(9, width / 260)} fill="#242628" />}
         </svg>
-        <div className="trajectory-legend"><span><i className="start" /> Início</span><span><i className="end" /> Fim</span><span><i className="center" /> Centro</span></div>
-        {showLocalBoxes && <p>Verde: observado · âmbar: caixa incerta · tracejado: previsto ou recuperado.</p>}
+        <div className="trajectory-legend"><span><i className="start" />{t(" Início")}</span><span><i className="end" />{t(" Fim")}</span><span><i className="center" />{t(" Centro")}</span></div>
+        {showLocalBoxes && <p>{t("Verde: observado · âmbar: caixa incerta · tracejado: previsto ou recuperado.")}</p>}
       </> : <p className="results-video-message" role={loaded?.error ? "alert" : "status"}>{
-        loaded?.error ? `Não foi possível carregar a trajetória. ${loaded.error}`
-          : input ? showLocalBoxes ? "Sem caixas disponíveis para traçar." : "Sem observações consecutivas válidas para exibir."
-          : jobId ? "Carregando a trajetória desta execução…"
-          : "Nenhuma execução concluída neste ambiente."
+        loaded?.error ? t("Não foi possível carregar a trajetória. {0}", loaded.error)
+          : input ? showLocalBoxes ? t("Sem caixas disponíveis para traçar.") : t("Sem observações consecutivas válidas para exibir.")
+          : jobId ? t("Carregando a trajetória desta execução…")
+          : t("Nenhuma execução concluída neste ambiente.")
       }</p>}
     </div>
   </section>;

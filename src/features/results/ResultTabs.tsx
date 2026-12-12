@@ -1,4 +1,5 @@
 import { EditorTabs } from "../../components/ui/EditorTabs";
+import { t } from "../../i18n";
 import { useEffect, useRef, type ReactNode } from "react";
 
 export const resultTabs = [
@@ -9,10 +10,14 @@ export const resultTabs = [
 export type ResultView = typeof resultTabs[number]["id"] | "behavior";
 export type ResultPanels = Partial<Record<ResultView, ReactNode>>;
 
-export function ResultTabs<T extends ResultView>({ id, label, value, onChange, behavior = false }: {
+export function ResultTabs<T extends ResultView>({ id, label, value, onChange, behavior = false, disabledViews }: {
   id: string; label: string; value: T; onChange: (value: T) => void; behavior?: boolean | string;
+  disabledViews?: ReadonlySet<ResultView>;
 }) {
-  const items = behavior ? [...resultTabs.slice(0,2), {id:"behavior",label: typeof behavior === "string" ? behavior : "Rearing"}, ...resultTabs.slice(2)] : [...resultTabs];
+  const tabs: { id: ResultView; label: string }[] = behavior
+    ? [...resultTabs.slice(0, 2), { id: "behavior", label: typeof behavior === "string" ? behavior : "Rearing" }, ...resultTabs.slice(2)]
+    : [...resultTabs];
+  const items = tabs.map(tab => ({ ...tab, label: t(tab.label), disabled: disabledViews?.has(tab.id) }));
   return <EditorTabs id={id} label={label} items={items} value={value} onChange={next=>onChange(next as T)} />;
 }
 

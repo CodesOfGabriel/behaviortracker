@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { useRef, useState, type ChangeEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowLeft, ArrowRight, Info, UploadCloud } from "lucide-react";
@@ -31,7 +32,7 @@ function targetComplete(geometry: RadialMazeGeometry, target: Target) {
   return points(geometry, target).length >= 3;
 }
 function targetLabel(target: Target) {
-  return target === "walkable" ? "Toda a área do labirinto" : `Pote P${target.split("-")[1]}`;
+  return target === "walkable" ? t("Toda a área do labirinto") : t("Pote P{0}", target.split("-")[1]);
 }
 function cupSide(polygon: Point[], video: VideoMetadata): number {
   if (!polygon.length) return Math.max(8, Math.round(Math.min(video.width, video.height) * 0.04));
@@ -74,12 +75,12 @@ export function RadialArmMazeExperimentWizard({ onBack, onComplete = () => {}, e
   const fileRef = useRef<HTMLInputElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const cupDrag = useRef<CupDrag | null>(null);
-  const geometryError = video ? validateRadialGeometry(geometry, video.width, video.height) : "Selecione um vídeo.";
+  const geometryError = video ? validateRadialGeometry(geometry, video.width, video.height) : t("Selecione um vídeo.");
   const policyError = validateVisitPolicy(policy);
   const phaseTargets = geometryPhase === 0 ? areaTargets : geometryPhase === 1 ? cupTargets : [];
   const phaseError = video ? geometryPhase === 0 ? validateRadialArea(geometry, video.width, video.height)
     : geometryPhase === 1 ? validateRadialCups(geometry, video.width, video.height)
-    : geometryError : "Selecione um vídeo.";
+    : geometryError : t("Selecione um vídeo.");
   const targetPoints = points(geometry, target);
   const targetDone = targetComplete(geometry, target);
   const selectedCupSide = video ? cupSide(targetPoints, video) : 8;
@@ -224,39 +225,39 @@ export function RadialArmMazeExperimentWizard({ onBack, onComplete = () => {}, e
     } catch (reason) { setError(String(reason)); } finally { setBusy(false); }
   };
   return <div className="page wizard-page fst-wizard ram-wizard">
-    <button className="back-link" onClick={() => step === 2 && geometryPhase > 0 ? showGeometryPhase(geometryPhase - 1) : step > (existing ? 2 : 0) ? setStep(step - 1) : onBack()}><ArrowLeft size={16} /> {step === 2 && geometryPhase > 0 || step > (existing ? 2 : 0) ? "Etapa anterior" : existing ? "Voltar ao experimento" : "Alterar protocolo"}</button>
-    <section className="page-heading wizard-heading"><div><div className="eyebrow">{existing ? "Revisão de geometria" : "Novo experimento"} · Labirinto Radial</div><h1>{existing ? `Revisar ${existing.title}` : "Configurar labirinto radial"}</h1><p>Contorne toda a área do labirinto, posicione os potes e indique quais continham recompensa.</p></div></section>
-    <ol className="wizard-steps">{["Experimento", "Vídeo", "Geometria"].map((name, i) => <li key={name} className={i === step ? "active" : i < step ? "done" : ""}><span>{i + 1}</span>{name}</li>)}</ol>
-    {step === 0 && <section className="wizard-section ram-fields"><h2>Identificação da sessão</h2>
-      <label>Nome do experimento<input value={title} onChange={e => setTitle(e.target.value)} /></label>
-      <label>ID científico do animal<input value={subjectId} onChange={e => setSubjectId(e.target.value)} /></label>
-      <label>Grupo experimental<input value={group} onChange={e => setGroup(e.target.value)} /></label>
-      <label>Observações<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
+    <button className="back-link" onClick={() => step === 2 && geometryPhase > 0 ? showGeometryPhase(geometryPhase - 1) : step > (existing ? 2 : 0) ? setStep(step - 1) : onBack()}><ArrowLeft size={16} /> {step === 2 && geometryPhase > 0 || step > (existing ? 2 : 0) ? t("Etapa anterior") : existing ? t("Voltar ao experimento") : t("Alterar protocolo")}</button>
+    <section className="page-heading wizard-heading"><div><div className="eyebrow">{existing ? t("Revisão de geometria") : t("Novo experimento")}{t(" · Labirinto Radial")}</div><h1>{existing ? t("Revisar {0}", existing.title) : t("Configurar labirinto radial")}</h1><p>{t("Contorne toda a área do labirinto, posicione os potes e indique quais continham recompensa.")}</p></div></section>
+    <ol className="wizard-steps">{[t("Experimento"), t("Vídeo"), t("Geometria")].map((name, i) => <li key={name} className={i === step ? "active" : i < step ? "done" : ""}><span>{i + 1}</span>{name}</li>)}</ol>
+    {step === 0 && <section className="wizard-section ram-fields"><h2>{t("Identificação da sessão")}</h2>
+      <label>{t("Nome do experimento")}<input value={title} onChange={e => setTitle(e.target.value)} /></label>
+      <label>{t("ID científico do animal")}<input value={subjectId} onChange={e => setSubjectId(e.target.value)} /></label>
+      <label>{t("Grupo experimental")}<input value={group} onChange={e => setGroup(e.target.value)} /></label>
+      <label>{t("Observações")}<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
     </section>}
-    {step === 1 && <section className="wizard-section"><h2>Vídeo original</h2><p>Use o vídeo da sessão. A geometria será marcada em pixels do frame original.</p>
+    {step === 1 && <section className="wizard-section"><h2>{t("Vídeo original")}</h2><p>{t("Use o vídeo da sessão. A geometria será marcada em pixels do frame original.")}</p>
       <input ref={fileRef} type="file" accept="video/*,.mov" className="sr-only" onChange={selectVideo}/>
-      <Button icon={<UploadCloud size={17}/>} disabled={busy} onClick={() => fileRef.current?.click()}>{video ? "Substituir vídeo" : "Selecionar vídeo"}</Button>
+      <Button icon={<UploadCloud size={17}/>} disabled={busy} onClick={() => fileRef.current?.click()}>{video ? t("Substituir vídeo") : t("Selecionar vídeo")}</Button>
       {video && <p><strong>{video.filename}</strong> · {video.width} × {video.height} px · {formatDuration(video.durationSec)} · {formatBytes(video.sizeBytes)}</p>}
       {asset.objectUrl && <video className="fst-preview-video" controls src={asset.objectUrl}/>}
-      {video && <div className="ram-frame-picker"><label>Frame de referência (s)<input type="number" min="0" max={Math.max(0, video.durationSec - 0.05)} step="0.1" value={frameSec} onChange={e => setFrameSec(Number(e.target.value))}/></label>
-        <Button variant="secondary" disabled={busy || !Number.isFinite(frameSec) || frameSec < 0 || frameSec >= video.durationSec} onClick={() => void captureFrame()}>Capturar frame</Button></div>}
+      {video && <div className="ram-frame-picker"><label>{t("Frame de referência (s)")}<input type="number" min="0" max={Math.max(0, video.durationSec - 0.05)} step="0.1" value={frameSec} onChange={e => setFrameSec(Number(e.target.value))}/></label>
+        <Button variant="secondary" disabled={busy || !Number.isFinite(frameSec) || frameSec < 0 || frameSec >= video.durationSec} onClick={() => void captureFrame()}>{t("Capturar frame")}</Button></div>}
       {error && <p className="validation-box invalid"><Info size={16}/>{error}</p>}
     </section>}
     {step === 2 && video && <section className="wizard-section ram-geometry-section">
-      <div className="ram-phase-heading"><div><small>Geometria · fase {geometryPhase + 1} de {geometryPhases.length}</small><h2>{geometryPhases[geometryPhase]}</h2>
-        <p>{geometryPhase === 0 ? "Siga as bordas da plataforma e dos braços em um único contorno. O aplicativo usa esse contorno e os potes para estimar os limites de cada braço." : geometryPhase === 1 ? "Clique para posicionar cada quadrado. Arraste para mover ou ajustar pelo canto branco. O quadrado pode passar da borda; somente a parte sobre o labirinto será considerada. Avance manualmente após cada pote." : "Marque os quatro potes que tinham recompensa nesta sessão. Os outros quatro serão registrados sem recompensa."}</p></div>
+      <div className="ram-phase-heading"><div><small>{t("Geometria · fase ")}{geometryPhase + 1}{t(" de ")}{geometryPhases.length}</small><h2>{t(geometryPhases[geometryPhase])}</h2>
+        <p>{geometryPhase === 0 ? t("Siga as bordas da plataforma e dos braços em um único contorno. O aplicativo usa esse contorno e os potes para estimar os limites de cada braço.") : geometryPhase === 1 ? t("Clique para posicionar cada quadrado. Arraste para mover ou ajustar pelo canto branco. O quadrado pode passar da borda; somente a parte sobre o labirinto será considerada. Avance manualmente após cada pote.") : t("Marque os quatro potes que tinham recompensa nesta sessão. Os outros quatro serão registrados sem recompensa.")}</p></div>
         <strong>{isFinalPhase ? rewardCount : markedTargets} / {geometryPhase === 0 ? 1 : geometryPhase === 1 ? cupTargets.length : 4}</strong>
       </div>
-      <nav className="ram-phase-nav" aria-label="Fases da geometria">{geometryPhases.map((name, index) => <button key={name} type="button" className={index === geometryPhase ? "active" : index < geometryPhase ? "done" : ""} disabled={index > furthestGeometryPhase} aria-current={index === geometryPhase ? "step" : undefined} onClick={() => showGeometryPhase(index)}><span>{index + 1}</span>{name}</button>)}</nav>
-      {geometryPhase < 2 && <div className="ram-target-controls"><div className="ram-current-target" aria-live="polite"><span>Marque agora</span><strong>{targetLabel(target)}</strong><small>{geometryPhase === 0 ? "Clique nos vértices do contorno, em sequência; use pelo menos três pontos." : "Arraste o quadrado para mover; arraste o canto branco para redimensionar."}</small></div>
-        {geometryPhase === 0 && <Button variant="secondary" onClick={() => setGeometry(current => setPoints(current, target, points(current, target).slice(0, -1)))} disabled={!targetPoints.length}>Desfazer ponto</Button>}
-        <Button variant="secondary" onClick={() => setGeometry(current => setPoints(current, target, []))} disabled={!targetPoints.length}>{geometryPhase === 0 ? "Refazer região" : "Remover pote"}</Button>
-        {geometryPhase === 1 && <Button variant="secondary" onClick={nextTarget} disabled={!targetDone}>{target === cupTargets.at(-1) ? "Próximo: Recompensas" : "Próximo pote"}</Button>}</div>}
-      {geometryPhase === 1 && <div className="ram-cup-size"><label htmlFor="ram-cup-side">Lado de {targetLabel(target)}</label><input id="ram-cup-side" type="range" min="4" max={Math.max(Math.round(Math.min(video.width, video.height) * 0.25), selectedCupSide)} step="1" value={selectedCupSide} disabled={!targetDone} onChange={event => resizeCup(Number(event.target.value))}/><output htmlFor="ram-cup-side">{selectedCupSide} px</output></div>}
-      {geometryPhase === 1 && targetDone && selectedCupError && <p className="ram-cup-feedback" role="status">{selectedCupError} Arraste-o até sobrepor a área marcada.</p>}
-      {geometryPhase === 1 && <div className="ram-region-list" aria-label="Potes">{phaseTargets.map(item => { const complete = targetComplete(geometry, item); const invalid = complete && !!validateRadialCup(geometry, Number(item.split("-")[1]) as ArmId, video.width, video.height); return <button key={item} type="button" className={item === target ? "active" : invalid ? "invalid" : complete ? "done" : ""} aria-pressed={item === target} onClick={() => setTarget(item)}><span>{targetLabel(item)}</span><small>{invalid ? "Ajustar posição/tamanho" : complete ? "Marcado" : "Não marcado"}</small></button>; })}</div>}
-      {geometryPhase === 2 && <div className="ram-reward-grid" aria-label="Potes com recompensa">{geometry.arms.map(arm => <button key={arm.id} type="button" className={arm.baited ? "selected" : ""} aria-pressed={arm.baited} disabled={!arm.baited && rewardCount === 4} onClick={() => toggleReward(arm.id)}><strong>P{arm.id}</strong><span>Pote {arm.id} de 8</span><small>{arm.baited ? "Com recompensa" : "Sem recompensa"}</small></button>)}</div>}
-      <svg ref={svgRef} className={isFinalPhase ? "ram-geometry-editor ram-geometry-preview" : "ram-geometry-editor"} viewBox={`0 0 ${video.width} ${video.height}`} onClick={handleFrameClick} onPointerDown={startCupDrag} onPointerMove={moveCupDrag} onPointerUp={endCupDrag} onPointerCancel={endCupDrag} onLostPointerCapture={() => { cupDrag.current = null; }} role="img" aria-label={isFinalPhase ? "Prévia do labirinto e dos potes" : `Frame para marcar ${targetLabel(target)}`}>
+      <nav className="ram-phase-nav" aria-label={t("Fases da geometria")}>{geometryPhases.map((name, index) => <button key={name} type="button" className={index === geometryPhase ? "active" : index < geometryPhase ? "done" : ""} disabled={index > furthestGeometryPhase} aria-current={index === geometryPhase ? "step" : undefined} onClick={() => showGeometryPhase(index)}><span>{index + 1}</span>{t(name)}</button>)}</nav>
+      {geometryPhase < 2 && <div className="ram-target-controls"><div className="ram-current-target" aria-live="polite"><span>{t("Marque agora")}</span><strong>{targetLabel(target)}</strong><small>{geometryPhase === 0 ? t("Clique nos vértices do contorno, em sequência; use pelo menos três pontos.") : t("Arraste o quadrado para mover; arraste o canto branco para redimensionar.")}</small></div>
+        {geometryPhase === 0 && <Button variant="secondary" onClick={() => setGeometry(current => setPoints(current, target, points(current, target).slice(0, -1)))} disabled={!targetPoints.length}>{t("Desfazer ponto")}</Button>}
+        <Button variant="secondary" onClick={() => setGeometry(current => setPoints(current, target, []))} disabled={!targetPoints.length}>{geometryPhase === 0 ? t("Refazer região") : t("Remover pote")}</Button>
+        {geometryPhase === 1 && <Button variant="secondary" onClick={nextTarget} disabled={!targetDone}>{target === cupTargets.at(-1) ? t("Próximo: Recompensas") : t("Próximo pote")}</Button>}</div>}
+      {geometryPhase === 1 && <div className="ram-cup-size"><label htmlFor="ram-cup-side">{t("Lado de ")}{targetLabel(target)}</label><input id="ram-cup-side" type="range" min="4" max={Math.max(Math.round(Math.min(video.width, video.height) * 0.25), selectedCupSide)} step="1" value={selectedCupSide} disabled={!targetDone} onChange={event => resizeCup(Number(event.target.value))}/><output htmlFor="ram-cup-side">{selectedCupSide} px</output></div>}
+      {geometryPhase === 1 && targetDone && selectedCupError && <p className="ram-cup-feedback" role="status">{selectedCupError}{t(" Arraste-o até sobrepor a área marcada.")}</p>}
+      {geometryPhase === 1 && <div className="ram-region-list" aria-label={t("Potes")}>{phaseTargets.map(item => { const complete = targetComplete(geometry, item); const invalid = complete && !!validateRadialCup(geometry, Number(item.split("-")[1]) as ArmId, video.width, video.height); return <button key={item} type="button" className={item === target ? "active" : invalid ? "invalid" : complete ? "done" : ""} aria-pressed={item === target} onClick={() => setTarget(item)}><span>{targetLabel(item)}</span><small>{invalid ? t("Ajustar posição/tamanho") : complete ? t("Marcado") : t("Não marcado")}</small></button>; })}</div>}
+      {geometryPhase === 2 && <div className="ram-reward-grid" aria-label={t("Potes com recompensa")}>{geometry.arms.map(arm => <button key={arm.id} type="button" className={arm.baited ? "selected" : ""} aria-pressed={arm.baited} disabled={!arm.baited && rewardCount === 4} onClick={() => toggleReward(arm.id)}><strong>P{arm.id}</strong><span>{t("Pote ")}{arm.id}{t(" de 8")}</span><small>{arm.baited ? t("Com recompensa") : t("Sem recompensa")}</small></button>)}</div>}
+      <svg ref={svgRef} className={isFinalPhase ? "ram-geometry-editor ram-geometry-preview" : "ram-geometry-editor"} viewBox={`0 0 ${video.width} ${video.height}`} onClick={handleFrameClick} onPointerDown={startCupDrag} onPointerMove={moveCupDrag} onPointerUp={endCupDrag} onPointerCancel={endCupDrag} onLostPointerCapture={() => { cupDrag.current = null; }} role="img" aria-label={isFinalPhase ? t("Prévia do labirinto e dos potes") : t("Frame para marcar {0}", targetLabel(target))}>
         {asset.frameDataUrl && <image href={asset.frameDataUrl} width={video.width} height={video.height}/>}
         {(geometry.walkablePolygonPx?.length ?? 0) >= 3 && <polygon points={geometry.walkablePolygonPx!.map(p => `${p.x},${p.y}`).join(" ")} className="ram-center-polygon" pointerEvents="none"/>}
         {geometry.arms.map(arm => <g key={arm.id}>
@@ -267,23 +268,23 @@ export function RadialArmMazeExperimentWizard({ onBack, onComplete = () => {}, e
         {geometryPhase === 0 && targetPoints.length > 0 && <g pointerEvents="none"><polyline points={targetPoints.map(p => `${p.x},${p.y}`).join(" ")} className="ram-active-line"/>
           {targetPoints.map((p, i) => <circle key={i} cx={p.x} cy={p.y} r={Math.max(4, video.width / 300)} className="ram-active-point"/>)}</g>}
       </svg>
-      {phaseError && <p className="validation-box invalid"><Info size={16}/>{phaseError}{geometryPhase === 2 && validateRadialCups(geometry, video.width, video.height) && <Button variant="secondary" size="sm" onClick={() => { showGeometryPhase(1); const invalid = cupTargets.find(item => validateRadialCup(geometry, Number(item.split("-")[1]) as ArmId, video.width, video.height)); if (invalid) setTarget(invalid); }}>Corrigir pote</Button>}</p>}
+      {phaseError && <p className="validation-box invalid"><Info size={16}/>{phaseError}{geometryPhase === 2 && validateRadialCups(geometry, video.width, video.height) && <Button variant="secondary" size="sm" onClick={() => { showGeometryPhase(1); const invalid = cupTargets.find(item => validateRadialCup(geometry, Number(item.split("-")[1]) as ArmId, video.width, video.height)); if (invalid) setTarget(invalid); }}>{t("Corrigir pote")}</Button>}</p>}
     </section>}
     {step === 2 && geometryPhase === 0 && !!existing?.geometryHistory?.length && <details className="wizard-section">
-      <summary>Histórico da geometria</summary>
+      <summary>{t("Histórico da geometria")}</summary>
       <div className="ram-revision-picker">
-        <SelectMenu label="Restaurar geometria anterior" value={revisionToRestore} onChange={setRevisionToRestore} placeholder="Selecione uma revisão"
-          options={existing.geometryHistory.map(item => ({ value: String(item.revision), label: `Revisão ${item.revision}` }))}/>
-        <Button variant="secondary" disabled={!revisionToRestore || busy} onClick={restoreRevision}>Restaurar como nova revisão</Button>
+        <SelectMenu label={t("Restaurar geometria anterior")} value={revisionToRestore} onChange={setRevisionToRestore} placeholder={t("Selecione uma revisão")}
+          options={existing.geometryHistory.map(item => ({ value: String(item.revision), label: t("Revisão {0}", item.revision) }))}/>
+        <Button variant="secondary" disabled={!revisionToRestore || busy} onClick={restoreRevision}>{t("Restaurar como nova revisão")}</Button>
       </div>
     </details>}
-    {isFinalPhase && <details className="wizard-section"><summary>Critério de visita (opcional)</summary><div className="ram-fields"><p>Estes limiares são configuráveis e precisam de calibração com anotações humanas antes de uso científico.</p>
-      <SelectMenu label="Escolha válida" value={policy.choiceCriterion} onChange={value=>setPolicy(current=>({...current,choiceCriterion:value as RamVisitPolicy["choiceCriterion"]}))} options={[{value:"arm_entry",label:"Entrada no braço"},{value:"distal_reached",label:"Alcance distal"}]}/>
-      {([ ["minimumArmDwellSec", "Permanência mínima no braço"], ["minimumCenterDwellSec", "Permanência mínima no centro"], ["minimumDistalDwellSec", "Permanência mínima na região distal"], ["unknownGapToleranceSec", "Tolerância a lacuna desconhecida"] ] as const).map(([key, label]) => <label key={key}>{label} (s)<input type="number" min="0" max="30" step="0.05" value={policy[key]} onChange={e => setPolicy(current => ({ ...current, [key]: Number(e.target.value) }))}/></label>)}
+    {isFinalPhase && <details className="wizard-section"><summary>{t("Critério de visita (opcional)")}</summary><div className="ram-fields"><p>{t("Estes limiares são configuráveis e precisam de calibração com anotações humanas antes de uso científico.")}</p>
+      <SelectMenu label={t("Escolha válida")} value={policy.choiceCriterion} onChange={value=>setPolicy(current=>({...current,choiceCriterion:value as RamVisitPolicy["choiceCriterion"]}))} options={[{value:"arm_entry",label:t("Entrada no braço")},{value:"distal_reached",label:t("Alcance distal")}]}/>
+      {([ ["minimumArmDwellSec", t("Permanência mínima no braço")], ["minimumCenterDwellSec", t("Permanência mínima no centro")], ["minimumDistalDwellSec", t("Permanência mínima na região distal")], ["unknownGapToleranceSec", t("Tolerância a lacuna desconhecida")] ] as const).map(([key, label]) => <label key={key}>{label} (s)<input type="number" min="0" max="30" step="0.05" value={policy[key]} onChange={e => setPolicy(current => ({ ...current, [key]: Number(e.target.value) }))}/></label>)}
       </div></details>}
     {isFinalPhase && (policyError || error) && <p className="validation-box invalid"><Info size={16}/>{policyError || error}</p>}
     <div className="wizard-footer">{isFinalPhase
-      ? <Button disabled={busy || !!geometryError || !!policyError} onClick={() => void create()}>{busy ? "Salvando…" : existing ? "Salvar nova revisão" : "Salvar experimento de Labirinto Radial"}</Button>
-      : <Button disabled={busy || (step === 0 ? !title.trim() || !subjectId.trim() : step === 1 ? !video : geometryPhase === 1 ? markedTargets < cupTargets.length : !!phaseError)} onClick={() => step === 2 ? showGeometryPhase(geometryPhase + 1) : setStep(current => current + 1)}>{step === 2 ? `Continuar: ${geometryPhases[geometryPhase + 1]}` : "Continuar"} <ArrowRight size={16}/></Button>}</div>
+      ? <Button disabled={busy || !!geometryError || !!policyError} onClick={() => void create()}>{busy ? t("Salvando…") : existing ? t("Salvar nova revisão") : t("Salvar experimento de Labirinto Radial")}</Button>
+      : <Button disabled={busy || (step === 0 ? !title.trim() || !subjectId.trim() : step === 1 ? !video : geometryPhase === 1 ? markedTargets < cupTargets.length : !!phaseError)} onClick={() => step === 2 ? showGeometryPhase(geometryPhase + 1) : setStep(current => current + 1)}>{step === 2 ? t("Continuar: {0}", t(geometryPhases[geometryPhase + 1])) : t("Continuar")} <ArrowRight size={16}/></Button>}</div>
   </div>;
 }

@@ -53,4 +53,4 @@ export type BehaviorResult = {
 export type BehaviorJobState = "queued" | "preparing" | "extracting" | "classifying" | "decoding" | "succeeded" | "cancelled" | "failed";
 export type BehaviorJob = {jobId: string; state: BehaviorJobState; error: string | null; createdAt: string; modelVersion: string; videoSha256: string; report: {framesProcessed?: number; elapsedSec?: number}};
 export type BehaviorModelStatus = {environmentReady: boolean; installed: boolean; remoteAvailable: boolean; message: string | null;
-  manifest: {modelVersion: string; sampleRateHz: number; architecture: string; availability: string}};
+  manifest: {modelVersion: string; sampleRateHz: number | null; architecture: string; availability: string; featureSchema?: string}};

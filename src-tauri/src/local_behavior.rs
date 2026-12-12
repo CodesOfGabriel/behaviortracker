@@ -1,5 +1,6 @@
 //! Behavior jobs, annotations and reviews are isolated from floor tracking metrics.
 use crate::{
+    background_command,
     colab::{new_uuid_v4, validate_local_id},
     oauth::{open_database, CommandResult},
     video,
@@ -9,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
 use tauri::{AppHandle, Manager};
@@ -28,6 +29,7 @@ const MODULES: &[(&str, &str)] = &[
     ("oft_layered_pipeline.py", include_str!("../python/oft_layered_pipeline.py")),
     ("body_axis.py", include_str!("../python/body_axis.py")),
     ("behavior/rearing_evidence.py", include_str!("../python/behavior/rearing_evidence.py")),
+    ("behavior/cached_rearing.py", include_str!("../python/behavior/cached_rearing.py")),
     (
         "behavior/export_dataset.py",
         include_str!("../python/behavior/export_dataset.py"),
@@ -257,7 +259,7 @@ fn invoke_python(
     code: &str,
     args: &[PathBuf],
 ) -> CommandResult<Value> {
-    let output = Command::new(python(app)?)
+    let output = background_command(python(app)?)
         .current_dir(directory)
         .args(["-X", "utf8", "-c", code])
         .args(args)
@@ -301,7 +303,7 @@ pub async fn get_behavior_model_status(app: AppHandle) -> CommandResult<Value> {
         let mut value = invoke_python(&app, &directory,
             "import json,sys; from behavior.model_registry import status; print(json.dumps(status(sys.argv[1],sys.argv[2])))",
             &[manifest, model_dir(&app)?])?;
-        value["environmentReady"] = json!(Command::new(python(&app)?).args(["-c", "import cv2,onnxruntime; assert onnxruntime.__version__=='1.20.1'"]).status().is_ok_and(|s| s.success()));
+        value["environmentReady"] = json!(background_command(python(&app)?).args(["-c", "import cv2,onnxruntime; assert onnxruntime.__version__=='1.20.1'"]).status().is_ok_and(|s| s.success()));
         Ok(value)
     }).await.map_err(|_| "Verificação comportamental interrompida".to_string())?
 }
@@ -315,10 +317,10 @@ pub async fn setup_behavior_environment(app: AppHandle) -> CommandResult<()> {
             return Err("Ambiente externo configurado: instale onnxruntime==1.20.1 e opencv-python-headless==4.13.0.92 nesse ambiente".into());
         }
         let base = std::env::var_os("BEHAVETRACKER_SYSTEM_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(if cfg!(windows) {"python"} else {"python3"}));
-        let created = Command::new(base).args(["-m", "venv"]).arg(root(&app)?.join("venv")).status().map_err(|_| "Python 3 não encontrado")?;
+        let created = background_command(base).args(["-m", "venv"]).arg(root(&app)?.join("venv")).status().map_err(|_| "Python 3 não encontrado")?;
         if !created.success() { return Err("Não foi possível criar o ambiente comportamental".into()); }
         let log = File::create(root(&app)?.join("environment.log")).map_err(|_| "Log indisponível")?;
-        let installed = Command::new(python(&app)?).args(["-m", "pip", "install", "--only-binary=:all:", "--disable-pip-version-check", "onnxruntime==1.20.1", "opencv-python-headless==4.13.0.92"])
+        let installed = background_command(python(&app)?).args(["-m", "pip", "install", "--only-binary=:all:", "--disable-pip-version-check", "onnxruntime==1.20.1", "opencv-python-headless==4.13.0.92"])
             .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?)).stderr(Stdio::from(log)).status().map_err(|_| "Instalador indisponível")?;
         if !installed.success() { return Err("Runtime CPU incompatível ou download indisponível. Consulte local-behavior/environment.log. Confira os wheels disponíveis para seu sistema: o OpenCV fixado exige macOS 14+ em Intel.".into()); }
         Ok(())
@@ -380,7 +382,6 @@ fn tracking(
     if state != "succeeded"
         || digest != stored_digest
         || config["protocol"] != "open_field"
-        || config["videoPreparation"]["status"] == "optimized"
     {
         return Err(
             "Selecione um tracking OpenCV concluído do mesmo vídeo original de Campo Aberto".into(),
@@ -398,7 +399,22 @@ fn tracking(
     let request = read(&directory.join("request.json"))?;
     let path: String = db.query_row("SELECT local_path FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND sha256=?3 AND ready=1",params![upload,experiment_id,digest],|r|r.get(0))
         .map_err(|_| "Vídeo original ausente do cache; selecione novamente o arquivo original")?;
-    if request["video"] != path || request["config"] != config {
+    let preparation = &config["videoPreparation"];
+    let tracking_path = if preparation["status"] == "optimized" {
+        let prepared_id = preparation["uploadId"].as_str().ok_or("Cópia otimizada indisponível")?;
+        let prepared: String = db.query_row(
+            "SELECT local_path FROM video_staging WHERE upload_id=?1 AND experiment_id=?2 AND ready=1",
+            params![prepared_id, experiment_id], |r| r.get(0),
+        ).map_err(|_| "Cópia otimizada indisponível")?;
+        let (times, _) = extent(&directory.join("samples.jsonl"))?;
+        if preparation["frameCount"].as_u64() != Some(times.len() as u64) {
+            return Err("A contagem de quadros diverge da preparação do vídeo original".into());
+        }
+        prepared
+    } else {
+        path.clone()
+    };
+    if request["video"] != tracking_path || request["config"] != config {
         return Err("Solicitação original diverge do tracking".into());
     }
     Ok((directory, config, path))
@@ -441,7 +457,7 @@ fn extent(samples: &Path) -> CommandResult<(Vec<f64>, f64)> {
 }
 fn stream_duration(path: &str, fallback: f64, last_pts: f64) -> CommandResult<f64> {
     let probe = video::binary("ffprobe").ok_or("FFprobe ausente")?;
-    let output = Command::new(probe)
+    let output = background_command(probe)
         .args([
             "-v",
             "error",
@@ -506,7 +522,8 @@ pub async fn start_local_behavior_analysis(
         let directory=folder(&app,&id)?;
         materialize(&directory)?;
         let request=json!({"experimentId":experiment_id,"trackingJobId":tracking_job_id,"videoSha256":video_sha256,
-            "video":path,"samples":tracking_dir.join("samples.jsonl"),"config":config,"modelManifestSha256":video::sha256(&model.join("manifest.json"))?,"modelDirectory":model,
+            "video":path,"samples":tracking_dir.join("samples.jsonl"),"pose":tracking_dir.join("wistar-lab.jsonl"),
+            "config":config,"modelManifestSha256":video::sha256(&model.join("manifest.json"))?,"modelDirectory":model,
             "sampleRateHz":manifest["sampleRateHz"],"cpuThreads":cpu_threads,
             "ffmpeg":video::binary("ffmpeg").ok_or("FFmpeg ausente")?,"ffprobe":video::binary("ffprobe").ok_or("FFprobe ausente")?});
         fs::write(directory.join("request.json"),request.to_string()).map_err(|_| "Solicitação indisponível")?;
@@ -518,7 +535,7 @@ pub async fn start_local_behavior_analysis(
             let work=(|| -> CommandResult<()> {
                 let log=File::create(directory.join("engine.log")).map_err(|_| "Log indisponível")?;
                 open_database(&task_app)?.execute("UPDATE behavior_jobs SET state='preparing' WHERE job_id=?1",[&task_id]).map_err(|_| "Estado indisponível")?;
-                let child=Command::new(python(&task_app)?).current_dir(&directory).args(["-X","utf8","-u","-m","behavior.open_field"]).arg(directory.join("request.json"))
+                let child=background_command(python(&task_app)?).current_dir(&directory).args(["-X","utf8","-u","-m","behavior.open_field"]).arg(directory.join("request.json"))
                     .stdout(Stdio::from(log.try_clone().map_err(|_| "Log indisponível")?)).stderr(Stdio::from(log)).status().map_err(|_| "Motor comportamental indisponível")?;
                 let report=read(&directory.join("status.json"))?;
                 let state=report["state"].as_str().filter(|s|["succeeded","cancelled","failed"].contains(s)).ok_or("Estado terminal inválido")?;
@@ -1322,7 +1339,7 @@ pub async fn render_behavior_audit_video(app: AppHandle, job_id: String) -> Comm
         let saved=directory.join("render_request.json");
         fs::write(&saved,request.to_string()).map_err(|_| "Solicitação indisponível")?;
         // Keep the original tracking directory as the renderer's source, without rewriting it.
-        let output=Command::new(crate::local_tracking::python(&app)?).args(["-X","utf8","-c",
+        let output=background_command(crate::local_tracking::python(&app)?).args(["-X","utf8","-c",
             "import json,sys,os; from pathlib import Path; namespace={'__name__':'behavior_render'}; exec(compile(Path(sys.argv[1]).read_text(encoding='utf-8'),sys.argv[1],'exec'),namespace); request=json.loads(Path(sys.argv[2]).read_text()); request['ffmpeg']=sys.argv[5]; parent=os.getppid(); namespace['render'](request,Path(sys.argv[3]),Path(sys.argv[4]),lambda:os.getppid()!=parent)"])
             .arg(directory.join("local_audit_video.py")).arg(&saved).arg(&tracking_dir).arg(&destination).arg(video::binary("ffmpeg").ok_or("FFmpeg ausente")?).output().map_err(|_| "Renderização indisponível")?;
         if !output.status.success() {return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect());}
@@ -1368,7 +1385,7 @@ pub async fn preview_local_rearing_geometry(
             "samples":tracking_dir.join("samples.jsonl")});
         let saved = directory.join("request.json");
         fs::write(&saved, request.to_string()).map_err(|_| "Solicitação indisponível")?;
-        let output = Command::new(crate::local_tracking::python(&app)?).current_dir(&directory)
+        let output = background_command(crate::local_tracking::python(&app)?).current_dir(&directory)
             .args(["-X", "utf8", "-c", "import sys; from behavior.rearing_evidence import run; run(*sys.argv[1:])"])
             .arg(saved).arg(directory.join("candidates.json")).output().map_err(|_| "Análise geométrica indisponível; prepare o ambiente local")?;
         if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect()); }
@@ -1400,7 +1417,7 @@ pub async fn preview_local_rearing_peaks(
         request["ffmpeg"] = json!(video::binary("ffmpeg").ok_or("FFmpeg ausente")?);
         let saved = directory.join("request.json");
         fs::write(&saved, request.to_string()).map_err(|_| "Solicitação indisponível")?;
-        let output = Command::new(crate::local_tracking::python(&app)?).current_dir(&directory)
+        let output = background_command(crate::local_tracking::python(&app)?).current_dir(&directory)
             .args(["-X", "utf8", "-c", "import sys; from behavior.peak_model import run; run(*sys.argv[1:])"])
             .arg(saved).arg(source).arg(directory.join("candidates.json")).output().map_err(|_| "Modelo local indisponível")?;
         if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect()); }
@@ -1434,7 +1451,7 @@ pub async fn export_behavior_annotations(
         let request = directory.join("request.json");
         let work = (|| -> CommandResult<()> {
             fs::write(&request, json!({"experimentId":experiment_id,"annotations":annotations}).to_string()).map_err(|_| "Solicitação indisponível")?;
-            let output = Command::new(crate::local_tracking::python(&app)?).current_dir(&directory)
+            let output = background_command(crate::local_tracking::python(&app)?).current_dir(&directory)
                 .args(["-X", "utf8", "-c", "import sys; from behavior.export_dataset import export_annotations; export_annotations(*sys.argv[1:])"])
                 .arg(request).arg(&partial).arg(kind).output().map_err(|_| "Exportação indisponível")?;
             if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect()); }
@@ -1484,7 +1501,7 @@ pub async fn export_behavior_training_package(
         let destination=results.join(format!("{}-oft-training.zip",new_uuid_v4()));
         let partial=results.join(format!("{}.partial",new_uuid_v4()));
         let work=(|| -> CommandResult<()> {
-            let output=Command::new(crate::local_tracking::python(&app)?).current_dir(&directory).args(["-X","utf8","-m","behavior.export_dataset"]).arg(directory.join("request.json")).arg(&partial).output().map_err(|_| "Exportação indisponível")?;
+            let output=background_command(crate::local_tracking::python(&app)?).current_dir(&directory).args(["-X","utf8","-m","behavior.export_dataset"]).arg(directory.join("request.json")).arg(&partial).output().map_err(|_| "Exportação indisponível")?;
             if !output.status.success() {return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect());}
             fs::rename(&partial,&destination).map_err(|_| "Publicação da exportação indisponível")?;Ok(())
         })();
@@ -1505,7 +1522,7 @@ pub async fn export_behavior_results(app: AppHandle, job_id: String) -> CommandR
         let results=app.path().app_data_dir().map_err(|_| "Dados indisponíveis")?.join("results");fs::create_dir_all(&results).map_err(|_| "Pasta indisponível")?;
         let destination=results.join(format!("{}-behavior-run.zip",new_uuid_v4()));
         let partial=destination.with_extension("partial");
-        let output=Command::new(crate::local_tracking::python(&app)?).current_dir(&work).args(["-X","utf8","-c","import sys; from behavior.export_dataset import export_results; export_results(*sys.argv[1:])"])
+        let output=background_command(crate::local_tracking::python(&app)?).current_dir(&work).args(["-X","utf8","-c","import sys; from behavior.export_dataset import export_results; export_results(*sys.argv[1:])"])
             .arg(directory).arg(&partial).arg(review_file).output().map_err(|_| "Exportação indisponível")?;
         let _=fs::remove_dir_all(work);
         if !output.status.success() {let _=fs::remove_file(partial);return Err(String::from_utf8_lossy(&output.stderr).chars().take(1500).collect());}

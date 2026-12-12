@@ -45,7 +45,7 @@ Approval and subsequent corrections must therefore cover both files.
 | Repository | `repository-code` and `url` | `related_identifiers` |
 | English | English text and a language comment | `language: eng` |
 | Nine supplied keywords | `keywords` | Identical ordered `keywords` |
-| Both authors' ORCIDs | Full URI in `authors[].orcid` | Identifier in `creators[].orcid` |
+| Supplied ORCIDs | Full URI in `authors[].orcid` | Identifier in `creators[].orcid` |
 | Thiago's ResearchGate profile | `authors[].website` | Attributed profile URL in `notes` |
 | Individual affiliations | Confirmed affiliation in `authors[].affiliation` | Identical affiliation in `creators[].affiliation` |
 | Project license | `license: Apache-2.0` | `license: Apache-2.0` |
@@ -79,16 +79,17 @@ The official version badge used in the README is
 The website and software share the final citation in
 `src/lib/scientific-publication.ts`, independently of installer/runtime versions.
 
-## Author confirmation
+## Current source authorship and acknowledgements
 
-The names and identifiers below reflect the maintainer's supplied author list
-and subsequent clarification. Thiago's full name has been updated to Thiago
-Alves Vargas. The author order is preserved.
-
-| Supplied name | Full name confirmed | Individual affiliation | ORCID |
+| Author in citation order | Role | Collaborating lab | Supplied ORCID |
 | --- | --- | --- | --- |
-| Gabriel Silva Santos | Supplied by maintainer | Confirmed, see below | `0009-0005-1967-0084`, supplied by maintainer |
-| Thiago Alves Vargas | Supplied by maintainer | Confirmed, see below | `0000-0002-9178-0684`, supplied by maintainer |
+| Gabriel Silva Santos | Creator, first author and lead developer | Neurocell | `0009-0005-1967-0084` |
+| Thiago Alves Vargas | Co-author, scientific methodology | NeuraLab | `0000-0002-9178-0684` |
+| Fermina Francesca Alves Vargas (VARGAS, F. F. A.) | Co-author, research data contributor | NeuraLab | `0000-0002-8852-7629` |
+
+The project acknowledges NeuraLab, led by Prof. Bruna Ferrari Deniz, and
+Neurocell, led by Prof. Izabel Cristina Custodio de Souza.
+The project also thanks Yuri Beno, PhD, for exploring video-based behavioral analysis in depth and sharing the mathematical foundations that helped guide the development of this application. [La Trobe University](https://www.linkedin.com/school/11894/)
 
 Each ORCID is recorded as a full `https://orcid.org/...` URI in CFF and as
 the bare identifier in JSON. The formats and check digits were verified.
@@ -98,9 +99,8 @@ Thiago's supplied [ResearchGate profile](https://www.researchgate.net/profile/Th
 is recorded as his `website` in CFF and as an attributed URL in the Zenodo
 `notes`.
 
-The maintainer confirmed the Institute of Biology and Department of Physiology
-and Pharmacology in the UFPel affiliation context for both authors. Both files
-use the same English metadata string:
+The maintainer confirmed the same UFPel affiliation for all three authors.
+Both metadata files record the affiliation as follows.
 
 > Department of Physiology and Pharmacology, Institute of Biology,
 > Universidade Federal de Pelotas (UFPel), Brazil

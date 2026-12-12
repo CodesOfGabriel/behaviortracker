@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { useId, type ReactNode, type Ref } from "react";
 import { average, groupedValues, quantile, standardDeviation, type Indicator, type Observation } from "./plot-data";
 
@@ -18,10 +19,10 @@ export type Grouping = "group" | "video" | "all";
 type Group = ReturnType<typeof groupedValues>[number];
 type Domain = [number, number];
 const colors = ["#185477", "#bc503b", "#33765e", "#72519c", "#8f6427", "#4265ad", "#a4446e", "#64743f"];
-const number = new Intl.NumberFormat("pt-BR", { maximumSignificantDigits: 4 });
+const number = (value: number) => value.toLocaleString(getAppLanguage(), { maximumSignificantDigits: 4 });
 const short = (label: string, limit = 22) => label.length > limit ? `${label.slice(0, limit - 1)}…` : label;
 const axisLabel = (indicator: Indicator) => `${indicator.label} (${indicator.unit})`;
-const pointLabel = (point: Group["points"][number]) => `${point.observation.video.title} · ${point.observation.subject}: ${number.format(point.value)}`;
+const pointLabel = (point: Group["points"][number]) => `${point.observation.video.title} · ${point.observation.subject}: ${number(point.value)}`;
 
 function domain(values: number[], zero = false): Domain {
   let low = zero ? 0 : Infinity;
@@ -118,7 +119,7 @@ function GroupedPlot({ observations, indicators, grouping }: {
   const y = numberScale(yd, size.bottom, size.top);
   const slot = (size.right - size.left) / Math.max(groups.length, 1);
   return { size, elements: <>
-    <Axes size={size} yd={yd} y={y} yLabel={`Média (${indicators[0].unit})`}/>
+    <Axes size={size} yd={yd} y={y} yLabel={t("Média ({0})", indicators[0].unit)}/>
     {groups.map((group, column) => {
       const x = size.left + (column + .5) * slot;
       const width = Math.min(52, slot / (indicators.length + 1));
@@ -130,7 +131,7 @@ function GroupedPlot({ observations, indicators, grouping }: {
           const yEnd = y(series.value);
           return <rect key={series.indicator.id} x={x + offset - width * .43} y={Math.min(yBase, yEnd)} width={width * .86}
             height={Math.max(1, Math.abs(yEnd - yBase))} stroke={colors[index % colors.length]} fill={colors[index % colors.length]} fillOpacity=".5">
-            <title>{`${group.label} · ${series.indicator.label}: ${number.format(series.value)} (n=${series.points.length})`}</title>
+            <title>{`${group.label} · ${series.indicator.label}: ${number(series.value)} (n=${series.points.length})`}</title>
           </rect>;
         })}
         <CategoryLabel x={x} y={size.bottom + 22} label={group.label}/>
@@ -169,11 +170,11 @@ function Axes({ size, yd, y, yLabel, xd, x, xLabel }: {
   return <g>
     {ticks(yd).map(value => <g key={value}>
       <path d={`M${left - 6},${y(value)}h6`} stroke="#171923" strokeWidth="1.5"/>
-      <text x={left - 11} y={y(value) + 4} textAnchor="end" fontSize="12">{number.format(value)}</text>
+      <text x={left - 11} y={y(value) + 4} textAnchor="end" fontSize="12">{number(value)}</text>
     </g>)}
     {xd && x && ticks(xd).map(value => <g key={value}>
       <path d={`M${x(value)},${bottom}v6`} stroke="#171923" strokeWidth="1.5"/>
-      <text x={x(value)} y={bottom + 23} textAnchor="middle" fontSize="12">{number.format(value)}</text>
+      <text x={x(value)} y={bottom + 23} textAnchor="middle" fontSize="12">{number(value)}</text>
     </g>)}
     <path d={`M${left},${top}V${bottom}H${right}`} stroke="#171923" strokeWidth="1.9" fill="none"/>
     <text transform={`translate(27 ${(top + bottom) / 2}) rotate(-90)`} fontSize="13" textAnchor="middle"><title>{yLabel}</title>{short(yLabel, 45)}</text>
@@ -228,8 +229,8 @@ function NumericPlot({ groups, kind, indicator, second }: { groups: Group[]; kin
   const yd: Domain = kind === "cumulative" ? [0, 100] : kind === "histogram" ? domain(frequencies.flat(), true) :
     domain(groupsWithValues.flatMap(group => group.points.map(point => point.observation.values.get(second!.id)!)));
   const y = numberScale(yd, size.bottom, size.top);
-  const yLabel = kind === "histogram" ? "Frequência (observações)" : kind === "cumulative" ? "Frequência acumulada (%)" : axisLabel(second!);
-  if (paired && !xValues.length) return { size, elements: <text x={size.width / 2} y="210" textAnchor="middle">Nenhuma observação contém os dois indicadores.</text> };
+  const yLabel = kind === "histogram" ? t("Frequência (observações)") : kind === "cumulative" ? t("Frequência acumulada (%)") : axisLabel(second!);
+  if (paired && !xValues.length) return { size, elements: <text x={size.width / 2} y="210" textAnchor="middle">{t("Nenhuma observação contém os dois indicadores.")}</text> };
   return { size, elements: <>
     <Axes size={size} yd={yd} y={y} xd={xd} x={x} xLabel={axisLabel(indicator)} yLabel={yLabel}/>
     {groupsWithValues.map((group, index) => {
@@ -245,7 +246,7 @@ function NumericPlot({ groups, kind, indicator, second }: { groups: Group[]; kin
           {levels.size > 1 && <polyline points={[...levels].sort(([a], [b]) => a - b).map(([value, ys]) => `${x(value)},${y(average(ys))}`).join(" ")}
             fill="none" stroke={color} strokeWidth="1.8"/>}
           {group.points.map(point => <circle key={point.observation.key} cx={x(point.value)}
-            cy={y(point.observation.values.get(paired.id)!)} r="4.5" fill={color} stroke="#fff" strokeWidth="1"><title>{`${pointLabel(point)} · ${number.format(point.observation.values.get(paired.id)!)}`}</title></circle>)}
+            cy={y(point.observation.values.get(paired.id)!)} r="4.5" fill={color} stroke="#fff" strokeWidth="1"><title>{`${pointLabel(point)} · ${number(point.observation.values.get(paired.id)!)}`}</title></circle>)}
         </g>;
       }
       if (kind === "histogram") return <g key={group.key}>{frequencies[index].map((count, bin) => count > 0 && <rect key={bin}
@@ -278,11 +279,11 @@ function Heatmap({ observations, indicators }: { observations: Observation[]; in
         const range = value === undefined || low === high ? .5 : (value - low) / (high - low);
         return <rect key={indicator.id} x={left + column * cell} y={top + index * height} width={cell - 2} height={height - 2}
           fill={value === undefined ? "#e6e8eb" : `hsl(204 57% ${93 - range * 58}%)`}>
-          <title>{`${row.subject} · ${axisLabel(indicator)} · ${value === undefined ? "indisponível" : number.format(value)}`}</title>
+          <title>{`${row.subject} · ${axisLabel(indicator)} · ${value === undefined ? t("indisponível") : number(value)}`}</title>
         </rect>;
       })}
     </g>)}
-    <text x={left} y={top + rows.length * height + 24} fill="#515860" fontSize="12">Claro → escuro · mínimo a máximo em cada indicador</text>
+    <text x={left} y={top + rows.length * height + 24} fill="#515860" fontSize="12">{t("Claro → escuro · mínimo a máximo em cada indicador")}</text>
   </> };
 }
 
@@ -296,11 +297,11 @@ export function ChartFigure({ type, indicator, second, indicators, observations,
     : type === "grouped" && second ? GroupedPlot({ observations, indicators: [indicator, second], grouping })
     : type === "histogram" || type === "cumulative" || (type === "scatter" || type === "line") && second ? NumericPlot({ groups, kind: type, indicator, second })
     : CategoricalPlot({ groups, kind: type, indicator });
-  const title = type === "heatmap" ? "Resumo por observação"
+  const title = type === "heatmap" ? t("Resumo por observação")
     : (type === "scatter" || type === "line") && second ? `${second.label} × ${indicator.label}` : indicator.label;
   return <svg ref={svgRef} className="charts-figure" data-compact={size.width <= 760} xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby={id}
     viewBox={`0 0 ${size.width} ${size.height}`} width={size.width} height={size.height} fontFamily="Arial, sans-serif" fill="#171923">
-    <title id={id}>{`${title} · ${chartTypes.find(item => item.value === type)?.label}`}</title>
+    <title id={id}>{`${title} · ${t(chartTypes.find(item => item.value === type)?.label ?? "")}`}</title>
     <rect width={size.width} height={size.height} fill="#fff"/>
     <text x={size.left} y="43" fontSize="22" fontWeight="700">{short(title, 65)}</text>
     {elements}

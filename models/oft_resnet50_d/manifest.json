@@ -1,0 +1,29 @@
+{
+  "modelId": "oft_resnet50_d",
+  "modelVersion": "d-2026.12.05",
+  "architecture": "DeepLabCut ResNet-50",
+  "experimental": true,
+  "scientificValidation": "pending",
+  "checkpointSha256": "82a3b492e1f1b7aead590e423f83950fd76dd2b4bcfe1acf652a47432d0ba0d8",
+  "landmarks": ["nose", "head_midpoint", "neck", "mid_back", "tail_base"],
+  "protocols": ["open_field"],
+  "preprocessing": "rgb256-square-context-imagenet-dlc3",
+  "inputSize": 256,
+  "threshold": 0.6,
+  "format": "onnx",
+  "runtimeVersion": "1.24.3",
+  "distribution": "Automatic setup from the certified desktop model pack.",
+  "files": {
+    "pose.onnx": {
+      "sha256": "359eea98a09b85f8ad166bc46be1dfc44bdb8e1a4a21f99bd009cf7cc8be19ab",
+      "sizeBytes": 94357617
+    }
+  },
+  "parity": {
+    "frames": 199,
+    "nativeCpuBackend": "torch_without_mkldnn",
+    "maxOriginalCoordinateDeltaPx": 0.0,
+    "maxScoreDelta": 0.0000022351741790771484,
+    "decisionChanges": 0
+  }
+}

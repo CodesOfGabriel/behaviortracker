@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { Maximize2, Minus, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ReactNode } from "react";
@@ -11,7 +12,7 @@ export function WindowChrome({ children, leading }: { children?: ReactNode; lead
   const appWindow = getCurrentWindow();
   const run = (action: () => Promise<void>) => {
     void action().catch((error) => {
-      console.error("Não foi possível controlar a janela.", error);
+      console.error(t("Não foi possível controlar a janela."), error);
     });
   };
   const toggleSize = async () => {
@@ -24,7 +25,7 @@ export function WindowChrome({ children, leading }: { children?: ReactNode; lead
       <div
         className={`window-chrome ${isMacWindow ? "window-chrome-mac" : "window-chrome-standard"}${children || leading ? " window-chrome-embedded topbar-actions" : ""}`}
         role="toolbar"
-        aria-label="Controles da janela"
+        aria-label={t("Controles da janela")}
       >
         {leading}
         <div
@@ -38,9 +39,9 @@ export function WindowChrome({ children, leading }: { children?: ReactNode; lead
         />
         {children}
         {!isMacWindow && <div className="window-chrome-controls">
-          <button type="button" className="window-close" aria-label="Fechar janela" title="Fechar" onClick={() => run(() => appWindow.close())}><X size={13} /></button>
-          <button type="button" className="window-minimize" aria-label="Minimizar janela" title="Minimizar" onClick={() => run(() => appWindow.minimize())}><Minus size={13} /></button>
-          <button type="button" className="window-maximize" aria-label="Maximizar ou restaurar janela" title="Maximizar ou restaurar" onClick={() => run(toggleSize)}><Maximize2 size={12} /></button>
+          <button type="button" className="window-close" aria-label={t("Fechar janela")} title={t("Fechar")} onClick={() => run(() => appWindow.close())}><X size={13} /></button>
+          <button type="button" className="window-minimize" aria-label={t("Minimizar janela")} title={t("Minimizar")} onClick={() => run(() => appWindow.minimize())}><Minus size={13} /></button>
+          <button type="button" className="window-maximize" aria-label={t("Maximizar ou restaurar janela")} title={t("Maximizar ou restaurar")} onClick={() => run(toggleSize)}><Maximize2 size={12} /></button>
         </div>}
       </div>
       {!isMacWindow && createPortal(resizeDirections.map((direction) => (

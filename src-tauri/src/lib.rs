@@ -8,6 +8,16 @@ mod validation;
 mod video;
 use tauri_plugin_opener::OpenerExt;
 
+fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 #[tauri::command]
 fn open_legal_page(app: tauri::AppHandle, page: String) -> Result<(), String> {
     let url = match page.as_str() {
@@ -50,7 +60,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             colab::recover_interrupted_jobs(&app.handle()).map_err(std::io::Error::other)?;
-            local_tracking::recover(&app.handle()).map_err(std::io::Error::other)?;
+            local_tracking::initialize_queue(&app.handle()).map_err(std::io::Error::other)?;
             local_behavior::recover(&app.handle()).map_err(std::io::Error::other)?;
             Ok(())
         })
@@ -60,6 +70,7 @@ pub fn run() {
             open_colab_home,
             local_tracking::get_local_tracking_result,
             local_tracking::prepare_wistar_lab,
+            local_tracking::prepare_oft_resnet50_d,
             local_behavior::get_behavior_model_status,
             local_behavior::setup_behavior_environment,
             local_behavior::download_behavior_model,
@@ -94,6 +105,7 @@ pub fn run() {
             local_tracking::start_local_wistar,
             local_tracking::get_local_wistar_result,
             local_tracking::list_local_tracking_jobs,
+            local_tracking::list_local_analysis_queue,
             local_tracking::cancel_local_tracking,
             local_tracking::start_local_fst,
             local_tracking::get_local_fst_result,

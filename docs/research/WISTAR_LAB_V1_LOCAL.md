@@ -1,15 +1,15 @@
 # Wistar Lab V1 no processamento local
 
-O **Wistar Lab V1 — Experimental** é um método local opcional para Campo Aberto e Labirinto Radial. Ele usa o DeepLabCut ResNet-50 da variante C congelada. O modo clássico continua como opção inicial. A validação científica em sessões independentes está pendente.
+O **Wistar Lab V1 — Experimental** é um método local opcional para Labirinto Radial. Ele usa o DeepLabCut ResNet-50 da variante C congelada. Em novas análises locais de Campo Aberto, selecione **Máquina local** e clique em **Analisar** para executar o **ResNet-50 D com localizador aprendido**. A fila prepara o ambiente e carrega os pesos certificados do cache ou do pacote de modelos do instalador. A validação científica em sessões independentes está pendente.
 
 O [histórico experimental e evidências](WISTAR_LAB_V1_EVIDENCIAS.md) reúne os testes de recorte, treinamento, pose, hardware e recuperação de orientação, com denominadores e referências científicas.
 
 ## Instalação e execução
 
-1. Em um experimento com vídeo e geometria, selecione **Máquina local**.
+1. Em um experimento de Labirinto Radial com vídeo e geometria, selecione **Máquina local**.
 2. Em **Modelo local**, escolha **OpenCV** ou **Wistar Lab V1 — Experimental** e clique em **Analisar**.
 
-Em Campo Aberto, **Wistar Lab V1 com recuperação de orientação — Experimental** acrescenta uma segunda passagem aos quadros sem sentido definido. Ela usa os mesmos pesos e verifica recortes alternativos no vídeo original. O resultado complementar é gravado em `wistar-orientation-recovery.jsonl`, com eixo do tronco, sentido cabeça–cauda e direção da cabeça em campos distintos. O visualizador identifica as estimativas da segunda passagem. Selecione **Wistar Lab V1 — Experimental** para executar a primeira passagem sozinha.
+Nas execuções anteriores de Campo Aberto com **Wistar Lab V1 com recuperação de orientação — Experimental**, a segunda passagem verificava recortes alternativos do vídeo original em quadros sem sentido definido. O arquivo `wistar-orientation-recovery.jsonl` guarda o eixo do tronco, o sentido cabeça–cauda e a direção da cabeça em campos distintos. O visualizador identifica as estimativas da segunda passagem.
 
 O aplicativo usa o Python 3 disponível no computador para criar o ambiente de inferência local quando necessário. Na primeira execução Wistar, ele instala o ONNX Runtime CPU 1.24.3 e baixa o grafo de aproximadamente 95 MB da release indicada no manifesto. A interface mostra o andamento. A conexão é necessária para a preparação inicial. O aplicativo verifica o tamanho e o SHA-256 antes de ativar o arquivo. Experimentos posteriores reaproveitam o cache verificado e podem rodar offline. O instalador leva apenas o manifesto do modelo. [Release dos pesos](https://github.com/CodesOfGabriel/behaviortracker/releases/tag/models-wistar-lab-v1-c-2026.11.30) · [Manifesto versionado](../../models/wistar_lab_v1/manifest.json) · [Aviso de procedência](../../models/wistar_lab_v1/NOTICE.md).
 
@@ -47,7 +47,7 @@ O skeleton curvilíneo segue o contorno corporal. Pontos neurais aceitos podem a
 
 O cache de inferência identifica vídeo, modelo, quadro e transformação espacial. Durante cancelamento, lotes completos ficam disponíveis para reaproveitamento em nova execução. A publicação do JSONL anatômico é atômica e ocorre após a série completa. A interface mostra cobertura dos quatro pontos e disponibilidade dos níveis de orientação e permite exportar o JSONL.
 
-Para retornar ao modo anterior, selecione **OpenCV** em **Modelo local** e execute a análise. Os resultados anteriores continuam acessíveis no histórico. A variante A congelada fica no acervo experimental para comparação, com sua proveniência original.
+No Labirinto Radial, escolha **OpenCV** em **Modelo local** para usar o detector corporal sozinho. Os resultados anteriores continuam acessíveis no histórico. A variante A congelada fica no acervo experimental para comparação, com sua proveniência original.
 
 ## Verifica??o
 

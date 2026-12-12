@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { ExperimentVideos } from "../results/ExperimentVideos";
 import { Download } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -20,7 +21,7 @@ export function RadialMazeResults({ experimentId }: { experimentId: string }) {
   const [rewardTarget, setRewardTarget] = useState<{ startSec: number; potId?: ArmId } | null>(null);
   const candidate = getExperiment(experimentId);
   const experiment = candidate?.testType === "radial_arm_maze" ? candidate : null;
-  if (!experiment) return <div className="page not-found"><h1>Experimento RAM não encontrado</h1><Button onClick={() => navigate({ name: "dashboard" })}>Voltar</Button></div>;
+  if (!experiment) return <div className="page not-found"><h1>{t("Experimento RAM não encontrado")}</h1><Button onClick={() => navigate({ name: "dashboard" })}>{t("Voltar")}</Button></div>;
   const { geometry, video, visitPolicy } = experiment;
   const exportConfiguration = () => {
     const document = { schemaVersion: experiment.schemaVersion, analysisMethodVersion: experiment.analysisMethodVersion,
@@ -35,11 +36,11 @@ export function RadialMazeResults({ experimentId }: { experimentId: string }) {
     const activeRun = activeAnalysis.summaryRun;
     return <div className="page results-page ram-results">
     <ResultHeader experiment={experiment} onBack={() => navigate({ name: "dashboard" })}
-      description={[experiment.subjectId, experiment.group, ...(view === "summary" ? [] : [video.filename, `Geometria ${geometry.revision}`])].filter(Boolean).join(" · ")} actions={<>
-        <Button variant="secondary" onClick={() => navigate({ name: "edit-ram", experimentId })}>Revisar geometria</Button>
-        <Button variant="secondary" icon={<Download size={16}/>} onClick={exportConfiguration}>Exportar configuração</Button>
+      description={[experiment.subjectId, experiment.group, ...(view === "summary" ? [] : [video.filename, t("Geometria {0}", geometry.revision)])].filter(Boolean).join(" · ")} actions={<>
+        <Button variant="secondary" onClick={() => navigate({ name: "edit-ram", experimentId })}>{t("Revisar geometria")}</Button>
+        <Button variant="secondary" icon={<Download size={16}/>} onClick={exportConfiguration}>{t("Exportar configuração")}</Button>
       </>}/>
-    <ResultTabs id="ram-view" label="Áreas do labirinto radial" value={view} behavior="Recompensas" onChange={next => {
+    <ResultTabs id="ram-view" label={t("Áreas do labirinto radial")} value={view} behavior="Recompensas" onChange={next => {
       if (next === "behavior") setRewardTarget(null);
       setView(next);
     }}/>
@@ -53,8 +54,8 @@ export function RadialMazeResults({ experimentId }: { experimentId: string }) {
           samples={activeRun.trackingSamples}
           initialPot={rewardTarget?.potId} startSec={rewardTarget?.startSec ?? 0} moments={ramRewardReviewData(experiment, activeRun).moments}
           pending={activeRun.rewardPending} assessmentError={activeRun.rewardError ?? (activeRun.rewardAssessment?.status === "unavailable"
-            ? "A observação automática dos potes ficou indisponível nesta execução." : undefined)}/>
-        : <section className="panel results-empty-state"><p>As sugestões de retirada ficam disponíveis após a análise de um vídeo com potes recompensados.</p></section>)}
+            ? t("A observação automática dos potes ficou indisponível nesta execução.") : undefined)}/>
+        : <section className="panel results-empty-state"><p>{t("As sugestões de retirada ficam disponíveis após a análise de um vídeo com potes recompensados.")}</p></section>)}
     </ResultPanel>
     {(["video","trajectory","exports"] as const).map(tab => <ResultPanel key={tab} id="ram-view" view={tab} active={view}>
       {tab==="video" ? view==="video"&&<ExperimentVideos experiment={experiment}/>

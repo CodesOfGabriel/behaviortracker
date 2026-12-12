@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { Point, PoseSample, PoseStatus } from "../types";
 
 export const LAYERED_SKELETON_EDGES: [string,string][] = [
@@ -57,8 +58,8 @@ export function originalPose(sample: PoseSample): PoseSample {
 }
 
 export function poseSourceLabel(sample: PoseSample | undefined) {
-  return sample?.source === "segmented" ? sample.metricReference === "box_center" ? "Caixa segmentada · referência 2D" : "Silhueta segmentada · referência 2D" : sample?.source === "manual" ? "Confirmado manualmente" : sample?.source === "recovered"
-    ? "Recuperado · revisar" : sample?.source === "predicted" ? "Previsão · fora das métricas" : "Detecção original";
+  return sample?.source === "segmented" ? sample.metricReference === "box_center" ? t("Caixa segmentada · referência 2D") : t("Silhueta segmentada · referência 2D") : sample?.source === "manual" ? t("Confirmado manualmente") : sample?.source === "recovered"
+    ? t("Recuperado · revisar") : sample?.source === "predicted" ? t("Previsão · fora das métricas") : t("Detecção original");
 }
 
 export function inferredFps(samples: PoseSample[], fallback: number | null = null) {
@@ -137,10 +138,10 @@ export function drawablePose(sample: PoseSample | undefined): sample is PoseSamp
 }
 
 export function confidenceLabel(sample: PoseSample | undefined) {
-  if (sample?.source === "segmented") return sample.metricReference === "box_center" ? "Caixa" : "Silhueta";
+  if (sample?.source === "segmented") return sample.metricReference === "box_center" ? t("Caixa") : t("Silhueta");
   if (sample?.source === "manual") return "Manual";
-  if (sample?.source === "predicted") return "Previsto";
-  if (sample?.source === "recovered") return "Revisar";
+  if (sample?.source === "predicted") return t("Previsto");
+  if (sample?.source === "recovered") return t("Revisar");
   return sample && sample.status !== "missing" && Number.isFinite(sample.likelihood) && sample.likelihood > 0 && sample.likelihood <= 1
     ? `${Math.round(sample.likelihood * 100)}%` : "—";
 }

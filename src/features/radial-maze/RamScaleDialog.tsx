@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { WISTAR_REFERENCE_LENGTH_CM } from "../../lib/radial-maze/scale";
@@ -26,20 +27,18 @@ export function RamScaleDialog({ experiment, onClose }: { experiment: RadialMaze
   }
 
   return <dialog ref={dialog} className="ram-scale-dialog" aria-labelledby={titleId} onClose={onClose}>
-    <header><h3 id={titleId}>Escala da trajetória</h3></header>
+    <header><h3 id={titleId}>{t("Escala da trajetória")}</h3></header>
     <form onSubmit={save}>
-      <label>Calibração espacial uniforme (pixels por cm)
-        <input type="number" min="0" step="any" value={calibration} onChange={event => setCalibration(event.target.value)}/>
+      <label>{t("Calibração espacial uniforme (pixels por cm)")}<input type="number" min="0" step="any" value={calibration} onChange={event => setCalibration(event.target.value)}/>
       </label>
-      <p>Use uma medida no plano do labirinto. Deixe o campo vazio para usar a estimativa corporal quando disponível.</p>
-      <label>Comprimento corporal de referência do Wistar (cm)
-        <input type="number" min="0" step="any" value={referenceLength} onChange={event => setReferenceLength(event.target.value)}
-          placeholder={WISTAR_REFERENCE_LENGTH_CM.toLocaleString("pt-BR")}/>
+      <p>{t("Use uma medida no plano do labirinto. Deixe o campo vazio para usar a estimativa corporal quando disponível.")}</p>
+      <label>{t("Comprimento corporal de referência do Wistar (cm)")}<input type="number" min="0" step="any" value={referenceLength} onChange={event => setReferenceLength(event.target.value)}
+          placeholder={WISTAR_REFERENCE_LENGTH_CM.toLocaleString(getAppLanguage())}/>
       </label>
-      <p>Use a distância do focinho à base da cauda. O campo vazio aplica a referência padrão de {WISTAR_REFERENCE_LENGTH_CM.toLocaleString("pt-BR")} cm.</p>
+      <p>{t("Use a distância do focinho à base da cauda. O campo vazio aplica a referência padrão de ")}{WISTAR_REFERENCE_LENGTH_CM.toLocaleString(getAppLanguage())} cm.</p>
       <div className="results-actions">
-        <Button type="button" variant="secondary" onClick={() => dialog.current?.close()}>Cancelar</Button>
-        <Button type="submit" disabled={!valid}>Salvar escala</Button>
+        <Button type="button" variant="secondary" onClick={() => dialog.current?.close()}>{t("Cancelar")}</Button>
+        <Button type="submit" disabled={!valid}>{t("Salvar escala")}</Button>
       </div>
     </form>
   </dialog>;

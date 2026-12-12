@@ -43,12 +43,13 @@ def tensor_batches(dataset, batch_size, first_size=None):
 
 
 class PoseGraph(torch.nn.Module):
-    def __init__(self, architecture, model, columns):
+    def __init__(self, architecture, model, columns, *, decoder=None):
         super().__init__()
         self.architecture, self.model, self.columns = architecture, model, columns
+        self.decoder = decoder or architecture
 
     def forward(self, images):
-        poses, _, _ = predict(self.architecture, self.model, self.columns, images, None, None)
+        poses, _, _ = predict(self.decoder, self.model, self.columns, images, None, None)
         return poses
 
 
@@ -61,7 +62,7 @@ class ProbeBatch:
     expected: np.ndarray
 
 
-def measure_parity(batch, actual, threshold):
+def measure_parity(batch, actual, threshold, *, image_bounds_only=False):
     expected = batch.expected
     if actual.shape != expected.shape or not np.isfinite(actual).all() or not np.isfinite(expected).all():
         raise ValueError("Formato ou valores de saída inválidos na comparação ONNX")
@@ -72,12 +73,28 @@ def measure_parity(batch, actual, threshold):
     actual_xy = actual[:, :, :2]*scale + offset
     position_delta = float(np.max(np.abs(expected_xy-actual_xy)))
     accepted_changes = 0
+    accepted_position_delta = 0.
+    rejected_raw_position_differences = 0
     for index, row in enumerate(batch.rows):
         box = dict(zip(("x", "y", "w", "h"), row["cropBox"]), observed=True)
+        if image_bounds_only:
+            width,height = batch.dimensions
+            def accepted(xy, score):
+                return score >= threshold and 0 <= xy[0] < width and 0 <= xy[1] < height
+        else:
+            def accepted(xy, score):
+                return point_usable((*xy,score),box,*batch.dimensions,threshold)
         for a, e, a_score, e_score in zip(actual_xy[index], expected_xy[index], actual[index, :, 2], expected[index, :, 2]):
-            accepted_changes += point_usable((*a, a_score), box, *batch.dimensions, threshold) != point_usable(
-                (*e, e_score), box, *batch.dimensions, threshold)
+            a_accepted, e_accepted = accepted(a,a_score), accepted(e,e_score)
+            accepted_changes += a_accepted != e_accepted
+            delta = float(np.max(np.abs(a-e)))
+            if a_accepted and e_accepted:
+                accepted_position_delta = max(accepted_position_delta, delta)
+            elif not a_accepted and not e_accepted and delta > POSITION_TOLERANCE:
+                rejected_raw_position_differences += 1
     return dict(maxOriginalCoordinateDeltaPx=position_delta, maxScoreDelta=score_delta,
+                maxAcceptedOriginalCoordinateDeltaPx=accepted_position_delta,
+                rejectedRawCoordinateDifferences=rejected_raw_position_differences,
                 thresholdDecisionChanges=threshold_changes, spatialAcceptanceChanges=int(accepted_changes))
 
 
@@ -131,6 +148,28 @@ def prepare_batches(work, datasets, graph, batch_size):
     return graph_path, batches, duration
 
 
+def certify_batches(work, graph_path, batches, runtime_python, runtime_version, threads, threshold,
+                    *, image_bounds_only=False):
+    native_batches = sorted({len(batch.rows) for batch in batches})
+    if len(native_batches) < 2:
+        raise ValueError("Os recortes não permitem testar os dois tamanhos de lote do contrato")
+    runtime = wait_for_ort(runtime_python, work, graph_path, runtime_version, threads)
+    if runtime["batches"] != len(batches):
+        raise ValueError("Os runtimes receberam números diferentes de lotes")
+    metrics = [measure_parity(batch, np.load(work/f"output-{i:05d}.npy", allow_pickle=False), threshold,
+                              image_bounds_only=image_bounds_only) for i,batch in enumerate(batches)]
+    summary = dict(maxOriginalCoordinateDeltaPx=max(item["maxOriginalCoordinateDeltaPx"] for item in metrics),
+                   maxAcceptedOriginalCoordinateDeltaPx=max(item["maxAcceptedOriginalCoordinateDeltaPx"] for item in metrics),
+                   rejectedRawCoordinateDifferences=sum(item["rejectedRawCoordinateDifferences"] for item in metrics),
+                   maxScoreDelta=max(item["maxScoreDelta"] for item in metrics),
+                   thresholdDecisionChanges=sum(item["thresholdDecisionChanges"] for item in metrics),
+                   spatialAcceptanceChanges=sum(item["spatialAcceptanceChanges"] for item in metrics))
+    if (summary["maxOriginalCoordinateDeltaPx"] > POSITION_TOLERANCE or summary["maxScoreDelta"] > SCORE_TOLERANCE
+            or summary["thresholdDecisionChanges"] or summary["spatialAcceptanceChanges"]):
+        raise ValueError(f"Paridade ONNX reprovada: {summary}")
+    return native_batches,runtime,summary
+
+
 def export(args):
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -155,21 +194,8 @@ def export(args):
     with TemporaryDirectory(prefix="oft-onnx-", dir=args.output.parent) as temporary:
         work = Path(temporary)
         graph_path, batches, native_time = prepare_batches(work, datasets, graph, args.batch_size)
-        native_batches = sorted({len(batch.rows) for batch in batches})
-        if len(native_batches) < 2:
-            raise ValueError("Os recortes não permitem testar os dois tamanhos de lote do contrato")
-        runtime = wait_for_ort(args.runtime_python, work, graph_path, runtime_version, args.threads)
-        if runtime["batches"] != len(batches):
-            raise ValueError("Os runtimes receberam números diferentes de lotes")
-        metrics = [measure_parity(batch, np.load(work/f"output-{i:05d}.npy", allow_pickle=False), args.threshold)
-                   for i, batch in enumerate(batches)]
-        summary = dict(maxOriginalCoordinateDeltaPx=max(item["maxOriginalCoordinateDeltaPx"] for item in metrics),
-                       maxScoreDelta=max(item["maxScoreDelta"] for item in metrics),
-                       thresholdDecisionChanges=sum(item["thresholdDecisionChanges"] for item in metrics),
-                       spatialAcceptanceChanges=sum(item["spatialAcceptanceChanges"] for item in metrics))
-        if (summary["maxOriginalCoordinateDeltaPx"] > POSITION_TOLERANCE or summary["maxScoreDelta"] > SCORE_TOLERANCE
-                or summary["thresholdDecisionChanges"] or summary["spatialAcceptanceChanges"]):
-            raise ValueError(f"Paridade ONNX reprovada: {summary}")
+        native_batches,runtime,summary = certify_batches(work,graph_path,batches,args.runtime_python,runtime_version,
+                                                         args.threads,args.threshold)
         bundle = work/"bundle"
         bundle.mkdir()
         model = bundle/"pose.onnx"
@@ -192,7 +218,74 @@ def export(args):
     return summary
 
 
+def export_resnet50(args):
+    from collections import defaultdict
+    from evaluate_oft_resnet50_validation import load_learned_checkpoint
+    from oft_resnet50_learning_curve import check_bundle
+
+    if args.threads < 1 or args.batch_size < 2 or args.output.exists():
+        raise ValueError("Use a new output, at least one thread and a batch size of two or more")
+    bundle_sha = sha256(args.development/"bundle.json")
+    bundle = check_bundle(args.development)
+    comparison = read_json(args.validation_comparison)
+    candidates = {item["method"]:item for item in comparison.get("candidates",[])}
+    if (comparison.get("partition") != "validation" or comparison.get("bundleSha256") != bundle_sha
+            or set(candidates) != {"resnet50","hrnet","wistar"}):
+        raise ValueError("Compare all three models on this validation bundle before selecting an export candidate")
+    torch.set_num_threads(args.threads)
+    model,crop,provenance = load_learned_checkpoint(args.training_run,bundle_sha)
+    if candidates["resnet50"]["model"]["checkpointSha256"] != provenance["checkpointSha256"]:
+        raise ValueError("The exported checkpoint must match the evaluated candidate")
+    graph = PoseGraph("dlc_resnet50",model,tuple(range(len(POINTS))),decoder="hrnet").eval()
+    frames_by_dimensions = defaultdict(list)
+    for sample in bundle["samples"]:
+        if sample["split"] == "validation" and sample["cropBox"]:
+            dims = tuple(sample["dimensions"])
+            frames_by_dimensions[dims].append(sample)
+    datasets = [Dataset(args.development/"bundle.json",dict(dimensions=dims),crop,samples,{})
+                for dims,samples in frames_by_dimensions.items()]
+    if not datasets:
+        raise ValueError("No reference-linked validation crop is available for parity")
+    repo = Path(__file__).resolve().parents[2]
+    runtime_version = read_json(repo/"models/wistar_lab_v1/manifest.json")["runtimeVersion"]
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(prefix="oft-resnet50-onnx-",dir=args.output.parent) as temp:
+        work = Path(temp)
+        graph_path,batches,native_time = prepare_batches(work,datasets,graph,args.batch_size)
+        native_batches,runtime,summary = certify_batches(work,graph_path,batches,args.runtime_python,runtime_version,
+            args.threads,provenance["threshold"],image_bounds_only=True)
+        package = work/"bundle"
+        package.mkdir()
+        graph_path.rename(package/"pose.onnx")
+        shutil.copyfile(args.training_run/"pose-config.yaml",package/"pose-config.yaml")
+        files = {path.name:dict(sha256=sha256(path),sizeBytes=path.stat().st_size) for path in package.iterdir()}
+        write_json(package/"parity.json",dict(schemaVersion=1,status="experimental_parity_verified",
+            architecture="dlc_resnet50",partition="validation",anatomySchema=ANATOMY_SCHEMA,landmarks=list(POINTS),
+            modelInput="float32_nchw_native_dlc_crop",modelOutput="batch_landmark_x_y_score_in_crop_pixels",
+            checkpointSha256=provenance["checkpointSha256"],initializationSha256=provenance["initializationSha256"],
+            validationBundleSha256=bundle_sha,validationComparisonSha256=sha256(args.validation_comparison),
+            files=files,opset=OPSET,batches=native_batches,frames=sum(len(batch.rows) for batch in batches),
+            threshold=provenance["threshold"],threads=args.threads,batchSize=args.batch_size,
+            nativeCpuBackend=("torch_with_mkldnn" if torch.backends.mkldnn.enabled else "torch_without_mkldnn"),
+            coordinateParityScope="all_raw_coordinates",
+            preprocessingRuntime=preprocessing_contract(),onnxruntime=runtime["onnxruntime"],provider=runtime["provider"],
+            nativeForwardSeconds=native_time,onnxForwardSeconds=runtime["forwardSeconds"],
+            onnxPeakResidentBytes=runtime["peakResidentBytes"],maximumAllowedOriginalCoordinateDeltaPx=POSITION_TOLERANCE,
+            maximumAllowedScoreDelta=SCORE_TOLERANCE,**summary))
+        package.rename(args.output)
+    return summary
+
+
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=="resnet50":
+        parser = argparse.ArgumentParser(description="Check experimental ResNet-50 ONNX parity on its validation bundle")
+        for argument in ("development","training-run","validation-comparison","output"):
+            parser.add_argument(f"--{argument}",type=Path,required=True)
+        parser.add_argument("--runtime-python",type=Path,required=True)
+        parser.add_argument("--threads",type=int,default=4)
+        parser.add_argument("--batch-size",type=int,default=4)
+        print(json.dumps(export_resnet50(parser.parse_args(sys.argv[2:])),ensure_ascii=False))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("dataset", "catalog", "splits", "checkpoint", "config", "output", "initial"):
         parser.add_argument(f"--{option}", type=Path, required=option != "initial")

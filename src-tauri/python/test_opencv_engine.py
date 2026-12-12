@@ -277,6 +277,24 @@ class OpenCVTests(unittest.TestCase):
         aligned = align_frame(shifted, matrix, (320, 240))
         self.assertLess(cv2.absdiff(aligned, frame)[40:90, 45:275].mean(), 4.)
 
+    def test_floor_follows_consecutive_shifts_when_part_of_arena_leaves_image(self):
+        from arena_motion import ArenaRegistration
+
+        random = np.random.default_rng(2026)
+        image = cv2.GaussianBlur(random.integers(25,155,(240,320),dtype=np.uint8),(5,5),0)
+        frame = cv2.cvtColor(image,cv2.COLOR_GRAY2BGR)
+        floor = [dict(x=x,y=y) for x,y in ((35,30),(285,30),(285,210),(35,210))]
+        registration = ArenaRegistration(frame,floor,(320,240))
+        registration.estimate(frame)
+        for displacement in range(15,91,15):
+            expected = np.float32([[1,0,displacement],[0,1,0]])
+            shifted = cv2.warpAffine(frame,expected,(320,240))
+            aligned, matrix, _ = registration.apply(shifted,retry=False)
+            self.assertAlmostEqual(registration.step_motion_px,15,delta=.7)
+            np.testing.assert_allclose(np.reshape(matrix,(2,3)),expected,atol=.7)
+        self.assertLess(cv2.absdiff(aligned,frame)[40:200,40:217].mean(),3.)
+        self.assertEqual(int(aligned[:,235:].max()),0)
+
     @unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "FFmpeg necessário")
     def test_open_field_without_any_localization_reports_failure(self):
         ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")

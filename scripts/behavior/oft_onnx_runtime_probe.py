@@ -7,7 +7,6 @@ import sys
 from time import perf_counter
 
 import numpy as np
-import onnxruntime as ort
 
 
 def peak_resident_bytes():
@@ -36,6 +35,8 @@ def peak_resident_bytes():
 
 
 def run(model, work, runtime_version, threads):
+    import onnxruntime as ort
+
     if ort.__version__ != runtime_version:
         raise ValueError(f"Runtime do aplicativo esperado {runtime_version}, encontrado {ort.__version__}")
     config = ort.SessionOptions()

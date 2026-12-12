@@ -90,7 +90,7 @@ test("Resultado parcial identifica o movimento da câmera e a interrupção no h
   await expect(card.locator(".badge")).toHaveText("Movimento da câmera");
   await card.click();
   const summary = page.getByRole("tabpanel", { name: "Resumo", exact: true });
-  await expect(summary.getByRole("status").filter({ hasText: "5.146 quadros incertos" })).toBeVisible();
+  await expect(summary.getByRole("status").filter({ hasText: "5.146 quadros, que ficaram fora das métricas" })).toBeVisible();
   await page.getByRole("tab", { name: "Análise", exact: true }).click();
   const workflow = page.getByRole("region", { name: "Etapas do processamento" });
   await expect(workflow.locator(".workflow-status")).toHaveText("Movimento da câmera");
@@ -225,17 +225,18 @@ test("o vídeo do Labirinto Radial mantém a camada de rastreamento montada ao r
   await expect(page.getByText("Eventos e métricas experimentais", { exact: true })).toHaveCount(0);
   const player = page.locator(".ram-review-video");
   const video = player.locator("video");
-  const box = player.locator('svg rect[stroke-width="4"]');
+  const layerSelector = 'svg[aria-label="Caixa corporal e trajetória no frame atual"]';
+  const box = player.locator(layerSelector).locator('rect[stroke-width="4"]');
   await video.scrollIntoViewIfNeeded();
   await expect.poll(() => video.evaluate(node => (node as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1);
   // A metadata-only preload may not decode the first paused frame in WebKit.
   await video.evaluate(node => { (node as HTMLVideoElement).currentTime = .24; });
   await expect(box).toHaveCount(1);
 
-  const observed = await video.evaluate(async node => {
+  const observed = await video.evaluate(async (node, selector) => {
     const video = node as HTMLVideoElement;
     const stage = video.parentElement!;
-    const layer = stage.querySelector("svg");
+    const layer = stage.querySelector(selector);
     const removed: string[] = [];
     const observer = new MutationObserver(records => {
       for (const record of records) for (const removedNode of record.removedNodes) removed.push(removedNode.nodeName);
@@ -251,12 +252,12 @@ test("o vídeo do Labirinto Radial mantém a camada de rastreamento montada ao r
     await video.play();
     await end;
     observer.disconnect();
-    return { removed, sameVideo: stage.querySelector("video") === video, sameLayer: stage.querySelector("svg") === layer };
-  });
+    return { removed, sameVideo: stage.querySelector("video") === video, sameLayer: stage.querySelector(selector) === layer };
+  }, layerSelector);
   expect(observed).toEqual({ removed: [], sameVideo: true, sameLayer: true });
 
   await video.evaluate(video => { (video as HTMLVideoElement).currentTime = .8; });
-  await expect(player.locator("svg")).toHaveCount(1);
+  await expect(player.locator(layerSelector)).toHaveCount(1);
   await expect(box).toHaveCount(0);
   await video.evaluate(video => { (video as HTMLVideoElement).currentTime = .84; });
   await expect(box).toHaveAttribute("x", "290.5");

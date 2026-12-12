@@ -287,6 +287,51 @@ class LifecycleTests(unittest.TestCase):
 
 
 
+class SavedRearingTests(unittest.TestCase):
+    def test_uses_only_observed_raw_pose_and_does_not_cross_intervention(self):
+        from behavior.cached_rearing import extract_cached
+        from behavior.open_field import sha256
+        from behavior.event_decoder import score_episodes
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root/'source.mov'
+            source.write_bytes(b'No video decoder should read this fixture')
+            contour = [dict(x=x, y=y) for x, y in ((100,100),(160,100),(160,120),(100,120))]
+            times = [i/20 for i in range(45)]
+            rows = [dict(sample(), frameIndex=i, timestampSec=t, contour=contour) for i,t in enumerate(times)]
+            rows[15]['reason'] = 'researcher_intervention_pending'
+            rows[35]['reason'] = 'researcher_intervention'
+            digest = '1'*64
+            landmark = lambda x, y: dict(state='observed', point=dict(x=x,y=y))
+            poses = [dict(frameIndex=i,timestampSec=t,modelId='oft_resnet50_d',modelSha256=digest,
+                          landmarks=dict(nose=landmark(100,110),tail_base=landmark(160,110))) for i,t in enumerate(times)]
+            poses[1]['landmarks']['nose'] = dict(state='unknown',raw=dict(x=100,y=110))
+            samples, pose = root/'samples.jsonl', root/'wistar-lab.jsonl'
+            def put(path, data):
+                path.write_text(''.join(json.dumps(row)+'\n' for row in data),encoding='utf-8')
+            put(samples,rows)
+            put(pose,poses)
+            request = dict(video=str(source),videoSha256=sha256(source),config=dict(protocol='open_field'),
+                           samples=str(samples),pose=str(pose),ffprobe='unused')
+            with patch('behavior.open_field.video_duration', return_value=(2.25,'mock_clock')):
+                features, _, metadata = extract_cached(request,None,digest)
+                self.assertAlmostEqual(features[0]['values']['nose_tail_+0ms'],1.)
+                self.assertNotIn('nose_tail_+0ms',features[1]['values'])
+                self.assertNotIn('nose_tail_+250ms',features[14]['values'])
+                self.assertEqual(features[15]['observation'],'UNOBSERVED')
+                self.assertTrue(all(row['observation']=='UNOBSERVED' for row in features[35:]))
+                self.assertEqual(metadata['poseFeatureFrameCount'],33)
+                scores=np.repeat([[.99,.99]],len(features),axis=0)
+                _,events=score_episodes(features,scores,dict(DECODER,maximumUnobservedGapSec=0.))
+                self.assertEqual(len(events),2)
+                self.assertTrue(all(event['behavior']=='REARING_UNSPECIFIED' for event in events))
+                poses[0]['timestampSec']=.01
+                put(pose,poses)
+                with self.assertRaisesRegex(ValueError,'frame/PTS'):
+                    extract_cached(request,None,digest)
+
+
 class ModelIntegrityTests(unittest.TestCase):
     def bundle(self,root):
         import hashlib

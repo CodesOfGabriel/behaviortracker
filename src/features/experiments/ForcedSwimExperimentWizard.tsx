@@ -1,3 +1,5 @@
+import { t } from "../../i18n";
+import { videoPreparationMessage } from "../colab/analysis";
 import { useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, FileVideo2, Info, LoaderCircle, UploadCloud } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -43,7 +45,7 @@ function RoiEditor({ frame, width, height, tanks, activeIndex, onChange, onCompl
     const state=drag.current;drag.current=null;
     const roi=rectangle(state,point(event));onChange(state.index,roi);onComplete(state.index,roi);
   };
-  return <svg className="fst-roi-editor" style={{maxWidth: Math.round(650*width/height)}} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={() => { drag.current = null; }} role="img" aria-label="Arraste no frame para delimitar o cilindro selecionado">
+  return <svg className="fst-roi-editor" style={{maxWidth: Math.round(650*width/height)}} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={() => { drag.current = null; }} role="img" aria-label={t("Arraste no frame para delimitar o cilindro selecionado")}>
     {frame && <image href={frame} width={width} height={height} preserveAspectRatio="none" />}
     {tanks.map((tank,i) => tank.roiPx.width>0&&tank.roiPx.height>0 && <g key={tank.tankId} pointerEvents="none">
       <rect x={tank.roiPx.x} y={tank.roiPx.y} width={tank.roiPx.width} height={tank.roiPx.height} fill={i ? "#cb9b49" : "#36b7a8"} fillOpacity=".13" stroke={i ? "#e9b85c" : "#51ddce"} strokeWidth={Math.max(2,width/500)} />
@@ -64,13 +66,13 @@ export function ForcedSwimExperimentWizard({ onBack, onComplete = () => {} }: { 
   const [tanks,setTanks] = useState<TankConfig[]>([]);
   const [loading,setLoading] = useState(false); const [message,setMessage] = useState(""); const [error,setError] = useState("");
   const [frameSec,setFrameSec] = useState(0); const fileRef = useRef<HTMLInputElement>(null);
-  const titleError = !title.trim() ? "Informe o nome do experimento." : null;
-  const subjectError = !subjects.length ? "Selecione a quantidade de animais." : subjects.some(s => !s.trim()) ? "Informe o ID científico de cada animal." : new Set(subjects.map(s => s.trim())).size !== subjects.length ? "Os IDs científicos precisam ser diferentes." : null;
+  const titleError = !title.trim() ? t("Informe o nome do experimento.") : null;
+  const subjectError = !subjects.length ? t("Selecione a quantidade de animais.") : subjects.some(s => !s.trim()) ? t("Informe o ID científico de cada animal.") : new Set(subjects.map(s => s.trim())).size !== subjects.length ? t("Os IDs científicos precisam ser diferentes.") : null;
   const tankError = video && subjects.length ? validateTanks(tanks,video.width,video.height)
     || (video.preparation ? (() => { const geometry=preparedGeometry(video,video.preparation);
       return validateTanks(scaleTanksToUpload(tanks,video,video.preparation),geometry.width,geometry.height)
-        ? "Os cilindros precisam continuar válidos na resolução do vídeo enviado. Marque regiões maiores." : null; })() : null)
-    : "Selecione a quantidade de animais.";
+        ? t("Os cilindros precisam continuar válidos na resolução do vídeo enviado. Marque regiões maiores.") : null; })() : null)
+    : t("Selecione a quantidade de animais.");
   const chooseCount = (count: number) => {
     if (subjects.length === count) return;
     const next = Array.from({length:count},(_,i)=>subjects[i]??"");
@@ -84,7 +86,7 @@ export function ForcedSwimExperimentWizard({ onBack, onComplete = () => {} }: { 
   };
   const changeVideo = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; if (!file || loading) return;
-    setLoading(true);setError("");setMessage("Lendo vídeo e capturando frame original…");
+    setLoading(true);setError("");setMessage(t("Lendo vídeo e capturando frame original…"));
     const url = URL.createObjectURL(file);
     try {
       const element = await openVideo(url);
@@ -95,7 +97,7 @@ export function ForcedSwimExperimentWizard({ onBack, onComplete = () => {} }: { 
       if (asset.objectUrl) URL.revokeObjectURL(asset.objectUrl);
       setVideo(metadata);setAsset({objectUrl:url,file,frameDataUrl:captured.frameDataUrl,thumbnailDataUrl:captured.thumbnailDataUrl,frameTimeSec:captured.timeSec});
       setFrameSec(captured.timeSec);setTanks(initialTanks(subjects.map(s=>s.trim())));
-      setMessage("Vídeo pronto para delimitar os cilindros. A preparação começa ao iniciar a análise no Colab.");
+      setMessage(t("Vídeo pronto para delimitar os cilindros. A preparação começa ao iniciar a análise no Colab."));
     } catch (reason) { URL.revokeObjectURL(url);setError(String(reason)); }
     finally { setLoading(false);event.target.value=""; }
   };
@@ -116,24 +118,24 @@ export function ForcedSwimExperimentWizard({ onBack, onComplete = () => {} }: { 
     saveExperiment(experiment,asset);onComplete();navigate({name:"results",experimentId:id});
   };
   return <div className="page wizard-page fst-wizard">
-    <button className="back-link" onClick={() => step ? setStep(step-1) : onBack()}><ArrowLeft size={16} /> {step ? "Voltar à etapa anterior" : "Alterar protocolo"}</button>
-    <section className="page-heading wizard-heading"><div><div className="eyebrow">Novo experimento · Nado Forçado</div><h1>Configurar Nado Forçado</h1><p>Um vídeo, um ou dois sujeitos e uma região fixa por cilindro.</p></div><Badge tone="info">Rascunho local</Badge></section>
-    <ol className="wizard-steps">{steps.map((s,i)=><li key={s} className={i===step?"active":i<step?"done":""}><span>{i+1}</span>{s}</li>)}</ol>
-    {step===0 && <section className="wizard-section fst-form"><h2>Experimento</h2><label>Nome do experimento<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Ex.: FST grupo controle" /></label><label>Grupo experimental<input value={group} onChange={e=>setGroup(e.target.value)} /></label><label>Observações<textarea value={notes} onChange={e=>setNotes(e.target.value)} /></label>
+    <button className="back-link" onClick={() => step ? setStep(step-1) : onBack()}><ArrowLeft size={16} /> {step ? t("Voltar à etapa anterior") : t("Alterar protocolo")}</button>
+    <section className="page-heading wizard-heading"><div><div className="eyebrow">{t("Novo experimento · Nado Forçado")}</div><h1>{t("Configurar Nado Forçado")}</h1><p>{t("Um vídeo, um ou dois sujeitos e uma região fixa por cilindro.")}</p></div><Badge tone="info">{t("Rascunho local")}</Badge></section>
+    <ol className="wizard-steps">{steps.map((s,i)=><li key={s} className={i===step?"active":i<step?"done":""}><span>{i+1}</span>{t(s)}</li>)}</ol>
+    {step===0 && <section className="wizard-section fst-form"><h2>{t("Experimento")}</h2><label>{t("Nome do experimento")}<input value={title} onChange={e=>setTitle(e.target.value)} placeholder={t("Ex.: FST grupo controle")} /></label><label>{t("Grupo experimental")}<input value={group} onChange={e=>setGroup(e.target.value)} /></label><label>{t("Observações")}<textarea value={notes} onChange={e=>setNotes(e.target.value)} /></label>
       {titleError && <p className="validation-box invalid"><Info size={16}/>{titleError}</p>}</section>}
-    {step===1 && <section className="wizard-section"><h2>Vídeo original</h2><input ref={fileRef} type="file" accept="video/*" className="sr-only" onChange={changeVideo}/><Button icon={<UploadCloud size={17}/>} disabled={loading} onClick={()=>fileRef.current?.click()}>{video?"Substituir vídeo":"Selecionar vídeo"}</Button>
-      {video&&<div className="fst-video-info"><FileVideo2 size={22}/><div><strong>{video.filename}</strong><p>{video.width} × {video.height} px · {formatDuration(video.durationSec)} · {video.fps?`${video.fps.toFixed(2)} FPS · `:"FPS verificado na execução · "}{formatBytes(video.sizeBytes)}</p></div></div>}
-      {video?.preparation&&<p className="video-preparation-note">{video.preparation.message} · Envio: {formatBytes(video.preparation.uploadBytes)}.</p>}
+    {step===1 && <section className="wizard-section"><h2>{t("Vídeo original")}</h2><input ref={fileRef} type="file" accept="video/*" className="sr-only" onChange={changeVideo}/><Button icon={<UploadCloud size={17}/>} disabled={loading} onClick={()=>fileRef.current?.click()}>{video?t("Substituir vídeo"):t("Selecionar vídeo")}</Button>
+      {video&&<div className="fst-video-info"><FileVideo2 size={22}/><div><strong>{video.filename}</strong><p>{video.width} × {video.height} px · {formatDuration(video.durationSec)} · {video.fps?`${video.fps.toFixed(2)} FPS · `:t("FPS verificado na execução · ")}{formatBytes(video.sizeBytes)}</p></div></div>}
+      {video?.preparation&&<p className="video-preparation-note">{videoPreparationMessage(video.preparation.message)}{t(" · Envio: ")}{formatBytes(video.preparation.uploadBytes)}.</p>}
       {asset.objectUrl&&<video className="fst-preview-video" controls src={asset.objectUrl}/>}
       {loading&&message?<div className="video-preparation-note" role="status" aria-live="polite"><LoaderCircle size={18} className="video-preparation-spinner" aria-hidden="true"/><span>{message}</span></div>:message&&<p role="status">{message}</p>}</section>}
-    {step===2&&video&&<section className="wizard-section"><h2>Cilindros e animais</h2><p>Selecione a quantidade de animais neste vídeo. Para marcar cada cilindro, clique em um canto do frame e arraste até o canto oposto, incluindo a abertura e o fundo.</p>
-      <div className="fst-count" role="group" aria-label="Quantidade de animais"><span>Quantidade de animais</span>{[1,2].map(count=><button type="button" key={count} className={subjects.length===count?"active":""} aria-pressed={subjects.length===count} onClick={()=>chooseCount(count)}>{count} {count===1?"animal":"animais"}</button>)}</div>
-      {subjects.length>0&&<><div className="fst-animal-list">{subjects.map((subject,i)=><div className="fst-animal-item" key={i}><label>Animal {i+1} · ID científico<input value={subject} onChange={e=>updateSubject(i,e.target.value)} placeholder="Identificação do animal" /></label><button type="button" className={activeTank===i?"active":""} aria-pressed={activeTank===i} onClick={()=>setActiveTank(i)}>{tanks[i]?.roiPx.width&&tanks[i]?.roiPx.height?"Redesenhar cilindro":"Marcar cilindro"}</button></div>)}</div>
+    {step===2&&video&&<section className="wizard-section"><h2>{t("Cilindros e animais")}</h2><p>{t("Selecione a quantidade de animais neste vídeo. Para marcar cada cilindro, clique em um canto do frame e arraste até o canto oposto, incluindo a abertura e o fundo.")}</p>
+      <div className="fst-count" role="group" aria-label={t("Quantidade de animais")}><span>{t("Quantidade de animais")}</span>{[1,2].map(count=><button type="button" key={count} className={subjects.length===count?"active":""} aria-pressed={subjects.length===count} onClick={()=>chooseCount(count)}>{count} {count===1?"animal":"animais"}</button>)}</div>
+      {subjects.length>0&&<><div className="fst-animal-list">{subjects.map((subject,i)=><div className="fst-animal-item" key={i}><label>Animal {i+1}{t(" · ID científico")}<input value={subject} onChange={e=>updateSubject(i,e.target.value)} placeholder={t("Identificação do animal")} /></label><button type="button" className={activeTank===i?"active":""} aria-pressed={activeTank===i} onClick={()=>setActiveTank(i)}>{tanks[i]?.roiPx.width&&tanks[i]?.roiPx.height?t("Redesenhar cilindro"):t("Marcar cilindro")}</button></div>)}</div>
       <RoiEditor frame={asset.frameDataUrl} width={video.width} height={video.height} tanks={tanks} activeIndex={activeTank} onChange={(index,roi)=>setTanks(current=>current.map((t,i)=>i===index?{...t,roiPx:roi}:t))} onComplete={(index,roi)=>{setTanks(current=>current.map((t,i)=>i===index?{...t,revision:t.revision+1}:t));if(roi.width>=80&&roi.height>=video.height*.55&&tanks[index+1]&&!tanks[index+1].roiPx.width)setActiveTank(index+1);}}/></>}
-      <div className="fst-frame-control"><label>Frame de referência · segundos<input type="number" min="0" max={video.durationSec} step="0.1" value={frameSec} onChange={e=>setFrameSec(Number(e.target.value))}/></label><Button variant="secondary" disabled={loading} onClick={()=>void captureFrame()}>Capturar frame</Button></div>
-      <div className={tankError||subjectError?"validation-box invalid":"validation-box valid"}>{subjectError||tankError||"Cilindros marcados dentro do vídeo e sem sobreposição."}</div></section>}
-    {step===3&&video&&<section className="wizard-section"><h2>Revisão</h2><div className="fst-review"><div><span>Vídeo</span><strong>{video.filename}</strong><small>{video.width} × {video.height} · {formatDuration(video.durationSec)}</small></div><div><span>Modelo</span><strong>SuperAnimal Quadruped · HRNet-w32</strong><small>39 pontos · detector Faster R-CNN desativado</small></div>{tanks.map(t=><div key={t.tankId}><span>{t.animalId} · {t.subjectId}</span><strong>{t.tankId}</strong><small>{Object.values(t.roiPx).join(" × ")} px · ROI fixa</small></div>)}</div><p>Atividade visual será exibida como indicador. A classificação comportamental automática permanece NOT_CLASSIFIED.</p></section>}
+      <div className="fst-frame-control"><label>{t("Frame de referência · segundos")}<input type="number" min="0" max={video.durationSec} step="0.1" value={frameSec} onChange={e=>setFrameSec(Number(e.target.value))}/></label><Button variant="secondary" disabled={loading} onClick={()=>void captureFrame()}>{t("Capturar frame")}</Button></div>
+      <div className={tankError||subjectError?"validation-box invalid":"validation-box valid"}>{subjectError||tankError||t("Cilindros marcados dentro do vídeo e sem sobreposição.")}</div></section>}
+    {step===3&&video&&<section className="wizard-section"><h2>{t("Revisão")}</h2><div className="fst-review"><div><span>{t("Vídeo")}</span><strong>{video.filename}</strong><small>{video.width} × {video.height} · {formatDuration(video.durationSec)}</small></div><div><span>{t("Modelo")}</span><strong>SuperAnimal Quadruped · HRNet-w32</strong><small>{t("39 pontos · detector Faster R-CNN desativado")}</small></div>{tanks.map(tank=><div key={tank.tankId}><span>{tank.animalId} · {tank.subjectId}</span><strong>{tank.tankId}</strong><small>{Object.values(tank.roiPx).join(" × ")}{t(" px · ROI fixa")}</small></div>)}</div><p>{t("Atividade visual será exibida como indicador. A classificação comportamental automática permanece NOT_CLASSIFIED.")}</p></section>}
     {error&&<div className="validation-box invalid" role="alert"><Info size={16}/>{error}</div>}
-    <div className="wizard-footer">{step<3?<Button disabled={loading||Boolean(step===0?titleError:step===1?!video:subjectError||tankError)} onClick={()=>setStep(step+1)} icon={<ArrowRight size={17}/>}>Continuar</Button>:<Button disabled={Boolean(subjectError||tankError)} onClick={create} icon={<Check size={17}/>}>Criar e abrir análise FST</Button>}</div>
+    <div className="wizard-footer">{step<3?<Button disabled={loading||Boolean(step===0?titleError:step===1?!video:subjectError||tankError)} onClick={()=>setStep(step+1)} icon={<ArrowRight size={17}/>}>{t("Continuar")}</Button>:<Button disabled={Boolean(subjectError||tankError)} onClick={create} icon={<Check size={17}/>}>{t("Criar e abrir análise FST")}</Button>}</div>
   </div>;
 }

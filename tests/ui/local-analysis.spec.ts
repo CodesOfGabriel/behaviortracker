@@ -1,4 +1,4 @@
-import { test, expect, openExperiment } from "./desktop";
+import { test, expect, openExperiment, prepareDesktop } from "./desktop";
 
 test("the running analysis fits in the minimum desktop window without scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 980, height: 620 });
@@ -125,11 +125,13 @@ for (const viewport of [{ width: 980, height: 620 }, { width: 1440, height: 900 
     const starts = () => page.evaluate(() => window.__desktopTest.calls.filter(c => c.command === "start_local_tracking"));
 
     await expect(history).not.toHaveAttribute("open", "");
+    await expect(page.getByRole("combobox", { name: "Modelo local" })).toHaveCount(0);
     expect(await starts()).toHaveLength(0);
     await analyze.click();
     await expect.poll(starts).toHaveLength(1);
     expect((await starts())[0].args).toMatchObject({ experimentId: "ui-open-field", uploadId: "original-01", optimizeVideo: false,
-      expectedVideoSha256: "a".repeat(64), config: { protocol: "open_field", strategy: "classical_roi_v1", maxWidth: 640, useOpenCL: false, referenceApproved: false } });
+      expectedVideoSha256: "a".repeat(64), config: { protocol: "open_field", strategy: "classical_roi_v1", maxWidth: 640, useOpenCL: false,
+        referenceApproved: false, anatomyMode: "oft_resnet50_d", poseCropSource: "learned_landmark_region_v1" } });
     await expect(page.locator("dialog:modal")).toHaveCount(0);
     await expect(analyze).toBeDisabled();
     await expect(page.getByRole("switch")).toBeDisabled();
@@ -171,6 +173,68 @@ test("active jobs disable starting and changing the processing engine", async ({
   await expect(page.getByRole("tab", { name: "Resumo", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
+test("local jobs queue across experiments, cancel in place, and recover after reload", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await prepareDesktop(page, "local-queue");
+  await page.goto("/");
+  await expect(page.locator("#startup-splash")).toHaveCount(0);
+  const queue = page.getByRole("region", { name: "Fila de análises locais" });
+  const dashboard = page.getByRole("button", { name: "Visão geral", exact: true });
+
+  async function open(title: string) {
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    if (!await heading.isVisible()) await page.getByRole("button", { name: "Próxima página" }).click();
+    await heading.click();
+    await page.getByRole("tab", { name: "Análise", exact: true }).click();
+    const engine = page.getByRole("switch");
+    if (!await engine.isChecked()) await engine.press("Space");
+  }
+  const analyse = () => page.getByRole("button", { name: "Analisar", exact: true }).click();
+
+  await open("Campo aberto de teste");
+  await analyse();
+  await expect.poll(() => page.evaluate(() => window.__desktopTest.calls.find(call =>
+    call.command === "start_local_tracking")?.args.config)).toMatchObject({
+    anatomyMode: "oft_resnet50_d", poseCropSource: "learned_landmark_region_v1",
+  });
+  await dashboard.click();
+  await open("Campo aberto B");
+  await analyse();
+  await expect(page.getByRole("heading", { name: "Análise na fila" })).toBeVisible();
+  await expect(page.getByLabel(/Tempo na fila:/)).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Áreas dos resultados de Campo Aberto" });
+  const resultTabs = tabs.getByRole("tab", { name: /^(Vídeo|Rearing|Trajetória|Detalhes|Arquivos)$/ });
+  await expect(resultTabs.and(page.locator(":disabled"))).toHaveCount(5);
+  await dashboard.click();
+  await open("Campo aberto C");
+  await analyse();
+  await dashboard.click();
+  await expect(queue.getByRole("listitem").nth(0)).toContainText("Campo aberto de teste");
+  await expect(queue.getByRole("listitem").nth(1)).toContainText("Na fila · posição 1");
+  await expect(queue.getByRole("listitem").nth(2)).toContainText("Na fila · posição 2");
+  await queue.getByRole("button", { name: "Cancelar análise de Campo aberto C" }).click();
+  await expect(queue.getByRole("listitem")).toHaveCount(2);
+
+  await page.reload();
+  await expect(page.locator("#startup-splash")).toHaveCount(0);
+  await expect(queue.getByRole("listitem")).toHaveCount(1);
+  await expect(queue.getByRole("listitem")).toContainText("Campo aberto B");
+  await expect(queue.getByRole("listitem")).toContainText("Em andamento");
+  await open("Campo aberto B");
+  await expect(resultTabs.and(page.locator(":disabled"))).toHaveCount(5);
+  await page.evaluate(() => window.__desktopTest.finishLocalJob?.("queue-2", "succeeded"));
+  await expect(resultTabs.and(page.locator(":enabled"))).toHaveCount(5);
+  await tabs.getByRole("tab", { name: "Detalhes", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Detalhes", exact: true })).toBeVisible();
+  await dashboard.click();
+  await expect(queue).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => {
+    const entries = JSON.parse(localStorage.getItem("behavetracker.experiments.v1") ?? "[]");
+    return Object.fromEntries(entries.map((entry: { id: string; trackingSelection?: { jobId: string } }) =>
+      [entry.id, entry.trackingSelection?.jobId ?? null]));
+  })).toEqual({ "ui-open-field": "tracking-01", "oft-B": "queue-2", "oft-C": null });
+});
+
 test("cancelling an active job lets the user start a new analysis", async ({ page }) => {
   await openExperiment(page, "running");
   await page.getByText("Configuração e histórico de execuções", { exact: true }).click();
@@ -192,15 +256,17 @@ test("a cancellation failure is visible and cannot falsely unlock a still-runnin
   await expect(page.getByRole("tab", { name: "Resumo", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
-test("choosing the local engine waits for the analysis action", async ({ page }) => {
+test("Analyze uses the selected engine and local mode needs no model selection", async ({ page }) => {
   await openExperiment(page);
   await page.locator(".analysis-engine-switch").click();
   await expect(page.getByRole("switch")).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "Analisar", exact: true })).toBeEnabled();
+  const analyze = page.getByRole("button", { name: "Analisar", exact: true });
+  await analyze.click();
+  await expect(page.locator(".workflow-current-error")).toContainText("Nenhum runtime GPU elegível está disponível.");
   await page.getByRole("switch").press("Space");
   await expect(page.getByRole("switch")).toBeChecked();
   const starts = () => page.evaluate(() => window.__desktopTest.calls.filter(c => c.command === "start_local_tracking"));
   expect(await starts()).toHaveLength(0);
-  await page.getByRole("button", { name: "Analisar", exact: true }).click();
+  await analyze.click();
   await expect.poll(starts).toHaveLength(1);
 });

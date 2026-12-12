@@ -55,6 +55,161 @@ python scripts/behavior/build_oft_pose_dataset.py \
 
 **Exportar JSON** continua disponível por gravação. Passe cada arquivo individual com `--reference` se trabalhar nesse formato. O modo padrão exporta treino e validação, identifica a partição de cada imagem e registra a origem do rótulo, o PTS e o hash da imagem. Pontos oclusos, fora do quadro, incertos ou sem anotação permanecem sem coordenadas. Para o teste final, use `--partition test` em outro diretório com `oft-referencias-test.json`. O exportador verifica o SHA-256 do original e o PTS usado na extração.
 
+### Revisão offline e estudo controlado de pose em Campo Aberto
+
+`scripts/behavior/consolidate_oft_review.py` verifica a exportação offline,
+o HTML original, o plano amostral, o catálogo e os bytes dos vídeos. O
+manifesto de entrada registra os hashes dos artefatos. A tabela de visibilidade
+inclui os pontos ausentes e a tabela de pose contém as coordenadas visíveis.
+Preencha `metadata/review_confirmation.csv` com o registro do laboratório.
+Use evidência de uso anterior para excluir gravações ou grupos relacionados
+da seleção independente.
+
+`scripts/behavior/oft_blind_qc.py build` gera um HTML autônomo para o segundo
+observador e uma chave para o custodiante. Entregue ao observador somente o
+HTML da revisão cega. Peça os cinco estados anatômicos e uma caixa desenhada
+ao arrastar sobre o corpo visível. O comando `score` reúne erros quando ambos veem o
+ponto, discordâncias de visibilidade e caixas válidas. Compare os estratos
+aleatório e de dificuldade elevada e registre a decisão do laboratório sobre
+as definições anatômicas. A imagem pode revelar características do animal ou
+da arena a um observador familiarizado com as gravações.
+
+`scripts/behavior/oft_adjudication.py build` reúne somente os quadros com
+discordâncias ou pontos pendentes. O laboratório pode adotar uma das marcas,
+ajustar a posição ou escolher um estado sem coordenadas. O relatório de
+referência humana informa PCK a 5, 10 e 20 pixels entre os observadores,
+incluindo as ausências do segundo observador no denominador de pontos
+visíveis ao primeiro. O comando `finalize` exige todas as decisões da fila,
+confere os hashes dos insumos e publica uma nova revisão. As duas marcações
+originais ficam arquivadas no acervo privado. O meio do dorso é medido a meio
+percurso da linha dorsal projetada da nuca à base da cauda.
+
+O custodiante usa `scripts/behavior/freeze_oft_review_study.py` após receber
+as identidades confirmadas, o relatório de concordância, a revisão final e
+um JSON de adjudicação com `reviewedBy`, `definitionReview`,
+`qcReportSha256` e `finalReviewSha256`. Os índices amostrais são preservados.
+O congelamento liga animal, sessão, origem e SHA-256. Se as gravações com
+histórico desconhecido impedirem um teste interno independente, use
+`--external-test` para congelar treino e validação. O teste fica pendente
+para uma coorte externa e os resultados são de desenvolvimento.
+
+Para o estudo exploratório, `--provisional-split` usa as identidades e a
+divisão de desenvolvimento aprovadas. O manifesto registra o quadro sem
+rótulos que foi excluído e os pontos mascarados por ausência, por
+discordância de visibilidade ou por diferença acima de 20 pixels no meio
+do dorso. Coordenadas incertas ficam nulas e não entram na perda nem na
+localização de referência. A data compartilhada de aquisição fica no
+catálogo. Cada animal e sessão aparecem em uma única partição. As duas
+marcações originais permanecem arquivadas.
+
+A custódia da revisão
+integral e do teste requer um diretório acessível só ao custodiante. Entregue
+ao desenvolvimento exclusivamente a saída `pack` de
+`scripts/behavior/oft_resnet50_learning_curve.py`. O empacotador recebe o
+estudo congelado, os originais, o FFmpeg, o YAML de pré-processamento e uma
+execução local por vídeo de treino e validação, ou um cache produzido por
+`scripts/behavior/prepare_oft_detector_crops.py` quando não houver
+rastreios OpenCV comparáveis. Use a mesma fonte de caixas para o pacote
+inteiro. Para gerar o arquivo de envio, passe `--zip --output
+OFT-Colab-desenvolvimento.zip`. O empacotador inclui apenas PNGs,
+coordenadas e recortes dessas duas partições e confere a integridade do ZIP.
+
+Se for necessário avaliar o detector com a área calibrada, use
+`scripts/behavior/prepare_oft_arena_crops.py` com as referências de piso e
+borda de cada gravação e o pacote nativo congelado. O comando usa o
+registro de câmera, a máscara e o filtro de centro existentes no app.
+O registro acompanha pontos do piso entre quadros sucessivos e volta à
+referência da calibração para manter a geometria estável. Quando parte da
+arena sai da imagem, a detecção usa a interseção da arena rastreada com
+o quadro. Ausência de registro confiável ou da arena visível é registrada
+como recorte indisponível. Em máquinas com memória suficiente,
+é possível distribuir as gravações em grupos com `--shards N` e `--shard I`
+(índice iniciado em zero). Use `--seal` com os mesmos parâmetros do detector
+após todos os grupos. O índice só é publicado com o inventário completo.
+Mantenha o cache calibrado separado e passe o seu caminho para
+`--crop-corpus`. Use `--source-bundle` para reaproveitar os PNGs verificados
+da mesma revisão e partição. Identifique a política de recorte de cada
+comparação nos resultados.
+
+Use `scripts/behavior/run_oft_development_benchmark.py --help` para rodar as
+variantes de diagnóstico. A usa a geometria de exibição salva. B e D usam
+caixas OpenCV observadas com HRNet e Wistar Lab. C e E usam caixas de revisão
+humana nos quadros em comum. F executa o detector neural congelado com
+aquisição independente por quadro esparso e usa sua caixa corporal bruta
+no Wistar Lab. A versão F mede esse contraste por quadro. A estimativa de
+custo da sequência inteira exige o detector em vídeo com sua associação temporal.
+A comparação de caixas humanas usa a mesma política de recorte de cada
+estimador. Com compensação de câmera, projete a caixa humana para o quadro
+estabilizado antes da inferência do Wistar Lab. A comparação dos modelos usa
+o pixel original exibido e a distância
+humana entre a cabeça e a base da cauda para normalização. Os indicadores
+incluem o denominador de pontos observáveis e o subconjunto com previsão
+aceita. `scripts/behavior/summarize_oft_development.py` reúne execuções
+compatíveis e calcula comparações com a mesma cobertura, nas mesmas
+previsões disponíveis e por animal quando as identidades são confirmadas.
+
+Abra o notebook [ResNet-50 no Colab](../scripts/behavior/BehaviorTracker_OFT_ResNet50_Colab.ipynb)
+em um runtime GPU. O treino reutiliza o recorte nativo e um modelo de pose
+do DeepLabCut. A inicialização é o [timm ResNet-50 A1 para ImageNet-1k](https://huggingface.co/timm/resnet50.a1_in1k/commit/93271f4677dbf7b4d7f7e7d9d7811bd66c327e56),
+com licença Apache-2.0 declarada pelo publicador e SHA-256 fixado. As
+curvas com 100, 200, 400 e todos os exemplos elegíveis compartilham o mesmo conjunto
+de validação. Os subconjuntos de treino são aninhados e alternam entre
+animais. A escolha do checkpoint usa PCK a 10 pixels com o mesmo peso
+por animal e considera os pontos visíveis sem previsão. Registre os
+resultados nos tamanhos possíveis e repita os promissores com outras sementes.
+
+No Colab, abra o notebook com aceleração por GPU. Envie
+`OFT-Colab-source.zip` e `OFT-Colab-desenvolvimento.zip` para `/content`
+no painel Arquivos e execute as células na ordem. Ao terminar, baixe
+`OFT-Colab-resultados.zip` pelo painel Arquivos. O acervo integral de
+anotações, a chave de cegamento e os arquivos de teste ficam com o custodiante.
+Se uma execução for interrompida e os arquivos de saída ainda estiverem
+disponíveis, a célula de treino retoma a última época completa com as
+mesmas configurações, o estado do otimizador e a ordem dos exemplos.
+
+Rode `scripts/behavior/evaluate_oft_resnet50_validation.py evaluate` em
+processos de CPU separados para ResNet-50, HRNet e Wistar Lab. A avaliação
+usa os mesmos quadros e caixas corporais, com o pré-processamento nativo
+de cada modelo. O relatório inclui emissão por estado de visibilidade,
+erro de direção da cabeça e do corpo, inversões, tempo e pico de memória.
+Use `compare` com os relatórios produzidos a partir do mesmo pacote para
+medir desempenho em todos os quadros observáveis e nas predições em comum.
+Após completar a série, execute
+`scripts/behavior/report_oft_learning_curve.py` com `--bundle`, um `--run`
+por tamanho, `--comparison` para o candidato selecionado e `--output`.
+O relatório confere os hashes, a coorte de validação, os subconjuntos
+aninhados e o checkpoint usado na comparação dos três métodos.
+
+Se a comparação em validação justificar selecionar um ResNet-50, rode
+`scripts/behavior/export_oft_pose_onnx.py resnet50` com `--development`,
+`--training-run`, `--validation-comparison`, `--runtime-python` e `--output`.
+O comando confere o hash do checkpoint avaliado e testa a paridade em
+lotes de tamanhos diferentes no ONNX Runtime do aplicativo. O pacote
+registra diferenças de posição e confiança, mudanças nas decisões de
+emissão e custo no runtime. A promoção depende dos critérios abaixo.
+
+#### Critérios propostos para congelar antes do teste
+
+- Escolha em validação o ponto de operação, o concorrente de referência e a
+  configuração do candidato. No teste, exija ganho de pelo menos 5 pontos
+  percentuais no PCK normalizado por animal para centro da cabeça e base da
+  cauda em média. Use tolerância de 10% da distância humana cabeça–cauda e
+  inclua as ausências de previsão.
+- Exija que a cobertura de cada um desses pontos caia no máximo 5 pontos
+  percentuais. Compare inversões e erro angular em cobertura equivalente e
+  registre também os resultados em todos os pares observáveis. Use intervalos
+  de incerteza por reamostragem dos grupos de animais e sessões. Se os dados
+  forem insuficientes para distinguir ganho ou deterioração, a decisão fica
+  inconclusiva.
+- Avalie pose bruta, geometria, suavização e recuperação em ablações pareadas
+  de validação com uma alteração de cada vez. Congele a variante escolhida,
+  o protocolo e o critério científico antes de usar o teste independente.
+- Compare custo de CPU na mesma máquina, com lote, threads e vídeo iguais.
+  O limite proposto é 25% acima da mediana de tempo do concorrente. Verifique
+  a paridade ONNX com coordenadas a até 0,05 pixel de diferença, scores a
+  até 0,0001 e nenhuma mudança na decisão no limiar. Guarde as versões
+  anteriores para recuperação se houver regressão.
+
 ### Treino e avaliação de pose em várias gravações
 
 Use o ambiente Python de pesquisa Wistar, com PyTorch e DeepLabCut. Para cada gravação, use uma execução concluída de Campo Aberto pelo modo **Máquina local**, com o original na orientação exibida. Informe a pasta com `request.json`, `status.json` e `samples.jsonl` (no Windows, fica em `%APPDATA%\com.behavetracker.desktop\local-tracking\ID_DA_EXECUCAO`). O treinador confere o SHA-256 dos bytes processados e o PTS dos quadros. Se o trabalho usou uma cópia otimizada, execute o rastreamento no original para montar os recortes desta avaliação.
@@ -146,8 +301,10 @@ primárias e os critérios de avaliação. O procedimento abaixo descreve a CLI 
 Use `scripts/behavior/compare_oft_anatomy.py` para comparar os marcadores
 existentes com o HRNet Wistar bruto e com o HRNet suavizado. Cada execução usa
 o motor indicado em `--provider` para escolher recortes já observados. O HRNet e
-o HRNet suavizado compartilham as mesmas predições. Para localizar erros de
-recorte, o relatório indica onde faltou a caixa e onde um ponto humano ficou
+o HRNet suavizado compartilham as mesmas predições. Quando há compensação de
+câmera, os marcadores da silhueta e as caixas de recorte são projetados para
+os pixels do vídeo original exibido. Para localizar erros de recorte, o
+relatório indica onde faltou a caixa e onde um ponto humano ficou
 fora dela. Trechos sem evidência suficiente ficam sem coordenadas. Pontes
 curtas entre previsões compatíveis têm o estado `estimated`.
 

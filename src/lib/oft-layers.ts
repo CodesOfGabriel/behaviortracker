@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { BodyAxisObservation, Point, PoseSample } from "../types";
 
 const point = (p: unknown): p is Point => !!p && typeof p === "object" &&
@@ -39,11 +40,11 @@ export function parseLayeredObservation(text: string, sample: PoseSample): Pick<
     visual.ageSec!==null && (!Number.isFinite(visual.ageSec)||visual.ageSec<0) ||
     !Number.isFinite(visual.supportScore)||visual.supportScore<0||visual.supportScore>1 ||
     visual.box!==null && (!point(visual.box)||![visual.box.width,visual.box.height].every(n=>Number.isFinite(n)&&n>0)))) {
-    throw new Error("Estimativas visuais de Campo Aberto inválidas.");
+    throw new Error(t("Estimativas visuais de Campo Aberto inválidas."));
   }
   const temporal=visual?.temporal;
   if(visual?.orientationSource==="bidirectional_recovery" && !temporal) {
-    throw new Error("Recuperação bidirecional sem registro temporal.");
+    throw new Error(t("Recuperação bidirecional sem registro temporal."));
   }
   if(temporal!==undefined && (!["offline_pose_v1","offline_pose_v2","offline_pose_v3","offline_pose_v4"].includes(temporal?.version) ||
     !["estimated","unknown"].includes(temporal.orientationState) ||
@@ -55,7 +56,7 @@ export function parseLayeredObservation(text: string, sample: PoseSample): Pick<
       !["tail_silhouette","locomotion"].includes(temporal.anchorKind) ||
     temporal.orientationState==="estimated" && (!visual?.head || temporal.anchorFrameIndex===undefined || visual.orientationSource!=="bidirectional_recovery") ||
     temporal.orientationState==="unknown" && visual?.head!==null)) {
-    throw new Error("Refinamento temporal de Campo Aberto inválido.");
+    throw new Error(t("Refinamento temporal de Campo Aberto inválido."));
   }
   if (layers?.version !== "oft-layers-1" || !orientation ||
       !["estimated", "ambiguous", "missing"].includes(orientation.state) ||
@@ -84,7 +85,7 @@ export function parseLayeredObservation(text: string, sample: PoseSample): Pick<
       (axis.state === "reliable") !== (axis.points.length === 7) ||
       typeof axis.reason !== "string" || typeof axis.filtered !== "boolean" ||
       [axis.angleRad, axis.rawAngleRad, axis.anisotropy].some(n => n !== null && !Number.isFinite(n))) {
-    throw new Error("Camadas de Campo Aberto inválidas ou fora do quadro de origem.");
+    throw new Error(t("Camadas de Campo Aberto inválidas ou fora do quadro de origem."));
   }
   return {
     bodyAxis: { ...axis, anatomicalPose: false } as BodyAxisObservation,

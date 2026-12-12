@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { selectTrackingReview } from "../../lib/tracking-reviews";
 import { preparedGeometry, scaleArenaToUpload } from "../colab/videoGeometry";
@@ -72,14 +73,14 @@ export function useAnalysis(experimentId: string) {
     try {
       const samples = await loadOpenFieldSamples(experimentId, selection, experiment?.video);
       if (request !== sourceRequest.current) return false;
-      if (!samples.length) throw new Error("A execução não contém frames.");
+      if (!samples.length) throw new Error(t("A execução não contém frames."));
       setTrackingData(experimentId, samples);
       if (experiment?.trackingSelection?.engine !== selection.engine || experiment.trackingSelection.jobId !== selection.jobId) {
         updateExperiment(experimentId, (current) => selectTrackingReview(current, selection, samples));
       }
       return true;
     } catch (reason) {
-      if (request === sourceRequest.current) setError(`Não foi possível abrir o resultado: ${String(reason)}`);
+      if (request === sourceRequest.current) setError(t("Não foi possível abrir o resultado: {0}", String(reason)));
       return false;
     } finally {
       if (request === sourceRequest.current) setLoadingResult(false);
@@ -98,23 +99,23 @@ export function useAnalysis(experimentId: string) {
 
   const run = async (selectedFile?: File) => {
     if (!experiment || busy) return;
-    if (!isTauriRuntime()) { setError("A análise Colab requer o aplicativo desktop."); return; }
-    if (!summary.connected) { setError("Conecte o Google Colab antes de iniciar a análise."); return; }
+    if (!isTauriRuntime()) { setError(t("A análise Colab requer o aplicativo desktop.")); return; }
+    if (!summary.connected) { setError(t("Conecte o Google Colab antes de iniciar a análise.")); return; }
     const file = selectedFile ?? asset?.file;
-    setAnalysisActivity(experimentId, { starting: true, engine: "colab", message: "Verificando a conexão com o Colab", error: null, startedAt: Date.now(), videoProgress: null });
+    setAnalysisActivity(experimentId, { starting: true, engine: "colab", message: t("Verificando a conexão com o Colab"), error: null, startedAt: Date.now(), videoProgress: null });
     setError(null);
     setSelectedHistoryId(null);
     try {
       const connection = await loadColabSummary();
       setSummary(connection);
-      if (!connection.connected) throw new Error("Conecte o Google Colab antes de iniciar a análise.");
+      if (!connection.connected) throw new Error(t("Conecte o Google Colab antes de iniciar a análise."));
       if (connection.providerError) throw new Error(connection.providerError);
-      if (connection.eligibleGpuCount < 1) throw new Error("Nenhum runtime GPU elegível está disponível.");
+      if (connection.eligibleGpuCount < 1) throw new Error(t("Nenhum runtime GPU elegível está disponível."));
       const bundleId = experiment.modelBundleId ?? "wistar_df_v1";
-      if (bundleId !== "wistar_df_v1" && bundleId !== "wistar_df_v2") throw new Error(`Modelo desconhecido: ${bundleId}`);
+      if (bundleId !== "wistar_df_v1" && bundleId !== "wistar_df_v2") throw new Error(t("Modelo desconhecido: {0}", bundleId));
       if ((experiment.analysisEngine ?? "wistar_superanimal_hybrid_v1") === "wistar_superanimal_hybrid_v1") {
         const bundle = await getHybridBundleStatus(bundleId);
-        if (!bundle.installed && !bundle.remoteAvailable) throw new Error(bundle.error || `Bundle ${bundleId} ausente`);
+        if (!bundle.installed && !bundle.remoteAvailable) throw new Error(bundle.error || t("Bundle {0} ausente", bundleId));
       }
       const media = await prepareColabVideo(experimentId, experiment.video, file, (percent, message, detail) =>
         setAnalysisActivity(experimentId, { message, videoProgress: detail
@@ -123,7 +124,7 @@ export function useAnalysis(experimentId: string) {
       if (!media) {
         analysisRequested.current = true;
         fileRef.current?.click();
-        setError("Selecione novamente o vídeo original para processar.");
+        setError(t("Selecione novamente o vídeo original para processar."));
         return;
       }
       const { preparation, originalSha256 } = media;
@@ -143,12 +144,12 @@ export function useAnalysis(experimentId: string) {
         setAnalysisActivity(experimentId, { message: job.message });
       });
       if (completed.status === "failed" && !completed.resultsReady) {
-        throw new Error(completed.error || "A execução falhou antes de gerar resultados.");
+        throw new Error(completed.error || t("A execução falhou antes de gerar resultados."));
       }
       if (!await selectSource({ engine: "colab", jobId: completed.jobId })) {
-        throw new Error("A execução terminou, mas o resultado não pôde ser aberto.");
+        throw new Error(t("A execução terminou, mas o resultado não pôde ser aberto."));
       }
-      if (completed.status === "failed") setError(`Poses preservadas; a execução parou após a inferência: ${completed.error || completed.message}`);
+      if (completed.status === "failed") setError(t("Poses preservadas; a execução parou após a inferência: {0}", completed.error || completed.message));
       updateExperiment(experimentId, { status: "review" });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -165,7 +166,7 @@ export function useAnalysis(experimentId: string) {
     if (!file || !experiment) return;
     event.target.value = "";
     if (file.size !== experiment.video.sizeBytes) {
-      setError(`O arquivo tem ${file.size} bytes; o vídeo do experimento tem ${experiment.video.sizeBytes} bytes.`);
+      setError(t("O arquivo tem {0} bytes; o vídeo do experimento tem {1} bytes.", file.size, experiment.video.sizeBytes));
       return;
     }
     if (asset?.objectUrl) URL.revokeObjectURL(asset.objectUrl);

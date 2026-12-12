@@ -10,7 +10,7 @@ from behavior.normalization import fit_training
 from behavior.temporal_windows import windows
 
 
-def train(dataset,output,architecture='hybrid_tcn',epochs=20,seed=42,device='cpu'):
+def train(dataset,output,architecture='hybrid_tcn',epochs=20,seed=42,device='cpu',binary_only=False):
     import cv2 as cv
     import torch
     from torch import nn
@@ -23,7 +23,7 @@ def train(dataset,output,architecture='hybrid_tcn',epochs=20,seed=42,device='cpu
         raise ValueError('Both human rearing and hard-negative labels are required')
     if not any(r['split']=='validation' and target(r)[1][0] for r in rows):
         raise ValueError('Human validation annotations are required')
-    subtype={r['label'] for r in train_rows if target(r)[1][1]}=={'REARING_SUPPORTED','REARING_UNSUPPORTED'}
+    subtype=not binary_only and {r['label'] for r in train_rows if target(r)[1][1]}=={'REARING_SUPPORTED','REARING_UNSUPPORTED'}
     norm=fit_training([r['values'] for r in train_rows])
     encoder=VisualEncoder().to(device);head=nn.Linear(128,2).to(device)
     mean=torch.tensor([.485,.456,.406])[:,None,None];std=torch.tensor([.229,.224,.225])[:,None,None]
@@ -110,6 +110,8 @@ def train(dataset,output,architecture='hybrid_tcn',epochs=20,seed=42,device='cpu
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('dataset');p.add_argument('output');p.add_argument('--architecture',choices=['visual','visual_tcn','hybrid_tcn'],default='hybrid_tcn');p.add_argument('--epochs',type=int,default=20);p.add_argument('--seed',type=int,default=42);p.add_argument('--device',default='cpu');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('dataset');p.add_argument('output');p.add_argument('--architecture',choices=['visual','visual_tcn','hybrid_tcn'],default='hybrid_tcn');p.add_argument('--epochs',type=int,default=20);p.add_argument('--seed',type=int,default=42);p.add_argument('--device',default='cpu')
+    p.add_argument('--binary-only',action='store_true',help='Train one rearing class and preserve support tags in human labels')
+    a=p.parse_args()
     if a.epochs<1:raise ValueError('At least one epoch is required')
-    train(a.dataset,a.output,a.architecture,a.epochs,a.seed,a.device)
+    train(a.dataset,a.output,a.architecture,a.epochs,a.seed,a.device,a.binary_only)

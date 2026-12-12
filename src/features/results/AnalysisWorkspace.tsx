@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
 import { useAppStore } from "../../store/AppStore";
@@ -66,10 +67,10 @@ export function AnalysisWorkspace({ experimentId, protocol, defaultEngine, local
   const controls = <div className="analysis-controls">
     <label className="analysis-engine-switch">
       <span className="analysis-engine-option" data-selected={!isLocal}>Google Colab</span>
-      <input className="sr-only" type="checkbox" role="switch" aria-label="Usar máquina local em vez do Google Colab"
+      <input className="sr-only" type="checkbox" role="switch" aria-label={t("Usar máquina local em vez do Google Colab")}
         checked={isLocal} disabled={busy} onChange={event => setSelection(event.target.checked ? "opencv" : "colab")} />
       <span className="analysis-engine-track" aria-hidden="true" />
-      <span className="analysis-engine-option" data-selected={isLocal}>Máquina local</span>
+      <span className="analysis-engine-option" data-selected={isLocal}>{t("Máquina local")}</span>
     </label>
     {isLocal && local.methodPanel}
     <Button type="button" disabled={disabled || !desktop || busy || (isLocal ? !local.ready : !colab.connected)}
@@ -78,12 +79,12 @@ export function AnalysisWorkspace({ experimentId, protocol, defaultEngine, local
         // native dialog a focused opener to restore when Cancel/Escape closes it.
         event.currentTarget.focus();
         if (isLocal) local.run(); else colab.run();
-      }}>Analisar</Button>
+      }}>{t("Analisar")}</Button>
     {!isLocal && !colab.connected && desktop &&
-      <Button type="button" variant="secondary" onClick={() => navigate({ name: "colab" })}>Conectar Colab</Button>}
-    {!desktop && <span className="analysis-controls-note">A análise está disponível no aplicativo desktop.</span>}
+      <Button type="button" variant="secondary" onClick={() => navigate({ name: "colab" })}>{t("Conectar Colab")}</Button>}
+    {!desktop && <span className="analysis-controls-note">{t("A análise está disponível no aplicativo desktop.")}</span>}
     <details className="analysis-settings">
-      <summary>Configuração e histórico de execuções</summary>
+      <summary>{t("Configuração e histórico de execuções")}</summary>
       <div hidden={!isLocal}>{local.panel}</div>
       {colab.panel && <div hidden={isLocal}>{colab.panel}</div>}
     </details>

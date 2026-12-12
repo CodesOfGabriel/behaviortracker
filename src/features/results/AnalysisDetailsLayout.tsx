@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Maximize, Minimize, Video } from "lucide-react";
 import { Button } from "../../components/ui/Button";
@@ -6,11 +7,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../..
 export function AnalysisDetailsLayout({video,children,className=""}:{video:ReactNode;children:ReactNode;className?:string}) {
   return <div className={`analysis-details-grid ${className}`}>
     <div className="analysis-details-video-column">{video}</div>
-    <aside className="analysis-details-charts-column" aria-label="Gráficos e resultados da análise">{children}</aside>
+    <aside className="analysis-details-charts-column" aria-label={t("Gráficos e resultados da análise")}>{children}</aside>
   </div>;
 }
-export function DetailsVideoCard({children,description="Reprodução sincronizada com os resultados."}:{children:ReactNode;description?:string}) {
-  return <Card className="details-video-card"><CardHeader><CardTitle className="details-card-title"><Video size={16}/>Vídeo da análise</CardTitle>
+export function DetailsVideoCard({children,description=t("Reprodução sincronizada com os resultados.")}:{children:ReactNode;description?:string}) {
+  return <Card className="details-video-card"><CardHeader><CardTitle className="details-card-title"><Video size={16}/>{t("Vídeo da análise")}</CardTitle>
     <CardDescription>{description}</CardDescription></CardHeader><CardContent>{children}</CardContent></Card>;
 }
 
@@ -38,11 +39,11 @@ export function DetailsVideoStage({ children, className, style, canExpand }: {
       if (document.fullscreenElement === player) await document.exitFullscreen();
       else await player.requestFullscreen();
     } catch {
-      setError("Não foi possível alternar a tela cheia do vídeo.");
+      setError(t("Não foi possível alternar a tela cheia do vídeo."));
     }
   }
 
-  const label = fullscreen ? "Sair da tela cheia" : "Tela cheia";
+  const label = fullscreen ? t("Sair da tela cheia") : t("Tela cheia");
   return <div ref={stage} className={`details-video-stage ${className}`} style={style}>
     {children}
     {canExpand && <Button type="button" variant="secondary" size="sm" className="details-fullscreen-button"

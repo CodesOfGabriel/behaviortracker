@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -96,7 +97,7 @@ export default function App({ onInitialSessionResolved }: { onInitialSessionReso
       setSessionError(null);
       publishColabSummary(current);
     } catch (error) {
-      if (revision === sessionRevision.current) setSessionError(typeof error === "string" ? error : error instanceof Error ? error.message : "Não foi possível verificar a sessão Google.");
+      if (revision === sessionRevision.current) setSessionError(typeof error === "string" ? error : error instanceof Error ? error.message : t("Não foi possível verificar a sessão Google."));
     } finally {
       if (revision === sessionRevision.current) setCheckingSession(false);
     }
@@ -170,7 +171,7 @@ export default function App({ onInitialSessionResolved }: { onInitialSessionReso
       content = <Dashboard />;
       break;
     case "charts":
-      content = <Suspense fallback={<div className="page" role="status">Carregando gráficos…</div>}><Charts /></Suspense>;
+      content = <Suspense fallback={<div className="page" role="status">{t("Carregando gráficos…")}</div>}><Charts /></Suspense>;
       break;
     case "validation":
       content = <TrackingEditor experimentId={route.experimentId} mode="reference" />;

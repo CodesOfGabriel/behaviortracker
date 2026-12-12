@@ -1,6 +1,6 @@
 import unittest
 
-from arena import prepare_geometry, restore_point, spatial_region, torso_center, open_field_tracking_mask
+from arena import prepare_geometry, restore_point, spatial_region, torso_center, open_field_tracking_mask, visible_open_field_polygons
 
 
 def quad(left, top, right, bottom):
@@ -9,6 +9,17 @@ def quad(left, top, right, bottom):
 
 
 class ArenaTests(unittest.TestCase):
+    def test_moving_enclosure_is_clipped_to_visible_floor_and_rim(self):
+        arena = {"cornersPx":quad(14,10,68,36),"rimCornersPx":quad(8,4,74,43)}
+        enclosure,floor = visible_open_field_polygons(arena,64,48)
+        self.assertEqual(float(enclosure[:,0].max()),64.)
+        self.assertEqual(float(floor[:,0].max()),64.)
+        mask = open_field_tracking_mask(arena,64,48,enclosure=enclosure)
+        self.assertEqual(mask[18,63],255)
+        self.assertEqual(mask[18,7],0)
+        self.assertEqual(mask[44,63],0)
+        self.assertEqual(visible_open_field_polygons({"cornersPx":quad(65,10,120,36)},64,48),(None,None))
+
     def test_tracking_preserves_floor_wall_union_and_exclusions_without_mutating_floor(self):
         import copy
         arena={"cornersPx":quad(80,80,250,210),"rimCornersPx":quad(30,20,280,180),

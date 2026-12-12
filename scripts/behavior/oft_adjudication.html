@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Adjudicação de Campo Aberto</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; color: #f2f6f4; background: #101715; }
+  body { max-width: 1440px; margin: 0 auto; padding: clamp(12px, 2vw, 28px); }
+  h1 { font-size: clamp(1.35rem, 2.8vw, 2rem); margin: 0; }
+  h2 { font-size: 1rem; margin: 0; }
+  p { margin: .5rem 0; }
+  header, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  header { justify-content: space-between; margin-bottom: 18px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 310px); gap: 14px; }
+  section, aside { padding: 12px; border: 1px solid #384842; border-radius: 10px; min-width: 0; background: #18221e; }
+  button, input, select { font: inherit; color: inherit; border: 1px solid #66776f; border-radius: 6px; padding: 7px 9px; background: #24332d; }
+  button { cursor: pointer; min-height: 40px; }
+  button:hover:not(:disabled) { background: #385345; }
+  button:disabled { opacity: .48; cursor: default; }
+  :focus-visible { outline: 2px solid #ffc775; outline-offset: 2px; }
+  select { max-width: 100%; }
+  #case { flex: 1; }
+  #next, #landmarks [aria-pressed="true"] { background: #cfead7; color: #172a22; }
+  #viewport { overflow: auto; max-height: 72vh; background: #0b100e; margin: 10px 0; }
+  #stage { position: relative; width: 100%; }
+  #photo, #marks { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #marks { cursor: crosshair; touch-action: manipulation; }
+  #landmarks { display: grid; gap: 5px; margin: 0 0 12px; }
+  #landmarks button { text-align: left; }
+  #sources { display: grid; gap: 5px; margin: 8px 0; }
+  #sources button { text-align: left; }
+  #status, #progress, #definition, #reason { color: #c4d1c9; }
+  #reviewer { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; }
+  #custom { margin: 12px 0; }
+  .legend { margin: 12px 0 6px; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    #viewport { max-height: 62vh; }
+    #landmarks { display: flex; flex-wrap: wrap; }
+  }
+</style>
+<header>
+  <div>
+    <h1>Adjudicação de Campo Aberto</h1>
+    <p id="progress"></p>
+  </div>
+  <div class="row">
+    <button id="save" type="button">Baixar decisões</button>
+    <button id="restore-button" type="button">Restaurar decisões</button>
+    <input id="restore" type="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <section aria-label="Quadro original">
+    <div class="row">
+      <select id="case" aria-label="Quadro"></select>
+      <label>Zoom <select id="zoom"><option value="100">Ajustar</option><option value="150">150%</option><option value="200">200%</option><option value="300">300%</option></select></label>
+    </div>
+    <div id="viewport"><div id="stage">
+      <img id="photo" alt="Quadro original" draggable="false">
+      <svg id="marks" aria-label="Clique na imagem para marcar um ponto visível"></svg>
+    </div></div>
+    <div class="row">
+      <button id="previous" type="button">Anterior</button>
+      <button id="next" type="button">Próximo</button>
+      <button id="pending" type="button">Próxima decisão pendente</button>
+    </div>
+    <p class="legend"><label><input id="show-observers" type="checkbox" checked> Mostrar pontos dos observadores</label></p>
+  </section>
+  <aside aria-label="Decisão de adjudicação">
+    <div id="landmarks" aria-label="Pontos pendentes neste quadro"></div>
+    <h2 id="current"></h2>
+    <p id="reason"></p>
+    <p id="definition"></p>
+    <div id="sources"></div>
+    <p>Clique na imagem para registrar uma coordenada diferente.</p>
+    <div id="custom" class="row">
+      <button type="button" data-state="occluded">Ocluso</button>
+      <button type="button" data-state="not_visible">Fora de vista</button>
+      <button type="button" data-state="uncertain">Incerto</button>
+    </div>
+    <p id="decision" aria-live="polite"></p>
+    <button id="clear" type="button">Limpar decisão</button>
+    <p><label>Quem decidiu <input id="reviewer" maxlength="120" autocomplete="off"></label></p>
+    <p id="status" role="status"></p>
+  </aside>
+</main>
+<!-- DATA -->
+<script>
+"use strict";
+/* CONTROLS */
+</script>
+</html>

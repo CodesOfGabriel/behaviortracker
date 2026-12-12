@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { useEffect, useState } from "react";
 import type { Experiment, TrackingSelection } from "../../types";
 import { loadColabJobs, type ColabJob } from "../colab/analysis";
@@ -27,7 +28,7 @@ export function useExperimentRuns(experiment: Experiment) {
       const [local,colab]=await Promise.allSettled([listLocalJobs(experiment.id),loadColabJobs(experiment.id)]);
       if(!live)return;
       setRuns(previous=>experimentRuns(experiment,local.status==="fulfilled"?local.value:previous.flatMap(run=>run.local?[run.local]:[]),colab.status==="fulfilled"?colab.value:previous.flatMap(run=>run.colab?[run.colab]:[])));
-      setError([local,colab].some(result=>result.status==="rejected")?"Não foi possível consultar parte do histórico. Tente abrir esta aba novamente.":null);
+      setError([local,colab].some(result=>result.status==="rejected")?t("Não foi possível consultar parte do histórico. Tente abrir esta aba novamente."):null);
       setLoading(false);
     };
     void refresh();const timer=window.setInterval(()=>void refresh(),5000);
@@ -37,7 +38,7 @@ export function useExperimentRuns(experiment: Experiment) {
 }
 export function runLabel(run: ExperimentRun) {
   const warning = localTrackingWarning(run.local);
-  return `${run.engine === "opencv" ? "Máquina local" : "Google Colab"} · ${new Date(run.createdAt).toLocaleString("pt-BR")} · ${run.jobId.slice(0, 8)}${warning ? ` · ${warning.label}` : ""}`;
+  return `${run.engine === "opencv" ? t("Máquina local") : "Google Colab"} · ${new Date(run.createdAt).toLocaleString(getAppLanguage())} · ${run.jobId.slice(0, 8)}${warning ? ` · ${warning.label}` : ""}`;
 }
 
 export function runProcessingSeconds(run?: ExperimentRun): number | null {

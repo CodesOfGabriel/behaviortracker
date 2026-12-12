@@ -19,6 +19,7 @@ REGION = "E7A66B"
 AXIS = "FFE76B"
 VISUALIZATION_VERSION = "local-audit-14"
 WISTAR_VISUALIZATION_VERSION = "local-audit-15"
+RESNET_D_VISUALIZATION_VERSION = "local-audit-19"
 
 
 def head_triangle(head, tail, radius):
@@ -272,9 +273,12 @@ def observations(root, is_fst):
             yield row["frameIndex"], row["timestampSec"], [(label, color, box, row)]
 
 
-def wistar_drawings(pose, stroke, scale, height, motion=None):
+def wistar_drawings(pose, stroke, scale, height, motion=None, preview=None):
     colors={"nose":"64D1FF","head_midpoint":"EFD865","neck":"8EE48C","tail_base":"F7A4E7"}
     names={"nose":"focinho","head_midpoint":"cabeça","neck":"nuca","tail_base":"cauda"}
+    colors["mid_back"]="FFABC3"
+    names["mid_back"]="dorso"
+    learned = pose.get("cropSource") == "learned_landmark_region_v1"
     skeleton=pose.get("skeleton")
     if skeleton:
         path=[(p["x"],p["y"]) for p in skeleton["points"]]
@@ -283,13 +287,15 @@ def wistar_drawings(pose, stroke, scale, height, motion=None):
         for section in anatomical_outline(path,estimated):
             yield outline(section,color,stroke,scale,motion)
     for part,state in pose["landmarks"].items():
-        p=state["point"]
-        if p and state["state"]!="unknown":
+        marker = preview.get(part) if preview is not None else None
+        p = (marker or {}).get("point") if preview is not None else state["point"]
+        marker_motion = None if preview is not None else motion
+        if p and (marker is not None or state["state"]!="unknown"):
             radius=max(3,2*stroke)/max(scale)
             loop=[(p["x"]+radius*math.cos(i*math.tau/16),p["y"]+radius*math.sin(i*math.tau/16)) for i in range(17)]
-            yield outline(loop,colors[part],stroke,scale,motion)
-            if state["state"]=="observed":
-                x, y = video_point((p["x"], p["y"]), motion)
+            yield outline(loop,colors[part],stroke,scale,marker_motion)
+            if (marker or state)["state"]=="observed":
+                x, y = video_point((p["x"], p["y"]), marker_motion)
                 yield filled_rectangle(x*scale[0]-stroke,y*scale[1]-stroke,2*stroke,2*stroke,colors[part])
     angle=pose["orientation"]
     labels={"observed":"Duas âncoras aceitas","estimated":"Orientação estimada","unoriented":"Eixo sem direção","unknown":"Orientação desconhecida"}
@@ -301,7 +307,33 @@ def wistar_drawings(pose, stroke, scale, height, motion=None):
     for part, value in pose["landmarks"].items():
         score="" if value["score"] is None else f" ({value['score']:.2f})"
         signed.append(f"{names[part]} {states[value['state']]}{score}")
-    yield rf"{{\an1\pos(8,{height - 8})}}Wistar Lab V1 · {orientation_label}\N"+" · ".join(signed)
+    if learned:
+        model_name = "ResNet-50 D com localizador aprendido (experimental)"
+    elif pose.get("cropSource") == "observed_body_fallback":
+        model_name = "ResNet-50 D com caixa corporal observada (experimental)"
+    else:
+        model_name = "ResNet-50 D (experimental)" if pose.get("modelId") == "oft_resnet50_d" else "Wistar Lab V1"
+    yield rf"{{\an1\pos(8,{height - 8})}}{model_name} · {orientation_label}\N"+" · ".join(signed)
+
+
+def resnet_body_overlay(sample, pose):
+    """Render the observed silhouette independently of neural landmark availability."""
+    box = sample.get("bbox")
+    quality = sample.get("localQuality") or {}
+    if (not box or sample.get("source") != "segmented" or not accepted_body(sample)
+            or quality.get("identity") == "unverified" or quality.get("geometry", "floor") not in {"floor", "boundary"}):
+        return None, None
+    x, y, w, h = (box[key] for key in ("x", "y", "width", "height"))
+    for name in ("head_midpoint", "mid_back", "tail_base"):
+        landmark = pose["landmarks"].get(name, {})
+        point = landmark.get("point")
+        if (quality.get("geometry") != "boundary" and landmark.get("state") == "observed" and point
+                and not (x <= point["x"] <= x+w and y <= point["y"] <= y+h)):
+            return None, None
+    contour = sample.get("contour") or []
+    if len(contour) >= 3 and all(math.isfinite(p["x"]) and math.isfinite(p["y"]) for p in contour):
+        return [(p["x"], p["y"]) for p in contour], None
+    return None, box
 
 
 def write_annotations(path, root, config, width, height, cancelled, behavior_predictions=None):
@@ -315,10 +347,12 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
     floor_points = [(p["x"], p["y"]) for p in polygon]
     status_file = root/"status.json"
     registered = not is_fst and status_file.is_file() and bool(json.loads(status_file.read_text(encoding="utf-8")).get("cameraRegistration"))
-    wistar_lab=config.get("anatomyMode")=="wistar_lab_v1"
+    resnet_d = config.get("anatomyMode") == "oft_resnet50_d"
+    wistar_lab = resnet_d or config.get("anatomyMode") == "wistar_lab_v1"
     if config.get("protocol") == "radial_arm_maze" and not (root / "wistar-lab.jsonl").is_file():
         wistar_lab = False
     anatomy={}
+    preview = {}
     if wistar_lab:
         with (root/"wistar-lab.jsonl").open(encoding="utf-8") as sidecar:
             anatomy={p["frameIndex"]:p for p in map(json.loads,sidecar)}
@@ -334,6 +368,11 @@ def write_annotations(path, root, config, width, height, cancelled, behavior_pre
                     if "landmarks" in recovery:
                         pose["landmarks"] = {key: dict(value, state="estimated") if value.get("point") else value
                                              for key, value in recovery["landmarks"].items()}
+        if resnet_d:
+            from resnet_preview import prepare_preview
+            with (root/"samples.jsonl").open(encoding="utf-8") as samples:
+                keys = ("frameIndex", "timestampSec", "source", "status", "reason", "trackingAccepted", "localQuality", "arenaToVideo")
+                preview = prepare_preview(({key: sample.get(key) for key in keys} for sample in map(json.loads, samples)), anatomy)
     chart = DisplacementChart(is_fst)
     skeleton_frames = 0
     uncertain_skeletons = 0
@@ -387,6 +426,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if classification.startswith("REARING_"):
                     items = [(label, behavior_color, box, sample) for label, _, box, sample in items]
             labels = r"\N".join(rf"{{\1c&H{color}&}}{label}" for label, color, _, _ in items)
+            resnet_shapes = {}
+            if resnet_d:
+                pose = anatomy.get(index)
+                if pose is None or pose["timestampSec"] != timestamp:
+                    raise ValueError("Série anatômica incompatível com o relógio do vídeo de auditoria")
+                resnet_shapes = {i: resnet_body_overlay(sample, pose) for i, (_, _, _, sample) in enumerate(items)}
+                if config.get("showBodyContour", True) and not any(contour for contour, _ in resnet_shapes.values()):
+                    reason = "Máscara rejeitada" if any(sample.get("contour") for _, _, _, sample in items) else "Máscara não produzida"
+                    labels += rf"\N{{\1c&H{UNCERTAIN}&}}Contorno corporal indisponível · {reason}"
             if predictions:
                 label = {"NON_REARING": "NAO REARING", "REARING_SUPPORTED": "REARING | COM APOIO",
                          "REARING_UNSUPPORTED": "REARING | SEM APOIO", "REARING_UNSPECIFIED": "REARING | APOIO INDETERMINADO",
@@ -397,7 +445,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 labels += rf"\N{{\1c&H{behavior_color}&}}{label}"
             if not is_open_field or wistar_lab:
                 out.write(event(start, end, rf"AUDITORIA LOCAL  |  Frame {index + 1}  |  {timestamp:.3f} s\N{labels}", 2))
-            for _, color, box, sample in items:
+            for i, (_, color, box, sample) in enumerate(items):
                 motion = sample.get("arenaToVideo")
                 if registered and floor_points and sample.get("reason") != "camera_shift":
                     out.write(event(start, end, outline(floor_points, REGION, stroke, scale, motion)))
@@ -405,12 +453,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     pose=anatomy.get(index)
                     if pose is None or pose["timestampSec"]!=timestamp:
                         raise ValueError("Série anatômica incompatível com o relógio do vídeo de auditoria")
-                    if box:
+                    if resnet_d:
+                        contour, body_box = resnet_shapes[i]
+                        body_color = UNCERTAIN if sample.get("status") != "valid" or (sample.get("localQuality") or {}).get("geometry") == "boundary" else OBSERVED
+                        if contour and config.get("showBodyContour", True):
+                            out.write(event(start, end, outline(contour, body_color, stroke+1, scale, motion), 1))
+                        elif body_box:
+                            out.write(event(start, end, rectangle(body_box, body_color, stroke, scale, motion), 1))
+                    elif box:
                         out.write(event(start,end,rectangle(box,color,stroke,scale,motion),1))
                         if not pose.get("skeleton"):
                             x, y = video_point((box["x"]+box["width"]/2, box["y"]+box["height"]/2), motion)
                             out.write(event(start,end,filled_rectangle(x*scale[0]-stroke,y*scale[1]-stroke,2*stroke,2*stroke,color),1))
-                    for drawing in wistar_drawings(pose,stroke,scale,height,motion):
+                    for drawing in wistar_drawings(pose,stroke,scale,height,motion,preview.get(index, {}) if resnet_d else None):
                         out.write(event(start,end,drawing,2))
                     skeleton_frames+=pose.get("skeleton") is not None
                     inferred_skeletons+=bool(pose.get("skeleton") and pose["skeleton"]["state"]=="estimated")
@@ -487,7 +542,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 out.write(event(0, last_end, rectangle(tank["roiPx"], REGION, stroke, scale)))
         elif floor_points and not registered:
             out.write(event(0, last_end, outline(floor_points, REGION, stroke, scale)))
-    return {"version": WISTAR_VISUALIZATION_VERSION if wistar_lab else VISUALIZATION_VERSION,
+    return {"version": RESNET_D_VISUALIZATION_VERSION if resnet_d else WISTAR_VISUALIZATION_VERSION if wistar_lab else VISUALIZATION_VERSION,
             "skeletonMethod": "wistar-lab-anatomy-1" if wistar_lab else "body-axis-2", "axisQualityReasons":axis_reasons,
             "anatomicalPose": wistar_lab, "skeletonFrames": skeleton_frames,
             "inferredSkeletonFrames":inferred_skeletons,

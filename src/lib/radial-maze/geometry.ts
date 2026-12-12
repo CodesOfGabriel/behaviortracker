@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { ArmId, Point, RadialMazeExperiment, RadialMazeGeometry } from "../../types";
 
 export const ARM_IDS: ArmId[] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -77,21 +78,21 @@ function validPolygon(polygon: Point[], width: number, height: number): boolean 
 }
 
 export function validateRadialArea(geometry: RadialMazeGeometry, width: number, height: number): string | null {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 80 || height < 80) return "Dimensões do vídeo inválidas.";
-  if (!Number.isInteger(geometry.revision) || geometry.revision < 1 || !Number.isFinite(geometry.referenceFrameSec) || geometry.referenceFrameSec < 0) return "Revisão ou frame de referência inválido.";
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 80 || height < 80) return t("Dimensões do vídeo inválidas.");
+  if (!Number.isInteger(geometry.revision) || geometry.revision < 1 || !Number.isFinite(geometry.referenceFrameSec) || geometry.referenceFrameSec < 0) return t("Revisão ou frame de referência inválido.");
   if (geometry.walkablePolygonPx !== undefined) {
-    if (!validPolygon(geometry.walkablePolygonPx, width, height)) return "Contorne toda a área transitável do labirinto com um polígono válido.";
+    if (!validPolygon(geometry.walkablePolygonPx, width, height)) return t("Contorne toda a área transitável do labirinto com um polígono válido.");
     return geometry.arms.length === 8 && ARM_IDS.every(id => geometry.arms.filter(arm => arm.id === id).length === 1)
-      ? null : "Configure exatamente os potes P1 a P8.";
+      ? null : t("Configure exatamente os potes P1 a P8.");
   }
-  if (!validPolygon(geometry.centerPolygonPx, width, height)) return "Marque um polígono central válido dentro do vídeo.";
-  if (geometry.arms.length !== 8 || ARM_IDS.some(id => geometry.arms.filter(arm => arm.id === id).length !== 1)) return "Configure exatamente os braços B1 a B8.";
+  if (!validPolygon(geometry.centerPolygonPx, width, height)) return t("Marque um polígono central válido dentro do vídeo.");
+  if (geometry.arms.length !== 8 || ARM_IDS.some(id => geometry.arms.filter(arm => arm.id === id).length !== 1)) return t("Configure exatamente os braços B1 a B8.");
   for (const arm of geometry.arms) {
-    if (!validPolygon(arm.polygonPx, width, height)) return `B${arm.id}: polígono inválido.`;
-    if (overlaps(geometry.centerPolygonPx, arm.polygonPx)) return `B${arm.id}: sobreposição com a plataforma central.`;
+    if (!validPolygon(arm.polygonPx, width, height)) return t("B{0}: polígono inválido.", arm.id);
+    if (overlaps(geometry.centerPolygonPx, arm.polygonPx)) return t("B{0}: sobreposição com a plataforma central.", arm.id);
   }
   for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) {
-    if (overlaps(geometry.arms[i].polygonPx, geometry.arms[j].polygonPx)) return `B${geometry.arms[i].id} e B${geometry.arms[j].id} se sobrepõem.`;
+    if (overlaps(geometry.arms[i].polygonPx, geometry.arms[j].polygonPx)) return t("B{0} e B{1} se sobrepõem.", geometry.arms[i].id, geometry.arms[j].id);
   }
   return null;
 }
@@ -112,20 +113,20 @@ export function validateRadialCup(geometry: RadialMazeGeometry, id: ArmId, width
     || (geometry.walkablePolygonPx
       ? !overlaps(arm.cupPolygonPx, geometry.walkablePolygonPx)
       : !containedInPolygon(arm.cupPolygonPx, arm.polygonPx)))
-    return `P${id}: o quadrado deve ter alguma área sobre o labirinto.`;
+    return t("P{0}: o quadrado deve ter alguma área sobre o labirinto.", id);
   return null;
 }
 
 export function validateRadialRewards(geometry: RadialMazeGeometry): string | null {
-  return geometry.arms.filter(arm => arm.baited).length === 4 ? null : "Selecione exatamente quatro potes com recompensa.";
+  return geometry.arms.filter(arm => arm.baited).length === 4 ? null : t("Selecione exatamente quatro potes com recompensa.");
 }
 
 export function validateRadialGates(geometry: RadialMazeGeometry): string | null {
   for (const arm of geometry.arms) {
-    if (arm.entryGatePx.length !== 2 || arm.distalGatePx.length !== 2) return `B${arm.id}: marque duas linhas com dois pontos cada.`;
+    if (arm.entryGatePx.length !== 2 || arm.distalGatePx.length !== 2) return t("B{0}: marque duas linhas com dois pontos cada.", arm.id);
     if (![...arm.entryGatePx, ...arm.distalGatePx].every(p => pointInPolygon(p, arm.polygonPx))
       || arm.entryGatePx[0].x === arm.entryGatePx[1].x && arm.entryGatePx[0].y === arm.entryGatePx[1].y
-      || arm.distalGatePx[0].x === arm.distalGatePx[1].x && arm.distalGatePx[0].y === arm.distalGatePx[1].y) return `B${arm.id}: linhas de entrada e distal precisam ter dois pontos distintos no braço.`;
+      || arm.distalGatePx[0].x === arm.distalGatePx[1].x && arm.distalGatePx[0].y === arm.distalGatePx[1].y) return t("B{0}: linhas de entrada e distal precisam ter dois pontos distintos no braço.", arm.id);
     const average = (points: Point[]) => points.reduce((sum, p) => ({ x: sum.x + p.x / points.length, y: sum.y + p.y / points.length }), { x: 0, y: 0 });
     const center = average(geometry.centerPolygonPx), entry = average(arm.entryGatePx), distal = average(arm.distalGatePx), cup = average(arm.cupPolygonPx);
     const squaredDistance = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -133,7 +134,7 @@ export function validateRadialGates(geometry: RadialMazeGeometry): string | null
     const side = (p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
     if (squaredDistance(center, entry) >= squaredDistance(center, distal)
       || squaredDistance(cup, distal) >= squaredDistance(cup, entry)
-      || side(entry) * side(cup) >= 0) return `B${arm.id}: a linha de entrada deve ser proximal e a distal deve separar o pote da entrada.`;
+      || side(entry) * side(cup) >= 0) return t("B{0}: a linha de entrada deve ser proximal e a distal deve separar o pote da entrada.", arm.id);
   }
   return null;
 }
@@ -178,10 +179,10 @@ export function validateRamEventGeometry(geometry: RadialMazeGeometry, width: nu
   const error = validateRadialArea(events, width, height) || validateRadialCups(geometry, width, height)
     || validateRadialRewards(geometry) || validateRadialGates(events);
   if (error) return error;
-  if (geometry.arms.some(a => !overlaps(a.cupPolygonPx, a.polygonPx))) return "Cada pote precisa se sobrepor ao braço correspondente.";
+  if (geometry.arms.some(a => !overlaps(a.cupPolygonPx, a.polygonPx))) return t("Cada pote precisa se sobrepor ao braço correspondente.");
   if (geometry.walkablePolygonPx && [geometry.centerPolygonPx, ...geometry.arms.map(a => a.polygonPx)]
-    .some(polygon => !containedInPolygon(polygon, geometry.walkablePolygonPx!))) return "As regiões precisam estar dentro da área transitável.";
-  if (requireConfirmation && !hasRamEventReferences(geometry)) return "As referências dos oito braços ainda não estão disponíveis.";
+    .some(polygon => !containedInPolygon(polygon, geometry.walkablePolygonPx!))) return t("As regiões precisam estar dentro da área transitável.");
+  if (requireConfirmation && !hasRamEventReferences(geometry)) return t("As referências dos oito braços ainda não estão disponíveis.");
   return null;
 }
 

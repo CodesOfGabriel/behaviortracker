@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "./AnalysisDetailsLayout";
 import { ResultMotionChart } from "./ResultMotionChart";
@@ -28,10 +29,10 @@ export { parseFstResult } from "./fst-result";
 const labels: FstBehavior[] = ["IMMOBILITY","SWIMMING","CLIMBING","MIXED","UNCERTAIN"];
 function jobStatus(status: ColabJob["status"]) {
   switch (status) {
-    case "succeeded": return "Concluída";
-    case "failed": return "Interrompida";
-    case "running": return "Em andamento";
-    case "queued": return "Na fila";
+    case "succeeded": return t("Concluída");
+    case "failed": return t("Interrompida");
+    case "running": return t("Em andamento");
+    case "queued": return t("Na fila");
   }
 }
 
@@ -104,8 +105,8 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
     setResult(null);setManifest(null);setArtifacts([]);setLabeledVideo(null);setLabeledVideoError(null);
     if(!colabSelected || !selectedJobId || !selectedJob?.resultsReady){setLoadingResult(false);return;}
     let live=true;setLoadingResult(true);
-    void loadColabResult(selectedJobId).then(parseFstResult).then(data=>{if(experiment?.video.sha256 && data.video.originalSha256!==experiment.video.sha256)throw new Error("O resultado não corresponde ao vídeo original do experimento.");return data}).then(data=>{if(live){setResult(data);setTime(0);setSelectedAnimal(data.subjects[0]?.animalId??"animal_1");setError(null)}})
-      .catch(reason=>{if(live)setError(`Não foi possível abrir o resultado FST: ${String(reason)}`)})
+    void loadColabResult(selectedJobId).then(parseFstResult).then(data=>{if(experiment?.video.sha256 && data.video.originalSha256!==experiment.video.sha256)throw new Error(t("O resultado não corresponde ao vídeo original do experimento."));return data}).then(data=>{if(live){setResult(data);setTime(0);setSelectedAnimal(data.subjects[0]?.animalId??"animal_1");setError(null)}})
+      .catch(reason=>{if(live)setError(t("Não foi possível abrir o resultado FST: {0}", String(reason)))})
       .finally(()=>{if(live)setLoadingResult(false)});
     void loadColabVideo(selectedJobId).then(v=>{if(live){setLabeledVideo(v.videoUrl);setLabeledVideoError(v.videoError)}}).catch(reason=>{if(live)setLabeledVideoError(String(reason))});
     void loadFstArtifacts(selectedJobId).then(files=>{if(live)setArtifacts(files)}).catch(()=>undefined);
@@ -123,15 +124,15 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
   const run=async(file?:File)=>{
     if(!experiment||busy||active)return;
     setView("runs");
-    if(!isTauriRuntime()){setError("A análise FST requer o aplicativo desktop.");return}
+    if(!isTauriRuntime()){setError(t("A análise FST requer o aplicativo desktop."));return}
     const validation=validateForcedSwim(experiment);if(validation){setError(validation);return}
-    setAnalysisActivity(experimentId,{starting:true,engine:"colab",message:"Validando conexão com o Colab",error:null,startedAt:Date.now(),videoProgress:null});setError(null);
+    setAnalysisActivity(experimentId,{starting:true,engine:"colab",message:t("Validando conexão com o Colab"),error:null,startedAt:Date.now(),videoProgress:null});setError(null);
     let started=false;
     try{
       const connection=await loadColabSummary();setSummary(connection);
-      if(!connection.connected)throw new Error("Conecte o Colab antes de executar o FST.");
+      if(!connection.connected)throw new Error(t("Conecte o Colab antes de executar o FST."));
       if(connection.providerError)throw new Error(connection.providerError);
-      if(connection.eligibleGpuCount<1)throw new Error("Nenhuma GPU elegível disponível.");
+      if(connection.eligibleGpuCount<1)throw new Error(t("Nenhuma GPU elegível disponível."));
       const media=await prepareColabVideo(experimentId,experiment.video,file??asset?.file,(percent,message,detail)=>
         setAnalysisActivity(experimentId,{message,videoProgress:detail
           ? {phase:detail.phase,percent:detail.percent,remainingSec:detail.remainingSec}
@@ -149,28 +150,28 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
       updateForcedSwimExperiment(experimentId,{status:"processing"});
       setHistory(current=>[job,...current.filter(j=>j.jobId!==job.jobId)]);setSelectedJobId(job.jobId);
       const done=await waitForColabJob(job.jobId,j=>{setHistory(current=>[j,...current.filter(v=>v.jobId!==j.jobId)]);setAnalysisActivity(experimentId,{message:j.message})});
-      if(done.status==="failed"&&!done.resultsReady)throw new Error(done.error||"Falha no processamento FST.");
+      if(done.status==="failed"&&!done.resultsReady)throw new Error(done.error||t("Falha no processamento FST."));
       const data=parseFstResult(await loadColabResult(done.jobId));
-      if(data.video.originalSha256!==originalSha256)throw new Error("O resultado não corresponde ao vídeo original do experimento.");
+      if(data.video.originalSha256!==originalSha256)throw new Error(t("O resultado não corresponde ao vídeo original do experimento."));
       setResult(data);
       setView("video");
       updateForcedSwimExperiment(experimentId,{status:"review",trackingSelection:{engine:"colab",jobId:done.jobId}});
-      if(done.status==="failed")setError(`Dados preservados; execução interrompida: ${done.error}`);
+      if(done.status==="failed")setError(t("Dados preservados; execução interrompida: {0}", done.error));
     }catch(reason){const failure=String(reason);setError(failure);setAnalysisActivity(experimentId,{error:failure,message:failure,videoProgress:null});if(started)updateForcedSwimExperiment(experimentId,{status:"failed"})}
     finally{setAnalysisActivity(experimentId,{starting:false,videoProgress:null})}
   };
   const attach=(event:ChangeEvent<HTMLInputElement>)=>{
     const file=event.target.files?.[0];event.target.value="";if(!file||!experiment)return;
-    if(file.size!==experiment.video.sizeBytes||file.name!==experiment.video.filename){setError("Selecione o mesmo arquivo de vídeo usado para criar o experimento.");return}
+    if(file.size!==experiment.video.sizeBytes||file.name!==experiment.video.filename){setError(t("Selecione o mesmo arquivo de vídeo usado para criar o experimento."));return}
     void run(file);
   };
   const seek=(seconds:number)=>{const next=Math.max(0,Math.min(result?.video.frameCount? (result.video.frameCount-1)/result.video.fps:experiment?.video.durationSec??0,seconds));if(playerRef.current)playerRef.current.currentTime=next;setTime(next)};
   const annotate=()=>{
-    if(!experiment||!result||!Number.isFinite(startSec)||!Number.isFinite(endSec)||startSec<0||endSec<=startSec||endSec>result.video.frameCount/result.video.fps){setError("Selecione um intervalo válido dentro do vídeo.");return}
+    if(!experiment||!result||!Number.isFinite(startSec)||!Number.isFinite(endSec)||startSec<0||endSec<=startSec||endSec>result.video.frameCount/result.video.fps){setError(t("Selecione um intervalo válido dentro do vídeo."));return}
     const event:FstAnnotation={id:crypto.randomUUID(),animalId:selectedAnimal,startSec,endSec,label,source:"manual",analysisVersion:FST_VERSION,createdAt:new Date().toISOString(),runId:result.runId};
     updateForcedSwimExperiment(experimentId,current=>({annotations:[...current.annotations,event]}));setError(null);
   };
-  if(!experiment)return <div className="page not-found"><h1>Experimento não encontrado</h1><Button onClick={()=>navigate({name:"dashboard"})}>Voltar</Button></div>;
+  if(!experiment)return <div className="page not-found"><h1>{t("Experimento não encontrado")}</h1><Button onClick={()=>navigate({name:"dashboard"})}>{t("Voltar")}</Button></div>;
   const useOriginal=Boolean(originalUrl);
   const displayedWidth=videoSize?.src===videoSource?videoSize.width:result?.video.width??1;
   const displayedHeight=videoSize?.src===videoSource?videoSize.height:result?.video.height??1;
@@ -180,7 +181,7 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
     <ResultHeader experiment={experiment} onBack={() => navigate({ name: "dashboard" })}
       description={[...experiment.subjects.map(subject => subject.subjectId), experiment.group, experiment.video.filename].filter(Boolean).join(" · ")}/>
     {error&&visibleView!=="runs"&&<div role="alert" className="validation-box invalid"><Info size={16}/>{error}</div>}
-    <ResultTabs id="fst-view" label="Áreas da análise FST" value={visibleView} onChange={setView}/>
+    <ResultTabs id="fst-view" label={t("Áreas da análise FST")} value={visibleView} onChange={setView}/>
     <ResultPanel id="fst-view" view="summary" active={visibleView}>
       {visibleView === "summary" && <ForcedSwimSummary experiment={experiment}
         result={colabSelected ? selectedColabResult : local.result}
@@ -194,7 +195,7 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
           defaultEngine={experiment.trackingSelection?.engine ?? "colab"} local={local}
           colab={{ run: () => void run(), connected: summary.connected, job: workflowJob, error,
             panel: <section className="panel results-runs-panel">
-      <h2>Execuções no Colab</h2>
+      <h2>{t("Execuções no Colab")}</h2>
       <div className="fst-history">
         {history.length ? history.map((job) => (
           <button type="button" key={job.jobId} className={job.jobId===selectedJobId?"active":""}
@@ -202,23 +203,23 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
             aria-pressed={job.jobId===selectedJobId}
             onClick={()=>{if(job.jobId!==selectedJobId){setResult(null);setSelectedJobId(job.jobId)}
               if(job.resultsReady){updateForcedSwimExperiment(experimentId,{trackingSelection:{engine:"colab",jobId:job.jobId},status:"review"});setView("video")}}}>
-            <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong>
+            <strong>{new Date(job.createdAt).toLocaleString(getAppLanguage())}</strong>
             <span>{jobStatus(job.status)} · {job.jobId.slice(0,8)}</span>
           </button>
-        )) : <p>Nenhuma execução registrada.</p>}
+        )) : <p>{t("Nenhuma execução registrada.")}</p>}
       </div>
       </section> }} />
     </div>
     <div className="fst-result-content">
-    {colabSelected&&!result&&!loadingResult&&visibleView!=="runs"&&visibleView!=="video"&&visibleView!=="summary"&&<section className="panel"><h2>Resultado FST</h2><p>Selecione uma execução concluída na aba Análise.</p></section>}
-    {colabSelected&&loadingResult&&<p role="status">Carregando dados FST da execução…</p>}
+    {colabSelected&&!result&&!loadingResult&&visibleView!=="runs"&&visibleView!=="video"&&visibleView!=="summary"&&<section className="panel"><h2>{t("Resultado FST")}</h2><p>{t("Selecione uma execução concluída na aba Análise.")}</p></section>}
+    {colabSelected&&loadingResult&&<p role="status">{t("Carregando dados FST da execução…")}</p>}
     {colabSelected&&result&&<>
       <ResultPanel id="fst-view" view="trajectory" active={visibleView}><BoxTrajectoryView tracks={colabTracks} width={result.video.width} height={result.video.height}/></ResultPanel>
       <ResultPanel id="fst-view" view="details" active={visibleView}>
-        <AnalysisDetailsLayout video={<DetailsVideoCard description="Vídeo e observações sincronizados por cilindro.">
+        <AnalysisDetailsLayout video={<DetailsVideoCard description={t("Vídeo e observações sincronizados por cilindro.")}>
         <DetailsVideoStage className="fst-player" canExpand={Boolean(videoSource)} style={{aspectRatio:`${displayedWidth}/${displayedHeight}`,maxWidth:`${690*displayedWidth/displayedHeight}px`}}>
-          {videoSource?<video ref={playerRef} src={videoSource} controls controlsList="nofullscreen" playsInline onLoadedMetadata={e=>{if(e.currentTarget.videoWidth>0&&e.currentTarget.videoHeight>0)setVideoSize({src:videoSource,width:e.currentTarget.videoWidth,height:e.currentTarget.videoHeight})}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onSeeked={e=>setTime(e.currentTarget.currentTime)}/>:<div className="fst-player-empty">Vídeo indisponível neste dispositivo. {labeledVideoError||"Os dados por frame permanecem abaixo."}</div>}
-          {useOriginal&&<svg className="fst-overlay" viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label="Caixas e pontos sincronizados">
+          {videoSource?<video ref={playerRef} src={videoSource} controls controlsList="nofullscreen" playsInline onLoadedMetadata={e=>{if(e.currentTarget.videoWidth>0&&e.currentTarget.videoHeight>0)setVideoSize({src:videoSource,width:e.currentTarget.videoWidth,height:e.currentTarget.videoHeight})}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onSeeked={e=>setTime(e.currentTarget.currentTime)}/>:<div className="fst-player-empty">{t("Vídeo indisponível neste dispositivo. ")}{labeledVideoError||t("Os dados por frame permanecem abaixo.")}</div>}
+          {useOriginal&&<svg className="fst-overlay" viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label={t("Caixas e pontos sincronizados")}>
             {frameData.map((item,i)=>{const tank=result.tanks.find(value=>value.animalId===item.animalId);if(!tank)return null;return item.presence==="IN_TANK"?<g key={item.animalId}>
               {showBoxes&&item.bbox&&<rect x={item.bbox.x} y={item.bbox.y} width={item.bbox.width} height={item.bbox.height} fill="none" stroke={i?"#e9b85c":"#51ddce"} strokeWidth={Math.max(2,result.video.width/500)}/>}
               {showPoints&&framePoses.filter(p=>p.animalId===item.animalId&&displayableFstPose(p,tank,item.presence)).map((p,k)=><circle key={k} cx={p.xPx!} cy={p.yPx!} r={Math.max(2,result.video.width/350)} fill={i?"#e9b85c":"#51ddce"}/>)}
@@ -226,25 +227,25 @@ export function ForcedSwimResults({experimentId}:{experimentId:string}) {
             </g>:<text key={item.animalId} x={tank.roiPx.x+5} y={tank.roiPx.y+22} fill={item.presence==="UNCERTAIN"?"#e9b85c":"#bbb"} stroke="#111" strokeWidth="3" paintOrder="stroke" fontSize={Math.max(15,result.video.width/75)}>{item.animalId}: {item.presence}</text>})}
           </svg>}
         </DetailsVideoStage>
-        <div className="fst-player-controls"><Button variant="secondary" onClick={()=>seek(time-1/result.video.fps)} icon={<SkipBack size={15}/>}>Frame anterior</Button><Button variant="secondary" onClick={()=>{const p=playerRef.current;if(!p)return;if(p.paused)void p.play();else p.pause()}} icon={playerRef.current?.paused?<Play size={15}/>:<Pause size={15}/>}>Pausar / reproduzir</Button><Button variant="secondary" onClick={()=>seek(time+1/result.video.fps)} icon={<SkipForward size={15}/>}>Próximo frame</Button><span>Frame {frame+1}/{result.video.frameCount} · {time.toFixed(2)} s</span></div>
-        <input className="fst-seek" type="range" min="0" max={result.video.frameCount-1} step="1" value={frame} aria-label="Buscar frame" onChange={e=>seek(Number(e.target.value)/result.video.fps)}/>
-        {useOriginal&&<p className="fst-note">Caixas e pontos usam as coordenadas da análise e acompanham as dimensões reais do vídeo exibido. Revise o MP4 anotado e os dados por frame em casos de dúvida.</p>}
-        <div className="fst-visibility"><label><input type="checkbox" checked={showBoxes} onChange={e=>setShowBoxes(e.target.checked)}/> Caixas dinâmicas</label><label><input type="checkbox" checked={showPoints} onChange={e=>setShowPoints(e.target.checked)}/> Pontos anatômicos</label></div>
-        {!useOriginal&&<p className="fst-note">A visibilidade das caixas e pontos no MP4 anotado é fixa. Reanexe o vídeo original para controlar os overlays.</p>}
+        <div className="fst-player-controls"><Button variant="secondary" onClick={()=>seek(time-1/result.video.fps)} icon={<SkipBack size={15}/>}>{t("Frame anterior")}</Button><Button variant="secondary" onClick={()=>{const p=playerRef.current;if(!p)return;if(p.paused)void p.play();else p.pause()}} icon={playerRef.current?.paused?<Play size={15}/>:<Pause size={15}/>}>{t("Pausar / reproduzir")}</Button><Button variant="secondary" onClick={()=>seek(time+1/result.video.fps)} icon={<SkipForward size={15}/>}>{t("Próximo frame")}</Button><span>Frame {frame+1}/{result.video.frameCount} · {time.toFixed(2)} s</span></div>
+        <input className="fst-seek" type="range" min="0" max={result.video.frameCount-1} step="1" value={frame} aria-label={t("Buscar frame")} onChange={e=>seek(Number(e.target.value)/result.video.fps)}/>
+        {useOriginal&&<p className="fst-note">{t("Caixas e pontos usam as coordenadas da análise e acompanham as dimensões reais do vídeo exibido. Revise o MP4 anotado e os dados por frame em casos de dúvida.")}</p>}
+        <div className="fst-visibility"><label><input type="checkbox" checked={showBoxes} onChange={e=>setShowBoxes(e.target.checked)}/>{t(" Caixas dinâmicas")}</label><label><input type="checkbox" checked={showPoints} onChange={e=>setShowPoints(e.target.checked)}/>{t(" Pontos anatômicos")}</label></div>
+        {!useOriginal&&<p className="fst-note">{t("A visibilidade das caixas e pontos no MP4 anotado é fixa. Reanexe o vídeo original para controlar os overlays.")}</p>}
 
         </DetailsVideoCard>}>
           <ResultMotionChart tracks={colabTracks} width={result.video.width} height={result.video.height} time={time} onSeek={seek}/>
           <PresenceResultChart subjects={result.subjects} frames={result.frames}/>
-          <Card className="fst-review-panel"><CardHeader><CardTitle>Revisão de intervalos</CardTitle></CardHeader><CardContent>
-            <SelectMenu label="Animal em revisão" value={selectedAnimal} onChange={setSelectedAnimal} options={result.subjects.map(subject=>({value:subject.animalId,label:`${subject.animalId} · ${subject.subjectId}`}))}/>
-<p>Marque trechos para revisão. Cada evento mantém sujeito, intervalo, autor manual, versão e execução.</p><div className="fst-annotation-form"><label>Início (s)<input type="number" min="0" step="0.1" value={startSec} onChange={e=>setStartSec(Number(e.target.value))}/></label><label>Fim (s)<input type="number" min="0" step="0.1" value={endSec} onChange={e=>setEndSec(Number(e.target.value))}/></label><SelectMenu label="Rótulo da revisão" value={label} onChange={value=>setLabel(value as FstBehavior)} options={labels.map(value=>({value,label:value}))}/><Button onClick={annotate}>Registrar intervalo</Button></div>
-        <div className="fst-review-shortlist"><h3>Trechos sugeridos para revisão</h3>{result.reviewShortlist.filter(item=>item.animalId===selectedAnimal).slice(0,16).map(item=><button key={`${item.animalId}-${item.startSec}`} onClick={()=>{seek(item.startSec);setStartSec(item.startSec);setEndSec(item.endSec)}}>{item.startSec.toFixed(1)}–{item.endSec.toFixed(1)} s · {item.reason==="LOWER_OBSERVED_MOTION"?"Menor movimento observado":item.reason==="HIGHER_OBSERVED_MOTION"?"Maior movimento observado":"Tracking insuficiente"} <ArrowRight size={14}/></button>)}{result.frames.filter(f=>f.animalId===selectedAnimal&&f.presence==="UNCERTAIN").filter((_,i)=>i%Math.max(1,Math.round(result.video.fps))===0).slice(0,5).map(f=><button key={`uncertain-${f.frame}`} onClick={()=>{seek(f.timestampSec);setStartSec(f.timestampSec);setEndSec(Math.min(result.video.frameCount/result.video.fps,f.timestampSec+1))}}>{f.timestampSec.toFixed(1)} s · Presença incerta <ArrowRight size={14}/></button>)}</div>
-        <ol className="fst-annotations">{annotations.map(a=><li key={a.id}><strong>{a.animalId} · {a.label}</strong><span>{a.startSec.toFixed(1)}–{a.endSec.toFixed(1)} s · manual · {new Date(a.createdAt).toLocaleString("pt-BR")}</span></li>)}</ol>
+          <Card className="fst-review-panel"><CardHeader><CardTitle>{t("Revisão de intervalos")}</CardTitle></CardHeader><CardContent>
+            <SelectMenu label={t("Animal em revisão")} value={selectedAnimal} onChange={setSelectedAnimal} options={result.subjects.map(subject=>({value:subject.animalId,label:`${subject.animalId} · ${subject.subjectId}`}))}/>
+<p>{t("Marque trechos para revisão. Cada evento mantém sujeito, intervalo, autor manual, versão e execução.")}</p><div className="fst-annotation-form"><label>{t("Início (s)")}<input type="number" min="0" step="0.1" value={startSec} onChange={e=>setStartSec(Number(e.target.value))}/></label><label>{t("Fim (s)")}<input type="number" min="0" step="0.1" value={endSec} onChange={e=>setEndSec(Number(e.target.value))}/></label><SelectMenu label={t("Rótulo da revisão")} value={label} onChange={value=>setLabel(value as FstBehavior)} options={labels.map(value=>({value,label:value}))}/><Button onClick={annotate}>{t("Registrar intervalo")}</Button></div>
+        <div className="fst-review-shortlist"><h3>{t("Trechos sugeridos para revisão")}</h3>{result.reviewShortlist.filter(item=>item.animalId===selectedAnimal).slice(0,16).map(item=><button key={`${item.animalId}-${item.startSec}`} onClick={()=>{seek(item.startSec);setStartSec(item.startSec);setEndSec(item.endSec)}}>{item.startSec.toFixed(1)}–{item.endSec.toFixed(1)} s · {item.reason==="LOWER_OBSERVED_MOTION"?t("Menor movimento observado"):item.reason==="HIGHER_OBSERVED_MOTION"?t("Maior movimento observado"):t("Tracking insuficiente")} <ArrowRight size={14}/></button>)}{result.frames.filter(f=>f.animalId===selectedAnimal&&f.presence==="UNCERTAIN").filter((_,i)=>i%Math.max(1,Math.round(result.video.fps))===0).slice(0,5).map(f=><button key={`uncertain-${f.frame}`} onClick={()=>{seek(f.timestampSec);setStartSec(f.timestampSec);setEndSec(Math.min(result.video.frameCount/result.video.fps,f.timestampSec+1))}}>{f.timestampSec.toFixed(1)}{t(" s · Presença incerta ")}<ArrowRight size={14}/></button>)}</div>
+        <ol className="fst-annotations">{annotations.map(a=><li key={a.id}><strong>{a.animalId} · {a.label}</strong><span>{a.startSec.toFixed(1)}–{a.endSec.toFixed(1)}{t(" s · manual · ")}{new Date(a.createdAt).toLocaleString(getAppLanguage())}</span></li>)}</ol>
 
           </CardContent></Card>
         </AnalysisDetailsLayout>
       </ResultPanel>
-      <section className="fst-exports" role="tabpanel" id="fst-view-exports-panel" aria-labelledby="fst-view-exports-tab" hidden={visibleView!=="exports"}><h2>Exportações FST</h2><p>Arquivos da execução selecionada, separados das métricas de Campo Aberto.</p><div>{artifacts.map(file=><a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}{labeledVideo&&<a href={labeledVideo} download="fst_annotated.mp4"><Download size={15}/>MP4 anotado</a>}</div><Button variant="secondary" disabled={!manifest} onClick={()=>downloadText(`fst-${result.runId}-manifest-reviewed.json`,JSON.stringify({...manifest,reviewExportedAt:new Date().toISOString(),manualAnnotations:annotations},null,2),"application/json")}>Exportar manifesto com revisão humana</Button></section>
+      <section className="fst-exports" role="tabpanel" id="fst-view-exports-panel" aria-labelledby="fst-view-exports-tab" hidden={visibleView!=="exports"}><h2>{t("Exportações FST")}</h2><p>{t("Arquivos da execução selecionada, separados das métricas de Campo Aberto.")}</p><div>{artifacts.map(file=><a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}{labeledVideo&&<a href={labeledVideo} download="fst_annotated.mp4"><Download size={15}/>{t("MP4 anotado")}</a>}</div><Button variant="secondary" disabled={!manifest} onClick={()=>downloadText(`fst-${result.runId}-manifest-reviewed.json`,JSON.stringify({...manifest,reviewExportedAt:new Date().toISOString(),manualAnnotations:annotations},null,2),"application/json")}>{t("Exportar manifesto com revisão humana")}</Button></section>
     </>}
     </div>
   </div>}</ForcedSwimLocalPanel>;

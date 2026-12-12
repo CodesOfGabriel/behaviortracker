@@ -7,16 +7,18 @@ import cv2 as cv
 import numpy as np
 
 
-def capture(video, ffmpeg=None, ffprobe=None):
+def capture(video, ffmpeg=None, ffprobe=None, *, autorotate=None):
     reader=cv.VideoCapture(str(video))
     if reader.isOpened():
+        if autorotate is not None:
+            reader.set(cv.CAP_PROP_ORIENTATION_AUTO, int(autorotate))
         return reader
     reader.release()
-    return FFmpegCapture(video,ffmpeg,ffprobe)
+    return FFmpegCapture(video, ffmpeg, ffprobe, autorotate=bool(autorotate))
 
 
 class FFmpegCapture:
-    def __init__(self,video,ffmpeg=None,ffprobe=None):
+    def __init__(self,video,ffmpeg=None,ffprobe=None,*,autorotate=False):
         self.video=str(video);self.ffmpeg=str(ffmpeg or shutil.which("ffmpeg") or "")
         sibling=Path(self.ffmpeg).with_name(Path(self.ffmpeg).name.replace("ffmpeg","ffprobe")) if self.ffmpeg else None
         probe=ffprobe or (str(sibling) if sibling and sibling.is_file() else shutil.which("ffprobe"))
@@ -25,6 +27,10 @@ class FFmpegCapture:
                               capture_output=True,text=True,check=True)
         stream=json.loads(result.stdout)["streams"][0]
         self.width=int(stream["width"]);self.height=int(stream["height"])
+        self.autorotate = autorotate
+        rotation = next((entry["rotation"] for entry in stream.get("side_data_list", []) if "rotation" in entry), 0)
+        if autorotate and float(rotation) % 180 == 90:
+            self.width, self.height = self.height, self.width
         a,b=map(int,stream["avg_frame_rate"].split("/"));self.fps=a/b
         self.count=int(stream.get("nb_frames") or 0)
         self.process=None;self.position=0;self.seek=0
@@ -41,7 +47,9 @@ class FFmpegCapture:
 
     def read(self):
         if self.process is None:
-            command=[self.ffmpeg,"-v","error","-nostdin","-noautorotate"]
+            command=[self.ffmpeg,"-v","error","-nostdin"]
+            if not self.autorotate:
+                command.append("-noautorotate")
             if self.seek:command.extend(["-ss",str(self.seek/self.fps)])
             command.extend(["-i",self.video,"-map","0:v:0","-an","-sn","-dn","-fps_mode","passthrough",
                             "-f","rawvideo","-pix_fmt","bgr24","pipe:1"])

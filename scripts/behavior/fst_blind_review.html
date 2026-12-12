@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anotação cega · Nado Forçado</title>
+<style>
+  :root { font: 16px system-ui, sans-serif; background: #f3f7f5; color: #152b25; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1150px; margin: auto; padding: 24px clamp(12px, 4vw, 48px); }
+  h1 { margin: 0 0 10px; font-size: clamp(1.65rem, 4vw, 2.15rem); }
+  h2 { margin: 0 0 12px; font-size: 1.12rem; }
+  p { margin: 0 0 12px; }
+  .panel { background: #fff; border: 1px solid #c9d8d2; border-radius: 12px; margin: 14px 0; padding: 16px; }
+  .row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .row + .row { margin-top: 10px; }
+  .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 14px; }
+  .columns .panel { margin: 0; }
+  label { display: grid; gap: 4px; font-size: .875rem; font-weight: 650; }
+  input, select, button { font: inherit; color: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid #758e83; min-height: 36px; max-width: 100%; background: #fff; }
+  button { cursor: pointer; }
+  button.primary { background: #175a45; color: #fff; border-color: #175a45; }
+  button:disabled, fieldset:disabled button { opacity: .54; cursor: default; }
+  :focus-visible { outline: 3px solid #347a64; outline-offset: 2px; }
+  video { display: block; width: 100%; height: min(55vh, 505px); object-fit: contain; background: #14221f; border-radius: 8px; }
+  video.pick { cursor: crosshair; }
+  input[type=range] { width: 100%; padding: 0; accent-color: #175a45; }
+  input[type=number] { width: 106px; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  output { font-variant-numeric: tabular-nums; }
+  ul { padding-left: 18px; margin: 10px 0 0; }
+  li { padding: 6px 0; }
+  li button { margin-left: 6px; }
+  #status { min-height: 24px; padding: 0; margin: 12px 0 0; }
+</style>
+<main>
+  <h1>Anotação cega de Nado Forçado</h1>
+  <p>Revise a gravação, marque os intervalos por animal e registre pontos anatômicos apenas quando estiverem visíveis.</p>
+  <div class="panel row">
+    <label>Manifesto da gravação<input id="manifest" type="file" accept="application/json,.json"></label>
+    <label>Vídeo da revisão<input id="media" type="file" accept="video/*,.mov,.mp4" disabled></label>
+    <label>ID do anotador<input id="reviewer" autocomplete="off" maxlength="64"></label>
+    <label>Animal ou cilindro<select id="subject" aria-label="Animal ou cilindro"></select></label>
+  </div>
+  <fieldset id="review" disabled>
+    <section class="panel" aria-label="Vídeo">
+      <video id="video" preload="metadata" playsinline aria-label="Gravação sem marcações"></video>
+      <input id="timeline" type="range" min="0" max="0" value="0" step="1" aria-label="Posição por quadro">
+      <div class="row">
+        <button id="play">Reproduzir</button><button id="prev" aria-label="Quadro anterior">−1 quadro</button>
+        <button id="next" aria-label="Próximo quadro">+1 quadro</button>
+        <label>Velocidade<select id="rate"><option value=".25">0,25×</option><option value=".5">0,5×</option><option value="1" selected>1×</option></select></label>
+        <output id="time"></output>
+      </div>
+    </section>
+    <div class="columns">
+      <section class="panel" aria-labelledby="interval-heading">
+        <h2 id="interval-heading">Intervalo de comportamento</h2>
+        <div class="row">
+          <label>Início (quadro)<input id="start" inputmode="numeric" type="number" min="0" step="1"></label><button id="mark-start">Início aqui</button>
+          <label>Fim exclusivo (quadro)<input id="end" inputmode="numeric" type="number" min="1" step="1"></label><button id="mark-end">Fim aqui</button>
+          <button id="end-recording">Fim do vídeo</button>
+        </div>
+        <div class="row">
+          <label>Estado<select id="state">
+            <option value="immobility">Imobilidade</option><option value="swimming">Natação</option><option value="climbing">Escalada</option>
+            <option value="uncertain">Incerto</option><option value="handling">Manipulação</option><option value="transition">Transição</option><option value="absent">Animal ausente</option>
+          </select></label>
+          <button class="primary" id="save-interval">Salvar intervalo</button>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="anatomy-heading">
+        <h2 id="anatomy-heading">Anatomia e visibilidade</h2>
+        <div class="row">
+          <label>Ponto<select id="point"><option value="head_midpoint">Centro da cabeça</option><option value="neck">Nuca</option><option value="mid_back">Centro do dorso</option></select></label>
+          <label>Visibilidade<select id="visibility"><option value="visible">Visível</option><option value="occluded">Oculto</option><option value="unscorable">Indeterminável</option></select></label>
+          <button class="primary" id="save-point">Selecionar ponto no vídeo</button>
+        </div>
+      </section>
+    </div>
+    <section class="panel" aria-labelledby="saved-heading">
+      <h2 id="saved-heading">Anotações salvas</h2>
+      <div class="row">
+        <button class="primary" id="export">Baixar anotações</button>
+        <label>Continuar revisão<input id="resume" type="file" accept="application/json,.json"></label>
+        <output id="counts"></output>
+      </div>
+      <details><summary>Ver anotações do animal selecionado</summary><ul id="saved"></ul></details>
+    </section>
+  </fieldset>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script src="fst_blind_review.js"></script>
+</html>

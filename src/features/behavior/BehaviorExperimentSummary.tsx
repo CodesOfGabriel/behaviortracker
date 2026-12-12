@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { useEffect, useState } from "react";
 import { MoveUp } from "lucide-react";
 import type { OpenFieldExperiment } from "../../types";
@@ -61,37 +62,37 @@ export function BehaviorExperimentSummary({experiment,onOpen,compact=true}: {exp
     const counts=rearingEpisodeCounts(source,candidates??[],events);
     const reviewedAvailable=Boolean(trackingId&&(annotations!==null||data));
     const pendingAvailable=(candidates!==null||data!==null)&&(!trackingId||annotations!==null);
-    return <article className="metric-card metric-rearing" aria-label="Episódios de rearing">
+    return <article className="metric-card metric-rearing" aria-label={t("Episódios de rearing")}>
       <div className="metric-icon rearing"><MoveUp size={20} aria-hidden="true"/></div>
-      <span>Episódios de rearing</span>
+      <span>{t("Episódios de rearing")}</span>
       <dl className="rearing-counts" aria-live="polite">
-        <div><dt>Revisados</dt><dd>{reviewedAvailable?counts.confirmed.toLocaleString("pt-BR"):"—"}</dd></div>
-        <div><dt>Não revisados</dt><dd>{pendingAvailable?counts.pending.toLocaleString("pt-BR"):"—"}</dd></div>
+        <div><dt>{t("Revisados")}</dt><dd>{reviewedAvailable?counts.confirmed.toLocaleString(getAppLanguage()):"—"}</dd></div>
+        <div><dt>{t("Não revisados")}</dt><dd>{pendingAvailable?counts.pending.toLocaleString(getAppLanguage()):"—"}</dd></div>
       </dl>
-      {reviewedAvailable&&<small>{counts.rejected.toLocaleString("pt-BR")} {counts.rejected===1?"proposta rejeitada":"propostas rejeitadas"}</small>}
-      {(candidateError||annotationError||error)&&<small role="status">Parte da revisão de rearing está indisponível.</small>}
-      {isTauriRuntime()&&trackingId&&<Button variant="secondary" size="sm" onClick={onOpen}>Abrir rearing</Button>}
+      {reviewedAvailable&&<small>{counts.rejected.toLocaleString(getAppLanguage())} {counts.rejected===1?t("proposta rejeitada"):t("propostas rejeitadas")}</small>}
+      {(candidateError||annotationError||error)&&<small role="status">{t("Parte da revisão de rearing está indisponível.")}</small>}
+      {isTauriRuntime()&&trackingId&&<Button variant="secondary" size="sm" onClick={onOpen}>{t("Abrir rearing")}</Button>}
     </article>;
   }
   if(!isTauriRuntime()||!trackingId||!digest)return null;
   const manual=manualRearingSummary(source);
   const hasManual=manual.count>0||source.some(entry=>entry.type==="PROPOSAL_REVIEW");
-  return <section className="panel behavior-summary" aria-label="Resumo de rearing da execução selecionada">
+  return <section className="panel behavior-summary" aria-label={t("Resumo de rearing da execução selecionada")}>
     {annotationError&&<p role="alert">{annotationError}</p>}
-    {hasManual&&<section className="behavior-metrics" aria-label="Rearing · revisão manual">
-      <h3>Rearing · revisão manual</h3>
+    {hasManual&&<section className="behavior-metrics" aria-label={t("Rearing · revisão manual")}>
+      <h3>{t("Rearing · revisão manual")}</h3>
       <div className="behavior-metric-grid">{[
-        ["Rearing confirmado", manual.count],
-        ["Com apoio", manual.supported],
-        ["Sem apoio", manual.unsupported],
-        ["Apoio indeterminado", manual.count-manual.supported-manual.unsupported],
-        ["Tempo em intervalos anotados", manual.durationSec==null?"Não medido":`${manual.durationSec.toLocaleString("pt-BR",{maximumFractionDigits:2})} s`],
+        [t("Rearing confirmado"), manual.count],
+        [t("Com apoio"), manual.supported],
+        [t("Sem apoio"), manual.unsupported],
+        [t("Apoio indeterminado"), manual.count-manual.supported-manual.unsupported],
+        [t("Tempo em intervalos anotados"), manual.durationSec==null?t("Não medido"):`${manual.durationSec.toLocaleString(getAppLanguage(),{maximumFractionDigits:2})} s`],
       ].map(([label,value])=><div className="behavior-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-      <p>{manual.withoutDuration} ápices confirmados sem início e fim anotados.</p>
+      <p>{manual.withoutDuration}{t(" ápices confirmados sem início e fim anotados.")}</p>
     </section>}
     {error&&<p role="alert">{error}</p>}
     {data?<><BehaviorMetricSummary metrics={data.result.metrics} events={events}/>
-      <p className="behavior-help">Modelo {data.result.manifest.model.modelVersion} · execução {selected.slice(0,8)} · mesmo vídeo e tracking dos indicadores acima.</p></>:!hasManual&&<><h3>Exploração vertical</h3><p>{state&&state!=="succeeded"?"A execução comportamental selecionada ainda não possui resultado concluído.":"Rearing ainda não mensurado neste tracking. Anote os episódios ou selecione uma classificação na aba Rearing."}</p></>}
-    <Button variant="secondary" size="sm" onClick={onOpen}>{data||hasManual?"Revisar episódios de rearing":"Abrir rearing"}</Button>
+      <p className="behavior-help">{t("Modelo ")}{data.result.manifest.model.modelVersion}{t(" · execução ")}{selected.slice(0,8)}{t(" · mesmo vídeo e tracking dos indicadores acima.")}</p></>:!hasManual&&<><h3>{t("Exploração vertical")}</h3><p>{state&&state!=="succeeded"?t("A execução comportamental selecionada ainda não possui resultado concluído."):t("Rearing ainda não mensurado neste tracking. Anote os episódios ou selecione uma classificação na aba Rearing.")}</p></>}
+    <Button variant="secondary" size="sm" onClick={onOpen}>{data||hasManual?t("Revisar episódios de rearing"):t("Abrir rearing")}</Button>
   </section>;
 }

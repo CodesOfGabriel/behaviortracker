@@ -1,6 +1,7 @@
 export type Point = { x: number; y: number };
 export type BoundingBox = { x: number; y: number; width: number; height: number };
 export type TrackingSelection = { engine: "opencv" | "colab"; jobId: string };
+export type LocalAnalysisSubmission = { jobId: string; previousSelection?: TrackingSelection };
 export type Quadrilateral = [Point, Point, Point, Point];
 export type AnalysisEngineId = "superanimal_video_adapt_b_legacy" | "wistar_superanimal_hybrid_v1" | "fst_superanimal_quadruped_v1" | "wistar_ram_hybrid_v1";
 
@@ -112,6 +113,7 @@ export interface OpenFieldExperiment {
   corrections: CorrectionEvent[];
   behaviorReviewed?: Partial<Record<BehaviorLabel, boolean>>;
   trackingSelection?: TrackingSelection;
+  localAnalysisSubmission?: LocalAnalysisSubmission;
   behaviorSelections?: Record<string, {jobId: string; videoSha256: string}>;
   trackingReviews?: Record<string, { referencePoint: string }>;
   legacyReviewSource?: string;
@@ -133,7 +135,7 @@ export interface ForcedSwimExperiment {
   testType: "forced_swim"; status: ExperimentStatus; createdAt: string; updatedAt: string;
   video: VideoMetadata; calibrationThumbnailDataUrl?: string;
   subjects: ForcedSwimSubject[]; tanks: TankConfig[];
-  annotations: FstAnnotation[]; trackingSelection?: TrackingSelection;
+  annotations: FstAnnotation[]; trackingSelection?: TrackingSelection; localAnalysisSubmission?: LocalAnalysisSubmission;
 }
 export type ArmId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export interface RadialArm {
@@ -180,7 +182,7 @@ export interface RadialMazeExperiment {
   geometry: RadialMazeGeometry; visitPolicy: RamVisitPolicy;
   geometryHistory?: RadialMazeGeometry[];
   rewardRemovals?: RamRewardRemoval[];
-  corrections: CorrectionEvent[]; trackingSelection?: TrackingSelection;
+  corrections: CorrectionEvent[]; trackingSelection?: TrackingSelection; localAnalysisSubmission?: LocalAnalysisSubmission;
   spatialCalibration?: { pixelsPerCm: number; method: "planar_uniform" };
   wistarReferenceLengthCm?: number;
 }
@@ -216,18 +218,24 @@ export type BodyAxisObservation={schemaVersion:"body-axis-2";frameIndex:number;t
   rawAngleRad:number|null;angleRad:number|null;anisotropy:number|null;filtered:boolean;anatomicalPose:false};
 
 export type WistarLandmark = "nose" | "head_midpoint" | "neck" | "tail_base";
+type ExperimentalLandmarkObservation = { raw: Point | null; score: number | null; point: Point | null;
+  state: "observed" | "estimated" | "unknown"; reason: string | null };
 export interface WistarLabObservation {
   schemaVersion: "wistar-lab-anatomy-1";
   frameIndex: number;
   timestampSec: number;
+  modelId?: "oft_resnet50_d";
+  cropSource?: "learned_landmark_region_v1" | "observed_body_fallback";
+  localizerSha256?: string;
   modelVersion: string;
   modelSha256: string;
   region: string;
   trackingBox: BoundingBox | null;
-  anatomicalSearchBox: (BoundingBox & { scale: number; tx: number; ty: number }) | null;
+  anatomicalSearchBox: (BoundingBox & { scale?: number; tx?: number; ty?: number }) | null;
   predictionBackend?: string | null;
-  landmarks: Record<WistarLandmark, { raw: Point | null; score: number | null; point: Point | null;
-    state: "observed" | "estimated" | "unknown"; reason: string | null }>;
+  landmarks: Record<WistarLandmark, ExperimentalLandmarkObservation> & {
+    mid_back?: ExperimentalLandmarkObservation;
+  };
   orientation: { level: 1 | 2 | 3 | null; state: "observed" | "estimated" | "unoriented" | "unknown";
     angleDeg: number | null; source: string | null; uncertainty: string };
   skeleton: { points: Point[]; state: "anchored" | "estimated" | "geometry"; source: string; anatomicalLandmarks: false } | null;

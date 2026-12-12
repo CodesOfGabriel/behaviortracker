@@ -27,7 +27,17 @@ O **Behavior Tracker** integra técnicas de visão computacional, processamento 
 
 A aplicação separa três problemas: **localização do animal**, **representação da postura** e **interpretação do comportamento**. Um resultado de tracking, mesmo visualmente plausível, não é automaticamente uma classificação comportamental ou uma medida anatômica válida.
 
-Desenvolvido por **Gabriel Santos** e **Thiago Vargas**, em parceria entre o **Laboratório Neurocell** e o **NeuroLab da Universidade Federal de Pelotas (UFPel)**.
+### Autoria
+
+- **Gabriel Silva Santos** — Criador, primeiro autor e desenvolvedor principal.
+- **Thiago Alves Vargas** — Coautor, responsável pela metodologia científica.
+- **Fermina Francesca Alves Vargas** (VARGAS, F. F. A.) — Coautora, contribuição com dados de pesquisa.
+
+### Agradecimentos
+
+- **NeuraLab** — Coordenado pela Profa. Bruna Ferrari Deniz.
+- **Neurocell** — Coordenado pela Profa. Izabel Cristina Custodio de Souza.
+- **Yuri Beno, PhD** — Por explorar a fundo a análise comportamental em vídeo e compartilhar os fundamentos matemáticos que ajudaram a desenvolver este aplicativo. [La Trobe University](https://www.linkedin.com/school/11894/)
 
 ## Protocolos experimentais
 
@@ -827,7 +837,7 @@ Os arquivos disponíveis dependem do protocolo e modo de execução. Futuros art
 | Inferência neural | PyTorch, TorchVision, DeepLabCut, HRNet |
 | Execução remota | Google Colab via MCP |
 
-A documentação técnica inclui [processamento local](docs/local-classical-processing.md), [overlays](docs/local-video-overlays.md), [métricas no piso](docs/local-floor-box-metrics.md), [distribuição de modelos](docs/MODEL_DELIVERY_V2.md), [estado da implementação](docs/IMPLEMENTATION_STATUS.md) e [validação com dados próprios](docs/VALIDATION_GUIDE.md).
+A documentação técnica inclui [processamento local](docs/local-classical-processing.md), [registro de benchmarks locais](docs/LOCAL_ANALYSIS_BENCHMARKS.md), [overlays](docs/local-video-overlays.md), [métricas no piso](docs/local-floor-box-metrics.md), [distribuição de modelos](docs/MODEL_DELIVERY_V2.md), [estado da implementação](docs/IMPLEMENTATION_STATUS.md) e [validação com dados próprios](docs/VALIDATION_GUIDE.md).
 
 Para desenvolvedores, o site e o deploy são descritos em [deploy-web.yml](.github/workflows/deploy-web.yml) e [deploy-live.sh](scripts/deploy-live.sh); a distribuição desktop é independente do deploy web.
 
@@ -841,7 +851,7 @@ O desempenho varia conforme arena, câmera, linhagem, coloração, reflexos e oc
 
 ## Como citar
 
-Os metadados da versão corrente estão em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json). Ambos os autores estão afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel), conforme confirmação do responsável. Os metadados incluem os ORCIDs de Gabriel Silva Santos e Thiago Alves Vargas, fornecidos pelo responsável. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](docs/releases/CHANGELOG.md).
+Os metadados da versão corrente em [CITATION.cff](CITATION.cff) e [.zenodo.json](.zenodo.json) registram os três autores na ordem indicada em [Autoria](#autoria). Os três autores são afiliados ao Departamento de Fisiologia e Farmacologia, Instituto de Biologia, Universidade Federal de Pelotas (UFPel). Os metadados incluem os ORCIDs dos três autores, fornecidos pelo responsável. A edição científica do código-fonte é separada dos checkpoints neurais, datasets experimentais e instaladores. Consulte a [documentação do Zenodo](docs/ZENODO_PUBLICATION.md), a [revisão do conteúdo do arquivo](docs/releases/v0.1.7-source-review.md) e o [CHANGELOG](docs/releases/CHANGELOG.md).
 
 O código próprio do projeto adota a [Apache License 2.0](LICENSE), com autorização dos titulares confirmada pelo responsável. Dependências, pesos, datasets, mídias e marcas mantêm seus termos específicos. SuperAnimal e CoTracker têm restrições de uso não comercial; veja a [auditoria de licenças](docs/THIRD_PARTY_LICENSES.md) e os [avisos de terceiros](docs/licenses/THIRD_PARTY_NOTICES.md).
 
@@ -851,7 +861,7 @@ Referência científica definitiva da versão arquivada, publicada em **27 de no
 
 > Santos, Gabriel Silva; Vargas, Thiago Alves. (2026). *Behavior Tracker: An Open-Source Computational Platform for Automated Behavioral Analysis in Rodent Experiments* (Version 0.1.7) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24612625
 
-A data acima e `date-released` no CFF correspondem à release no GitHub (27/11/2026). O campo `publication_date` do registro Zenodo informa 28/11/2026; essa diferença está registrada na [documentação de publicação](docs/ZENODO_PUBLICATION.md), sem alteração do depósito.
+A data acima corresponde à release no GitHub em 27/11/2026. O campo `publication_date` do registro Zenodo informa 28/11/2026. Veja a [documentação de publicação](docs/ZENODO_PUBLICATION.md).
 
 Este DOI identifica o código-fonte da versão 0.1.7. Informe também a versão efetivamente utilizada na análise.
 

@@ -17,12 +17,12 @@ try:
     from opencv_engine import read_frames, timestamps, write_json
 except ImportError:
     from engine import read_frames, timestamps, write_json
-from .contracts import SCHEMA, FEATURES
+from .contracts import CACHED_SCHEMA, SCHEMA, FEATURES
 from .crop_extractor import CropExtractor
 from .motion_features import MotionFeatures
 from .observation_quality import behavior_observation_quality, crop_observation_quality
 from .silhouette_features import describe
-from .event_decoder import decode
+from .event_decoder import score_episodes
 from .metrics import calculate
 
 
@@ -233,35 +233,21 @@ def run(request_path):
         if request.get("sampleRateHz", 15) != inference.manifest["sampleRateHz"]:
             raise ValueError("Inference frequency must match the trained model")
         pending.mkdir()
-        rows, embeddings, metadata = extract(request, pending, cancelled, progress, inference)
+        schema = inference.manifest.get("featureSchema", SCHEMA)
+        if schema == CACHED_SCHEMA:
+            from .cached_rearing import extract_cached
+            rows, embeddings, metadata = extract_cached(
+                request, pending, inference.manifest.get("poseModelSha256"), cancelled, progress)
+        else:
+            rows, embeddings, metadata = extract(request, pending, cancelled, progress, inference)
         progress("classifying", report["framesProcessed"])
         start = time.perf_counter()
         scores = inference.classify(rows, embeddings, [r["observation"] == "OBSERVED" for r in rows], cancelled)
         metadata["timings"]["tcn_inference_time_sec"] = time.perf_counter()-start
-        predictions = []
-        for row, score in zip(rows, scores):
-            observed = row["observation"] == "OBSERVED"
-            p, sub = map(float, score)
-            subtype = sub if inference.manifest.get("subtypeTrained") else None
-            label = "NON_REARING" if p < inference.decoder["offsetThreshold"] else "REARING_UNSPECIFIED" if p >= inference.decoder["onsetThreshold"] else "UNKNOWN"
-            if label == "REARING_UNSPECIFIED" and subtype is not None:
-                label = "REARING_SUPPORTED" if sub >= inference.decoder["subtypeThreshold"] else "REARING_UNSUPPORTED" if sub <= 1-inference.decoder["subtypeThreshold"] else label
-            predictions.append(dict(frameIndex=row["frameIndex"], timestampSec=row["timestampSec"], endSec=row["endSec"],
-                gridTimeSec=row["gridTimeSec"], observation=row["observation"], pRearing=p if observed else None,
-                pSupportedGivenRearing=subtype if observed else None, pUnsupportedGivenRearing=1-subtype if observed and subtype is not None else None,
-                classification=label if observed else "UNKNOWN", scoreKind="probability" if inference.manifest.get("probabilityCalibrated") else "model_score"))
         progress("decoding", report["framesProcessed"])
         start = time.perf_counter()
-        events = decode(predictions, inference.decoder)
-        # Final frame labels follow decoded episodes, including hysteresis, rather than
-        # independently thresholding a score and calling every short spike an episode.
-        cursor = 0
-        for prediction in predictions:
-            while cursor < len(events) and events[cursor]["endSec"] <= prediction["timestampSec"]:
-                cursor += 1
-            event = events[cursor] if cursor < len(events) else None
-            inside = event and any(a <= prediction["timestampSec"] < b for a, b in event["observedIntervals"])
-            prediction["classification"] = event["behavior"] if inside else "NON_REARING" if prediction["observation"] == "OBSERVED" and prediction["pRearing"] < inference.decoder["offsetThreshold"] else "UNKNOWN"
+        predictions, events = score_episodes(rows, scores, inference.decoder,
+            inference.manifest.get("subtypeTrained"), inference.manifest.get("probabilityCalibrated"))
         metrics = calculate(predictions, events, metadata["durationSec"], metadata["analysisStartSec"])
         metrics.update(modelId=inference.manifest["modelId"], modelVersion=inference.manifest["modelVersion"])
         metadata["timings"]["event_decoder_time_sec"] = time.perf_counter()-start
@@ -278,7 +264,7 @@ def run(request_path):
                        observationCounts={state: sum(r["observation"] == state for r in rows) for state in ("OBSERVED", "UNCERTAIN", "UNOBSERVED")})
         write_json(pending/"quality_report.json", quality)
         metadata["timings"]["total_analysis_time_sec"] = time.perf_counter()-started
-        write_json(pending/"run_manifest.json", dict(schemaVersion=1, featureSchema=SCHEMA, model=inference.manifest,
+        write_json(pending/"run_manifest.json", dict(schemaVersion=1, featureSchema=schema, model=inference.manifest,
             modelManifestSha256=sha256(Path(request["modelDirectory"])/"manifest.json"), videoSha256=request["videoSha256"],
             trackingJobId=request["trackingJobId"], experimentId=request["experimentId"], sampleRateHz=request.get("sampleRateHz", 15),
             cpuThreads=request.get("cpuThreads", 2), scientificallyValidated=False, **metadata))

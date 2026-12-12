@@ -1,3 +1,4 @@
+import { getAppLanguage } from "../i18n";
 export function formatDuration(seconds: number) {
   if (!Number.isFinite(seconds)) return "—";
   const total = Math.max(0, Math.round(seconds));
@@ -28,7 +29,7 @@ export function formatBytes(bytes: number) {
 }
 
 export function formatDate(iso: string) {
-  return new Intl.DateTimeFormat("pt-BR", {
+  return new Intl.DateTimeFormat(getAppLanguage(), {
     day: "2-digit",
     month: "short",
     year: "numeric",

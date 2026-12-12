@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ArenaConfig, ForcedSwimExperiment, RadialMazeExperiment, VideoMetadata, VideoPreparation } from "../../types";
 import { listen } from "@tauri-apps/api/event";
@@ -73,7 +74,7 @@ export async function stageVideo(
     expectedSize: file.size,
   });
 
-  onProgress(0, "Copiando vídeo para o desktop", { uploadId: staging.uploadId, phase: "staging", percent: 0, remainingSec: null });
+  onProgress(0, t("Copiando vídeo para o desktop"), { uploadId: staging.uploadId, phase: "staging", percent: 0, remainingSec: null });
 
   let offset = 0;
   let reportedPercent = 0;
@@ -89,14 +90,14 @@ export async function stageVideo(
     reportedPercent = percent;
     onProgress(
       percent,
-      "Copiando vídeo para o desktop",
+      t("Copiando vídeo para o desktop"),
       { uploadId: staging.uploadId, phase: "staging", percent, remainingSec: null },
     );
   }
 
-  onProgress(0, "Validando integridade da cópia local", { uploadId: staging.uploadId, phase: "checking", percent: null, remainingSec: null });
+  onProgress(0, t("Validando integridade da cópia local"), { uploadId: staging.uploadId, phase: "checking", percent: null, remainingSec: null });
   await invoke<VideoStaging>("finish_video_staging", { uploadId: staging.uploadId });
-  onProgress(100, "Cópia local concluída", { uploadId: staging.uploadId, phase: "staging", percent: 100, remainingSec: 0 });
+  onProgress(100, t("Cópia local concluída"), { uploadId: staging.uploadId, phase: "staging", percent: 100, remainingSec: 0 });
   return staging.uploadId;
 }
 
@@ -125,7 +126,7 @@ export function startFstJob(experiment: ForcedSwimExperiment, preparation: Video
 export function startRamJob(experiment: RadialMazeExperiment, preparation: VideoPreparation) {
   const geometry = preparedGeometry(experiment.video, preparation);
   const polygon = experiment.geometry.walkablePolygonPx;
-  if (!polygon || polygon.length < 3) throw new Error("Selecione toda a área analisável do labirinto antes de iniciar o Colab.");
+  if (!polygon || polygon.length < 3) throw new Error(t("Selecione toda a área analisável do labirinto antes de iniciar o Colab."));
   return invoke<ColabJob>("start_colab_analysis", { request: {
     experimentId: experiment.id, uploadId: preparation.uploadId,
     workload: { width: geometry.width, height: geometry.height, durationSec: experiment.video.durationSec },
@@ -174,24 +175,31 @@ export async function prepareVideo(experimentId: string, file: File, metadata: {
 
 export type VideoPreparationProgress = { uploadId: string; phase: "staging" | "checking" | "encoding" | "verifying" | "complete"; percent: number | null; remainingSec: number | null };
 
+export function videoPreparationMessage(message: string) {
+  const optimized = /^Cópia otimizada: (\d+) × (\d+) px, áudio removido, frames e tempos conferidos\. A compactação altera os pixels\.$/.exec(message);
+  return optimized
+    ? t("Cópia otimizada: {0} × {1} px, áudio removido, frames e tempos conferidos. A compactação altera os pixels.", optimized[1], optimized[2])
+    : t(message);
+}
+
 export async function listenToPreparation(uploadId: string,
   onProgress: (progress: number, message: string, detail?: VideoPreparationProgress) => void) {
   return listen<VideoPreparationProgress>("video-preparation-progress", event => {
     const detail = event.payload;
     if (detail.uploadId !== uploadId) return;
-    const message = detail.phase === "encoding" ? "Otimizando vídeo para análise"
-      : detail.phase === "verifying" ? "Conferindo frames e tempos"
-      : detail.phase === "complete" ? "Preparação concluída" : "Verificando compatibilidade do vídeo";
+    const message = detail.phase === "encoding" ? t("Otimizando vídeo para análise")
+      : detail.phase === "verifying" ? t("Conferindo frames e tempos")
+      : detail.phase === "complete" ? t("Preparação concluída") : t("Verificando compatibilidade do vídeo");
     onProgress(detail.percent ?? 0, message, detail);
   }).catch(() => () => {});
 }
 
 async function prepareStagedVideo(uploadId: string, metadata: { width: number; height: number },
   onProgress: (progress: number, message: string, detail?: VideoPreparationProgress) => void, adaptive = false) {
-  onProgress(0, adaptive ? "Verificando a compatibilidade do vídeo" : "Verificando o vídeo antes da otimização · o original permanece intacto");
+  onProgress(0, adaptive ? t("Verificando a compatibilidade do vídeo") : t("Verificando o vídeo antes da otimização · o original permanece intacto"));
   const unlisten = await listenToPreparation(uploadId, (percent, message, detail) =>
-    onProgress(percent, adaptive && detail?.phase === "encoding" ? "Convertendo vídeo para H.264"
-      : adaptive && detail?.phase === "verifying" ? "Conferindo quadros e timestamps" : message, detail));
+    onProgress(percent, adaptive && detail?.phase === "encoding" ? t("Convertendo vídeo para H.264")
+      : adaptive && detail?.phase === "verifying" ? t("Conferindo quadros e timestamps") : message, detail));
   let preparation: VideoPreparation;
   try {
     preparation = await invoke<VideoPreparation>("prepare_analysis_video", {
@@ -200,7 +208,7 @@ async function prepareStagedVideo(uploadId: string, metadata: { width: number; h
   } finally {
     unlisten();
   }
-  onProgress(100, `${preparation.message}${preparation.cacheHit ? " · Cache reutilizado" : ""}`);
+  onProgress(100, `${videoPreparationMessage(preparation.message)}${preparation.cacheHit ? ` · ${t("Cache reutilizado")}` : ""}`);
   return preparation;
 }
 
@@ -217,7 +225,7 @@ export async function prepareColabVideo(experimentId: string, video: VideoMetada
     preferredUploadId: video.preparation?.uploadId, adaptive,
   });
   if (cached?.preparation) {
-    onProgress(100, cached.preparation.status === "optimized" ? "Reutilizando o vídeo otimizado do projeto" : "Reutilizando o vídeo do projeto");
+    onProgress(100, cached.preparation.status === "optimized" ? t("Reutilizando o vídeo otimizado do projeto") : t("Reutilizando o vídeo do projeto"));
     return { preparation: cached.preparation, originalSha256: cached.originalSha256 };
   }
   if (cached?.originalUploadId) {
@@ -226,12 +234,12 @@ export async function prepareColabVideo(experimentId: string, video: VideoMetada
   }
   if (!file) return null;
   if (file.name !== video.filename || file.size !== video.sizeBytes) {
-    throw new Error("Selecione o mesmo arquivo de vídeo usado para criar o experimento.");
+    throw new Error(t("Selecione o mesmo arquivo de vídeo usado para criar o experimento."));
   }
   const originalUploadId = await stageVideo(experimentId, file, onProgress);
   const originalSha256 = await getStagedVideoSha256(originalUploadId);
   if (video.sha256 && originalSha256 !== video.sha256) {
-    throw new Error("O SHA-256 do arquivo selecionado não corresponde ao vídeo original do experimento.");
+    throw new Error(t("O SHA-256 do arquivo selecionado não corresponde ao vídeo original do experimento."));
   }
   const preparation = await prepareStagedVideo(originalUploadId, video, onProgress, adaptive);
   return { preparation, originalSha256 };

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { ArmId } from "../../types";
 import type { RamChoice } from "./events";
 
@@ -5,7 +6,7 @@ export interface ClassifiedChoice extends RamChoice {
   classification: "CORRECT" | "RME" | "WME" | "RWME" | "PENDING";
 }
 export function classifyRamChoices(choices: RamChoice[], baited: ArmId[]): ClassifiedChoice[] {
-  if (baited.length !== 4 || new Set(baited).size !== 4) throw new Error("Informe quatro braços recompensados distintos.");
+  if (baited.length !== 4 || new Set(baited).size !== 4) throw new Error(t("Informe quatro braços recompensados distintos."));
   const seen = new Set<ArmId>();
   const ambiguous = new Set<ArmId>();
   return choices.map(choice => {

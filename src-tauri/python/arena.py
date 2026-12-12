@@ -8,12 +8,12 @@ def cross(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
-def polygon_points(points, width, height):
+def polygon_points(points, width, height, *, allow_outside=False):
     if not isinstance(points, list) or len(points) != 4:
         raise ValueError("A área deve ter quatro vértices")
     result = [(float(point["x"]), float(point["y"])) for point in points]
-    if any(not math.isfinite(x) or not math.isfinite(y) or x < 0 or x > width or y < 0 or y > height
-           for x, y in result):
+    if any(not math.isfinite(x) or not math.isfinite(y)
+           or (not allow_outside and not (0 <= x <= width and 0 <= y <= height)) for x, y in result):
         raise ValueError("Vértice fora da resolução do vídeo")
     turns = [cross(result[i], result[(i + 1) % 4], result[(i + 2) % 4]) for i in range(4)]
     area = abs(sum(result[i][0] * result[(i + 1) % 4][1] - result[(i + 1) % 4][0] * result[i][1]
@@ -47,14 +47,30 @@ def open_field_tracking_polygon(arena, width, height):
     return convex_hull(floor + rim)
 
 
-def open_field_tracking_mask(arena, width, height, output_size=None):
+def visible_open_field_polygons(arena, width, height):
+    """Intersect the projected enclosure and floor with the current sensor viewport."""
+    import cv2 as cv
+    import numpy as np
+
+    floor = polygon_points(arena["cornersPx"], width, height, allow_outside=True)
+    rim = polygon_points(arena["rimCornersPx"], width, height, allow_outside=True) if arena.get("rimCornersPx") else []
+    viewport = np.float32([[0,0],[width,0],[width,height],[0,height]])
+
+    def clip(points):
+        area, intersection = cv.intersectConvexConvex(np.float32(convex_hull(points)), viewport)
+        return np.float32(convex_hull(map(tuple,intersection.reshape(-1,2)))) if area > 0 else None
+
+    return clip(floor+rim),clip(floor)
+
+
+def open_field_tracking_mask(arena, width, height, output_size=None, *, enclosure=None):
     import cv2 as cv
     import numpy as np
     if min(width, height) <= 0:
         raise ValueError("O vídeo não informou dimensões válidas")
     out_width, out_height = output_size or (width, height)
     scale = np.array([out_width / width, out_height / height])
-    polygon = np.asarray(open_field_tracking_polygon(arena, width, height)) * scale
+    polygon = np.asarray(open_field_tracking_polygon(arena, width, height) if enclosure is None else enclosure) * scale
     # Intersect the half-planes at pixel centers. Rounding the vertices before
     # filling can admit pixels beyond a slanted edge.
     mask = np.full((out_height, out_width), 255, np.uint8)

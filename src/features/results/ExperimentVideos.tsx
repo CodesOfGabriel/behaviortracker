@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Film, FolderOpen, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -106,17 +107,17 @@ function VideoCard({ video, label, onPlay, action, updating }: {
   }
 
   return <article className="video-gallery-card">
-    <button type="button" ref={cover} className="video-gallery-cover" aria-label={`Reproduzir ${video.title} · ${label}`}
+    <button type="button" ref={cover} className="video-gallery-cover" aria-label={t("Reproduzir {0} · {1}", t(video.title), label)}
       onClick={event => onPlay({ video, label, poster, trigger: event.currentTarget })}>
       {poster && <img src={poster} alt="" decoding="async" loading="lazy" onError={() => setPoster(undefined)} />}
       <span className="video-gallery-play" aria-hidden="true"><Play size={22} fill="currentColor" /></span>
     </button>
     <div className="video-gallery-card-body">
-      <h3>{video.title}</h3>
+      <h3>{t(video.title)}</h3>
       <p>{label}</p>
       <div className="video-gallery-card-actions">
         <Button variant="ghost" size="sm" icon={<FolderOpen size={14} aria-hidden="true" />} disabled={updating}
-          loading={locating} onClick={() => void revealFile()}>Localizar arquivo</Button>
+          loading={locating} onClick={() => void revealFile()}>{t("Localizar arquivo")}</Button>
         {action}
       </div>
       {locationError && <p role="alert">{locationError}</p>}
@@ -160,7 +161,7 @@ function RunVideoCards({ experiment, run, onPlay }: {
         await rebuildColabActivityVideo(experiment.id, jobId, experiment.arena, experiment.video);
         item = await colabVideos(jobId, true);
       }
-      if (!item.videos.length) throw new Error(item.message ?? "O MP4 atualizado não ficou disponível.");
+      if (!item.videos.length) throw new Error(item.message ?? t("O MP4 atualizado não ficou disponível."));
       if (request.current === version) setArtifact(item);
     } catch (error) {
       if (request.current === version) setError(errorMessage(error));
@@ -173,16 +174,16 @@ function RunVideoCards({ experiment, run, onPlay }: {
   const canUpdate = local || (experiment.testType === "open_field" && artifact?.needsUpdate);
   const updateButton = (hasVideo || artifact) && canUpdate
     ? <Button variant="ghost" size="sm" loading={updating} onClick={() => void update()}>
-      {updating ? "Renderizando…" : hasVideo || !local ? "Atualizar MP4" : "Gerar MP4"}
+      {updating ? t("Renderizando…") : hasVideo || !local ? t("Atualizar MP4") : t("Gerar MP4")}
     </Button> : null;
 
   if (!artifact?.videos.length) return <article className="video-gallery-card video-gallery-unavailable">
     <div className="video-gallery-unavailable-cover" aria-hidden="true"><Film size={26} /></div>
     <div className="video-gallery-card-body">
-      <h3>{error || artifact ? "Vídeo indisponível" : "Consultando vídeo…"}</h3>
+      <h3>{error || artifact ? t("Vídeo indisponível") : t("Consultando vídeo…")}</h3>
       <p>{label}</p>
-      {(error || artifact) && <p role={error ? "alert" : undefined}>{error ?? artifact?.message ?? "Esta execução ainda não tem um MP4 salvo."}</p>}
-      {updateButton ?? (error && <Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>Tentar novamente</Button>)}
+      {(error || artifact) && <p role={error ? "alert" : undefined}>{error ?? artifact?.message ?? t("Esta execução ainda não tem um MP4 salvo.")}</p>}
+      {updateButton ?? (error && <Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>{t("Tentar novamente")}</Button>)}
     </div>
   </article>;
 
@@ -207,26 +208,26 @@ export function ExperimentVideos({ experiment }: { experiment: Experiment }) {
     setPlayback(null);
   }
 
-  return <div className="experiment-videos" aria-label="Vídeos das análises do experimento">
+  return <div className="experiment-videos" aria-label={t("Vídeos das análises do experimento")}>
     <header className="video-gallery-heading">
-      <h2>Vídeos do experimento</h2>
-      {!loading && runs.length > 0 && <p>{runs.length} {runs.length === 1 ? "execução" : "execuções"}</p>}
+      <h2>{t("Vídeos do experimento")}</h2>
+      {!loading && runs.length > 0 && <p>{runs.length} {runs.length === 1 ? t("execução") : t("execuções")}</p>}
     </header>
-    {loading && <p role="status">Carregando histórico de vídeos…</p>}
+    {loading && <p role="status">{t("Carregando histórico de vídeos…")}</p>}
     {error && <p role="alert">{error}</p>}
-    {!loading && !runs.length && <section className="panel protocol-result-panel"><p>Nenhuma análise concluída neste experimento.</p></section>}
+    {!loading && !runs.length && <section className="panel protocol-result-panel"><p>{t("Nenhuma análise concluída neste experimento.")}</p></section>}
     <div className="video-gallery-grid">
       {runs.map(run => <RunVideoCards key={run.key} experiment={experiment} run={run} onPlay={play} />)}
     </div>
-    <dialog ref={dialog} className="video-gallery-dialog" aria-label="Reprodução do vídeo" onClose={closePlayback}>
+    <dialog ref={dialog} className="video-gallery-dialog" aria-label={t("Reprodução do vídeo")} onClose={closePlayback}>
       {playback && <>
         <header>
-          <div><h3>{playback.video.title}</h3><p>{playback.label}</p></div>
-          <Button type="button" variant="ghost" size="sm" aria-label="Fechar vídeo" onClick={() => dialog.current?.close()}><X size={19} /></Button>
+          <div><h3>{t(playback.video.title)}</h3><p>{playback.label}</p></div>
+          <Button type="button" variant="ghost" size="sm" aria-label={t("Fechar vídeo")} onClick={() => dialog.current?.close()}><X size={19} /></Button>
         </header>
         <video key={playback.video.url} src={playback.video.url} poster={playback.poster} controls playsInline autoPlay
           preload="auto" aria-label={`MP4 ${playback.label}`} onError={() => setPlaybackError(true)} />
-        {playbackError && <p role="alert">O player não conseguiu reproduzir este MP4. Volte à galeria para localizar o arquivo ou atualizar o vídeo.</p>}
+        {playbackError && <p role="alert">{t("O player não conseguiu reproduzir este MP4. Volte à galeria para localizar o arquivo ou atualizar o vídeo.")}</p>}
       </>}
     </dialog>
   </div>;

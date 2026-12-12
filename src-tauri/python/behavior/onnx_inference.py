@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import numpy as np
 from model_delivery import verified
-from .contracts import FEATURES, vector, validate_decoder
+from .contracts import feature_names, vector, validate_decoder
 from .model_registry import load_manifest
 from .normalization import validate
 from .temporal_windows import windows
@@ -19,10 +19,11 @@ class Inference:
                 raise ValueError(f"Modelo corrompido ou ausente: {name}")
         if ort.__version__ != self.manifest["runtimeVersion"]:
             raise ValueError("Runtime version differs from the model contract")
-        self.normalization = validate(json.loads((self.directory/"normalization.json").read_text()))
+        feature_schema = self.manifest["featureSchema"]
+        self.normalization = validate(json.loads((self.directory/"normalization.json").read_text()), feature_schema)
         self.decoder = validate_decoder(json.loads((self.directory/"decoder_config.json").read_text()))
         schema = json.loads((self.directory/"feature_schema.json").read_text())
-        if schema.get("features") != list(FEATURES):
+        if schema.get("schemaVersion") != feature_schema or schema.get("features") != list(feature_names(feature_schema)):
             raise ValueError("Feature schema mismatch")
         options = ort.SessionOptions()
         options.intra_op_num_threads, options.inter_op_num_threads = threads, 1

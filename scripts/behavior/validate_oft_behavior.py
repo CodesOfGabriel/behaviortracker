@@ -5,8 +5,9 @@ import json
 import subprocess
 from pathlib import Path
 import numpy as np
-from common import load_dataset, write_json
-from behavior.event_decoder import decode
+from common import load_dataset, saved_shape_only, write_json
+from behavior.contracts import CACHED_SCHEMA
+from behavior.event_decoder import score_episodes
 from behavior.onnx_inference import Inference
 from behavior.metrics import calculate
 from behavior.open_field import sha256
@@ -47,14 +48,66 @@ def development_targets(frame, event, duration_error, coverage_pct, exhaustive, 
     return all(value is not None for value in values) and all(value>=.9 for value in values[:4]) and all(value<=.15 for value in values[4:6]) and all(value<=.1 for value in values[6:])
 
 
-def independent_evaluation(manifest, rows):
-    trained=manifest.get('training',{}).get('datasetProvenance',{}).get('partitions',{}).get('train',{})
+def independent_evaluation(manifest, rows, split='validation'):
+    partitions=manifest.get('training',{}).get('datasetProvenance',{}).get('partitions',{})
+    trained=partitions.get('train',{})
+    tuned=partitions.get('validation',{}) if split=='test' else {}
     for key,field in (('animalId','animalIds'),('sessionId','sessionIds'),('videoSha256','videoSha256')):
         if not trained.get(field):
             return False
-        if set(trained[field]) & {row[key] for row in rows}:
-            raise ValueError(f'Evaluation overlaps the model training partition: {key}')
+        if (set(trained[field]) | set(tuned.get(field, []))) & {row[key] for row in rows}:
+            raise ValueError(f'Evaluation overlaps the model training or tuning partition: {key}')
     return True
+
+
+def merge_ranges(intervals):
+    merged = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]+1e-7:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+
+
+def human_intervals(root):
+    with (Path(root)/'human_intervals.csv').open(newline='', encoding='utf-8-sig') as stream:
+        rows = list(csv.DictReader(stream))
+    groups = {}
+    for row in rows:
+        reviewed, events = groups.setdefault(row['video_id'], ([], []))
+        start, end = float(row['start_sec']), float(row['end_sec'])
+        if row['label'] != 'UNKNOWN':
+            reviewed.append((start, end))
+        if row['label'].startswith('REARING_'):
+            events.append(dict(startSec=start, endSec=end, behavior=row['label']))
+    return {video: (merge_ranges(reviewed), sorted(events, key=lambda e: e['startSec']))
+            for video, (reviewed, events) in groups.items()}
+
+
+def reviewable_events(events, reviewed):
+    result = []
+    for event in events:
+        observed = event.get('observedIntervals', [(event['startSec'], event['endSec'])])
+        for low, high in reviewed:
+            intervals = [[max(a, low), min(b, high)] for a, b in observed if min(b, high) > max(a, low)]
+            if intervals:
+                result.append(dict(event, startSec=intervals[0][0], endSec=intervals[-1][1],
+                                   durationSec=sum(b-a for a,b in intervals), observedIntervals=intervals))
+    return result
+
+
+def location_metrics(events, truth, session):
+    times = np.asarray([row['timestampSec'] for row in session])
+    def region(event):
+        center = (event['startSec']+event['endSec'])/2
+        row = session[abs(times-center).argmin()]
+        distance = row['values'].get('wall_distance_+0ms')
+        return 'unknown' if distance is None else 'wall' if distance<=.5 else 'center'
+
+    return {label: event_metrics([event for event in events if region(event)==label],
+                                 [event for event in truth if region(event)==label])
+            for label in ('wall','center','unknown')}
 
 
 def render_error_clips(errors, dataset_manifest, video_directory, output, ffmpeg='ffmpeg', limit=30):
@@ -91,13 +144,23 @@ def evaluate(dataset, model, output, split='test', source_videos=None, error_cli
     rows=[r for r in all_rows if r['split']==split]
     if not rows:raise ValueError('No independent evaluation sessions in requested partition')
     inference=Inference(model)
-    independence=independent_evaluation(inference.manifest,rows)
+    independence=independent_evaluation(inference.manifest,rows,split)
     dataset_manifest=json.loads((root/'dataset_manifest.json').read_text())
+    if inference.manifest['featureSchema']!=dataset_manifest['featureSchema']:
+        raise ValueError('Feature schema mismatch')
+    cached=inference.manifest['featureSchema']==CACHED_SCHEMA
+    if cached and inference.manifest.get('poseFeatures') and inference.manifest['poseModelSha256']!=dataset_manifest.get('poseModelSha256'):
+        raise ValueError('Saved pose model differs from the training bundle')
     if inference.manifest['sampleRateHz']!=dataset_manifest['sampleRateHz']:raise ValueError('Sampling mismatch')
-    with (root/'human_intervals.csv').open(newline='') as stream:human=list(csv.DictReader(stream))
+    with (root/'human_intervals.csv').open(newline='',encoding='utf-8-sig') as stream:human=list(csv.DictReader(stream))
+    review_by_video=human_intervals(root)
     reports={};errors=[]
     for vid in dict.fromkeys(r['videoId'] for r in rows):
         session=[r for r in rows if r['videoId']==vid]
+        if cached and not inference.manifest['poseFeatures']:
+            model_inputs=[dict(r, values=saved_shape_only(r['values'])) for r in session]
+        else:
+            model_inputs=session
         embeddings=np.zeros((len(session),128 if inference.encoder else 0),np.float32)
         valid=[i for i,r in enumerate(session) if r.get('cropPath')]
         for start in range(0,len(valid),16):
@@ -108,18 +171,10 @@ def evaluate(dataset, model, output, split='test', source_videos=None, error_cli
                 if image is None:raise ValueError('Missing validation crop')
                 crops.append(cv.cvtColor(image,cv.COLOR_BGR2RGB))
             embeddings[indices]=inference.encode(crops)
-        scores=inference.classify(session,embeddings,[r['observation']=='OBSERVED' for r in session])
-        predictions=[]
-        for row,score in zip(session,scores):
-            predictions.append(dict(timestampSec=row['timestampSec'],endSec=row['endSec'],observation=row['observation'],
-                pRearing=float(score[0]) if row['observation']=='OBSERVED' else None,
-                pSupportedGivenRearing=float(score[1]) if inference.manifest.get('subtypeTrained') else None,
-                classification='NON_REARING' if row['observation']=='OBSERVED' else 'UNKNOWN'))
-        events=decode(predictions,inference.decoder)
-        for p in predictions:
-            event=next((e for e in events if any(a<=p['timestampSec']<b for a,b in e['observedIntervals'])),None)
-            p['classification']=event['behavior'] if event else 'NON_REARING' if p['observation']=='OBSERVED' and p['pRearing']<inference.decoder['offsetThreshold'] else 'UNKNOWN'
-        truth=[dict(startSec=float(a['start_sec']),endSec=float(a['end_sec']),behavior=a['label']) for a in human if a['video_id']==vid and a['label'].startswith('REARING_')]
+        scores=inference.classify(model_inputs,embeddings,[r['observation']=='OBSERVED' for r in session])
+        predictions, events=score_episodes(session,scores,inference.decoder,inference.manifest.get('subtypeTrained'))
+        reviewed,truth=review_by_video.get(vid,([],[]))
+        events=reviewable_events(events,reviewed)
         em=event_metrics(events,truth)
         support=np.asarray([r['endSec']-r['timestampSec'] for r in session])
         known=np.array([r['label']!='UNKNOWN' for r in session]);classified=np.array([p['classification']!='UNKNOWN' for p in predictions]);positive=np.array([r['label'].startswith('REARING_') for r in session]);detected=np.array([p['classification'].startswith('REARING_') for p in predictions])
@@ -129,14 +184,24 @@ def evaluate(dataset, model, output, split='test', source_videos=None, error_cli
         metrics=calculate(predictions,events,duration)
         true_duration=sum(a['endSec']-a['startSec'] for a in truth)
         error=abs(sum(e['durationSec'] for e in events)-true_duration)/true_duration if true_duration else 0. if not events else None
-        intervals=sorted((float(a['start_sec']),float(a['end_sec'])) for a in human if a['video_id']==vid and a['label']!='UNKNOWN')
-        exhaustive=bool(intervals) and intervals[0][0]<=.002 and intervals[-1][1]>=duration-.002 and all(b[0]<=a[1]+.002 for a,b in zip(intervals,intervals[1:]))
-        passes=independence and development_targets(frame,em,error,metrics['coveragePct'],exhaustive,len(truth))
+        intervals=merge_ranges((float(a['start_sec']),float(a['end_sec'])) for a in human if a['video_id']==vid)
+        exhaustive=len(intervals)==1 and intervals[0][0]<=.002 and intervals[0][1]>=duration-.002
+        assessable=sum(b-a for a,b in reviewed)
+        classified_assessable=sum(max(0.,min(b,p['endSec'])-max(a,p['timestampSec']))
+            for p in predictions if p['classification']!='UNKNOWN' for a,b in reviewed)
+        coverage=100*classified_assessable/assessable if assessable else None
+        passes=independence and development_targets(frame,em,error,coverage,exhaustive,len(truth))
         reports[vid]=dict(animalId=session[0]['animalId'],sessionId=session[0]['sessionId'],condition=session[0]['condition'],arenaId=session[0]['arenaId'],
             humanExhaustivelyReviewed=exhaustive,labeledSupportSec=float(support[known].sum()),frame=frame,event=em,durationRelativeError=error,
-            coveragePct=metrics['coveragePct'],meetsDevelopmentTargets=passes,truthEventCount=len(truth),
+            coveragePct=coverage,analysisCoveragePct=metrics['coveragePct'],classifiedAssessableSec=classified_assessable,
+            humanAssessableSec=assessable,falseEventsPerMinute=(em['fp']*60/assessable if assessable else None),
+            meetsDevelopmentTargets=passes,truthEventCount=len(truth),
             notApplicableMetrics=['rearing_recall','rearing_f1','onset_error','offset_error'] if not truth else [],
             subtypes={label:event_metrics([e for e in events if e['behavior']==label],[e for e in truth if e['behavior']==label]) for label in ('REARING_SUPPORTED','REARING_UNSUPPORTED','REARING_UNSPECIFIED')})
+        if cached:
+            geometry = dataset_manifest['reports'][vid]['geometryCandidates']
+            reports[vid]['geometryBaseline'] = event_metrics(reviewable_events(geometry,reviewed),truth)
+            reports[vid]['byLocation'] = location_metrics(events,truth,session)
         pairs=em['matchedPairs'];matched_pred={pair['predicted'] for pair in pairs};matched_truth={pair['truth'] for pair in pairs}
         errors.extend(dict(videoId=vid,errorType='false_positive',**event) for i,event in enumerate(events) if i not in matched_pred)
         errors.extend(dict(videoId=vid,errorType='false_negative',**event) for i,event in enumerate(truth) if i not in matched_truth)

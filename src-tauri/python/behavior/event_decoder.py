@@ -3,6 +3,31 @@ from .contracts import validate_decoder
 import math
 
 
+def score_episodes(rows, scores, config, subtype_trained=False, calibrated=False):
+    """Share source-PTS predictions and decoded labels between app and evaluator."""
+    predictions = []
+    for row, (score, subtype) in zip(rows, scores, strict=True):
+        observed = row["observation"] == "OBSERVED"
+        score = float(score) if observed else None
+        subtype = float(subtype) if observed and subtype_trained else None
+        predictions.append({**{k: row[k] for k in ("frameIndex", "timestampSec", "endSec", "gridTimeSec", "observation")},
+                            "pRearing": score, "pSupportedGivenRearing": subtype,
+                            "pUnsupportedGivenRearing": 1-subtype if subtype is not None else None,
+                            "classification": "UNKNOWN", "scoreKind": "probability" if calibrated else "model_score"})
+    events = decode(predictions, config)
+    cursor = 0
+    for prediction in predictions:
+        t = prediction["timestampSec"]
+        while cursor < len(events) and events[cursor]["endSec"] <= t:
+            cursor += 1
+        event = events[cursor] if cursor < len(events) else None
+        if event and any(a <= t < b for a, b in event["observedIntervals"]):
+            prediction["classification"] = event["behavior"]
+        elif prediction["pRearing"] is not None and prediction["pRearing"] < config["offsetThreshold"]:
+            prediction["classification"] = "NON_REARING"
+    return predictions, events
+
+
 def decode(predictions, config=None):
     c = validate_decoder(config or {})
     events, active, onset, offset = [], [], [], []

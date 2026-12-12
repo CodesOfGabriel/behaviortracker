@@ -6,10 +6,10 @@ from pathlib import Path
 import shutil
 import numpy as np
 from common import ROOT, write_json
-from behavior.contracts import FEATURES, SCHEMA, DECODER
+from behavior.contracts import SCHEMA, DECODER, feature_names, validate_decoder
 
 
-def forest_graph(models, destination):
+def forest_graph(models, destination, schema=SCHEMA):
     import onnx
     from onnx import helper, TensorProto
     # Export each probability head as a forest of leaf probabilities. Explicit integer
@@ -46,7 +46,7 @@ def forest_graph(models, destination):
         nodes.append(helper.make_node('Mul',['rearing_positive','zero'],['sub_zero']))
         nodes.append(helper.make_node('Add',['sub_zero','half'],['subtype_positive']))
     nodes.append(helper.make_node('Concat',['rearing_positive','subtype_positive'],['scores'],axis=1))
-    inputs=[helper.make_tensor_value_info('features',TensorProto.FLOAT,[None,2*len(FEATURES)])]
+    inputs=[helper.make_tensor_value_info('features',TensorProto.FLOAT,[None,2*len(feature_names(schema))])]
     graph=helper.make_graph(nodes,'OFT_Rearing_RF',inputs,[helper.make_tensor_value_info('scores',TensorProto.FLOAT,[None,2])],initializer=initializers)
     model=helper.make_model(graph,opset_imports=[helper.make_opsetid('',17),helper.make_opsetid('ai.onnx.ml',3)],ir_version=9)
     onnx.checker.check_model(model);onnx.save(model,str(destination))
@@ -56,14 +56,17 @@ def export(checkpoint, output, version, release_base=None):
     import onnxruntime as ort
     checkpoint,output=Path(checkpoint),Path(output)
     info=json.loads((checkpoint/'training.json').read_text())
+    schema=info.get('featureSchema', SCHEMA)
+    features=feature_names(schema)
     output.mkdir(parents=True,exist_ok=False)
     rng=np.random.default_rng(42)
     if info['architecture']=='random_forest':
         # Only use checkpoints produced by this project's training script.
         import joblib
         models=joblib.load(checkpoint/'baseline.joblib')
-        forest_graph(models,output/'temporal_classifier.onnx')
-        x=rng.normal(size=(8,2*len(FEATURES))).astype(np.float32)
+        forest_graph(models,output/'temporal_classifier.onnx',schema)
+        parity_path=checkpoint/'parity.npy'
+        x=np.load(parity_path,allow_pickle=False) if parity_path.is_file() else rng.normal(size=(8,2*len(features))).astype(np.float32)
         expected=np.column_stack((models['rearing'].predict_proba(x)[:,1],models['subtype'].predict_proba(x)[:,1] if models['subtype'] else np.full(len(x),.5)))
     else:
         import torch
@@ -86,8 +89,14 @@ def export(checkpoint, output, version, release_base=None):
     actual=session.run(None,{'features':x})[0]
     np.testing.assert_allclose(actual,expected,atol=1e-4,rtol=1e-4)
     shutil.copy(checkpoint/'normalization.json',output/'normalization.json')
-    write_json(output/'feature_schema.json',dict(schemaVersion=SCHEMA,features=list(FEATURES),units='original_video_pixels_and_seconds',missing='zero_with_validity_mask'))
-    write_json(output/'decoder_config.json',DECODER)
+    decoder_path=checkpoint/'decoder_config.json'
+    decoder=validate_decoder(json.loads(decoder_path.read_text())) if decoder_path.is_file() else DECODER
+    for key in ('onsetThreshold', 'offsetThreshold'):
+        if not np.array_equal(actual[:, 0]>=decoder[key], expected[:, 0]>=decoder[key]):
+            raise ValueError('ONNX rearing threshold decisions differ from native decisions')
+    units='original_video_pixels_and_seconds' if schema==SCHEMA else 'source_seconds_and_session_normalized_shape'
+    write_json(output/'feature_schema.json',dict(schemaVersion=schema,features=list(features),units=units,missing='zero_with_validity_mask'))
+    write_json(output/'decoder_config.json',decoder)
     code=hashlib.sha256()
     for path in sorted((ROOT/'scripts/behavior').glob('*.py'))+sorted((ROOT/'src-tauri/python/behavior').glob('*.py')):code.update(path.name.encode()+path.read_bytes())
     files={}
@@ -97,10 +106,12 @@ def export(checkpoint, output, version, release_base=None):
         files[path.name]=spec
     manifest=json.loads((ROOT/'models/oft_rearing_v1/manifest.json').read_text())
     manifest.update(modelVersion=version,architecture=info['architecture'],availability='trained',files=files,
+        featureSchema=schema,poseFeatures=info.get('poseFeatures',False),poseModelSha256=info.get('poseModelSha256'),
         sampleRateHz=info['sampleRateHz'],subtypeTrained=info['subtypeTrained'],trainingCodeSha256=code.hexdigest(),
         training=info,probabilityCalibrated=False,validationResults=None,
         numericalParity=dict(atol=1e-4,rtol=1e-4,maximumAbsoluteError=float(np.max(np.abs(actual-expected)))),
-        decoderStatus='development_defaults_not_optimized',validationStatus='experimental')
+        decoderStatus='selected_on_validation' if info.get('decoderSelection') else 'development_defaults_not_optimized',
+        validationStatus='experimental')
     if release_base:
         if not release_base.startswith('https://') or '/releases/download/' not in release_base or release_base.endswith('/latest'):
             raise ValueError('A pinned HTTPS release base URL is required')

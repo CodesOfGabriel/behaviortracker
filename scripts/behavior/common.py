@@ -29,6 +29,11 @@ def target(row):
     return [float(rearing), float(label == 'REARING_SUPPORTED')], [float(known), float(subtype_known)]
 
 
+def saved_shape_only(values):
+    from behavior.contracts import CACHED_SHAPE
+    return {key: value for key, value in values.items() if key.rsplit('_', 1)[0] in CACHED_SHAPE}
+
+
 def dataset_provenance(root, rows):
     hashes = {}
     for filename in ('dataset.jsonl', 'dataset_manifest.json', 'splits.json', 'human_intervals.csv'):

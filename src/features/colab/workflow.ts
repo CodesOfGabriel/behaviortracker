@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { ColabJob, ColabJobEvent } from "./analysis";
 import type { LocalJob } from "../local/api";
 
@@ -29,8 +30,8 @@ export const fstWorkflowSteps = [
 export type CheckpointState = "pending" | "active" | "done" | "failed";
 
 const ramWorkflowSteps = workflowSteps.map((step, index) => {
-  if (index === 5) return { ...step, description: "Detector Wistar e HRNet acompanham o animal dentro da área marcada" };
-  if (index === 6) return { ...step, description: "Centros observados e arquivos ficam disponíveis para revisão" };
+  if (index === 5) return { ...step, description: t("Detector Wistar e HRNet acompanham o animal dentro da área marcada") };
+  if (index === 6) return { ...step, description: t("Centros observados e arquivos ficam disponíveis para revisão") };
   return step;
 });
 
@@ -39,29 +40,31 @@ const colabSteps = { open_field: workflowSteps, forced_swim: fstWorkflowSteps, r
 export function localCheckpoints(job: LocalJob | null, preparing: boolean, failed: boolean, protocol: WorkflowProtocol) {
   const wistar = job?.config.strategy === "wistar_hrnet";
   const wistarLab = job?.config.anatomyMode === "wistar_lab_v1";
+  const resnetD = job?.config.anatomyMode === "oft_resnet50_d";
   const recovery = wistarLab && job?.config.orientationRecovery === "conservative_v2";
   const layered = wistar && job?.config.modelBundleId === "wistar_df_v2";
   const steps = wistar ? [
-    { title: "Preparando vídeo", description: "Reutilização da cópia de análise do projeto" },
-    { title: "Preparando modelos", description: layered ? "Configuração do detector Wistar" : "Configuração do ambiente Wistar e HRNet" },
-    { title: "Detectando animal", description: "Detector Wistar na área calibrada" },
-    { title: "Estimando pose", description: layered ? "Silhueta, orientação e propostas de rearing" : "HRNet estima 27 pontos anatômicos" },
-    { title: "Preparando resultados", description: "Verificação das poses e vídeo anotado para auditoria" },
+    { title: t("Preparando vídeo"), description: t("Reutilização da cópia de análise do projeto") },
+    { title: t("Preparando modelos"), description: layered ? t("Configuração do detector Wistar") : t("Configuração do ambiente Wistar e HRNet") },
+    { title: t("Detectando animal"), description: t("Detector Wistar na área calibrada") },
+    { title: t("Estimando pose"), description: layered ? t("Silhueta, orientação e propostas de rearing") : t("HRNet estima 27 pontos anatômicos") },
+    { title: t("Preparando resultados"), description: t("Verificação das poses e vídeo anotado para auditoria") },
   ] : [
-    { title: "Preparando vídeo", description: "Leitura do arquivo e preparação da cópia local" },
-    { title: "Preparando OpenCV", description: "Inicialização do processamento no computador" },
-    { title: "Preparando detecção", description: protocol === "forced_swim" ? "Montagem da referência visual dos cilindros"
-      : job?.config.strategy === "classical_roi_v1" ? "Fundo mediano da sessão por amostras do vídeo" : "Reconhecimento do animal na área analisável" },
-    { title: protocol === "forced_swim" ? "Detectando presença" : "Detectando animal", description: "Processamento dos frames no computador" },
-    ...(wistarLab ? [{ title: "Estimando anatomia", description: "Quatro landmarks em recortes RGB do original" }] : []),
-    ...(recovery ? [{ title: "Recuperando orientação", description: "Segunda passagem nos quadros sem sentido definido" }] : []),
-    { title: "Renderizando vídeo", description: "MP4 com as observações da execução para auditoria" },
+    { title: t("Preparando vídeo"), description: t("Leitura do arquivo e preparação da cópia local") },
+    { title: t("Preparando OpenCV"), description: t("Inicialização do processamento no computador") },
+    { title: t("Preparando detecção"), description: protocol === "forced_swim" ? t("Montagem da referência visual dos cilindros")
+      : job?.config.strategy === "classical_roi_v1" ? t("Fundo mediano da sessão por amostras do vídeo") : t("Reconhecimento do animal na área analisável") },
+    { title: protocol === "forced_swim" ? t("Detectando presença") : t("Detectando animal"), description: t("Processamento dos frames no computador") },
+    ...(wistarLab || resnetD ? [{ title: t("Estimando anatomia"), description: resnetD
+      ? t("Cinco landmarks em recortes RGB observados") : t("Quatro landmarks em recortes RGB do original") }] : []),
+    ...(recovery ? [{ title: t("Recuperando orientação"), description: t("Segunda passagem nos quadros sem sentido definido") }] : []),
+    { title: t("Renderizando vídeo"), description: t("MP4 com as observações da execução para auditoria") },
   ];
   const phase = job?.report.phase;
   const wistarStages: Record<string, number> = { tracking: 2, pose: 3, quality: 4, rendering: 4, complete: 4 };
   const isFinal = phase === "rendering" || phase === "complete";
   const current = !job ? 0 : wistar ? wistarStages[phase ?? ""] ?? 1
-    : isFinal ? steps.length - 1 : phase === "orientation_recovery" && recovery ? 5 : phase === "anatomy" && wistarLab ? 4 : phase === "reference" || phase === "recognition" ? 2
+    : isFinal ? steps.length - 1 : phase === "orientation_recovery" && recovery ? 5 : phase === "anatomy" && (wistarLab || resnetD) ? 4 : phase === "reference" || phase === "recognition" ? 2
       : phase || job.report.framesProcessed != null ? 3 : 1;
   return steps.map((step, index) => {
     let state: CheckpointState = "pending";
@@ -77,9 +80,9 @@ export function preparingNewAnalysis(starting: boolean, liveJob: ColabJob | null
 }
 
 export function displayAnalysisMessage(message: string) {
-  return message.replace(/\bD\+F\b\s*:?\s*/gi, "")
+  return t(message.replace(/\bD\+F\b\s*:?\s*/gi, "")
     .replace(/\b\d+(?:[.,]\d+)?\s*%(?:\s*[-–]\s*\d+(?:[.,]\d+)?\s*%)*/g, "")
-    .replace(/\s*[·:]\s*$/g, "").replace(/\s{2,}/g, " ").trim();
+    .replace(/\s*[·:]\s*$/g, "").replace(/\s{2,}/g, " ").trim());
 }
 
 export function reportedFrameProgress(job: ColabJob | null, protocol: WorkflowProtocol) {
@@ -94,7 +97,7 @@ export function reportedFrameProgress(job: ColabJob | null, protocol: WorkflowPr
   const processed = Number(currentText);
   const total = Number(totalText);
   if (!Number.isSafeInteger(processed) || !Number.isSafeInteger(total) || total <= 0 || processed < 0 || processed > total) return null;
-  let scope = job.message.includes("Recuperação visual:") ? "Recuperação visual" : "Detecção";
+  let scope = job.message.includes("Recuperação visual:") ? t("Recuperação visual") : t("Detecção");
   if (protocol === "forced_swim") {
     const animal = /^animal_(\d+)$/.exec(match[1]);
     scope = animal ? `Animal ${animal[1]}` : match[1];
@@ -110,16 +113,16 @@ export function diaryEvents(events: ColabJobEvent[], protocol: WorkflowProtocol)
     const index = stageIndex(event.stage, protocol);
     if (index < 0) {
       if (event.status === "failed") entries.push({ id: event.id, createdAt: event.createdAt, status: event.status,
-        message: `Execução interrompida: ${displayAnalysisMessage(event.message) || "consulte o log técnico"}` });
+        message: t("Execução interrompida: {0}", displayAnalysisMessage(event.message) || t("consulte o log técnico")) });
       continue;
     }
     if (event.status === "failed") {
       entries.push({ id: event.id, createdAt: event.createdAt, status: event.status,
-        message: `Falha em ${steps[index].title.toLowerCase()}: ${displayAnalysisMessage(event.message) || "consulte o log técnico"}` });
+        message: t("Falha em {0}: {1}", t(steps[index].title).toLowerCase(), displayAnalysisMessage(event.message) || t("consulte o log técnico")) });
     } else if (!seen.has(index)) {
       seen.add(index);
       entries.push({ id: event.id, createdAt: event.createdAt, status: event.status,
-        message: `${steps[index].title}${event.status === "succeeded" ? " concluído" : " em andamento"}` });
+        message: `${t(steps[index].title)}${event.status === "succeeded" ? t(" concluído") : t(" em andamento")}` });
     }
   }
   return entries;
@@ -146,13 +149,13 @@ export function checkpoints(job: ColabJob | null, preparing = false, localError 
       if (job.status !== "failed" && ["gpu_ready", "video_ready", "environment_ready"].includes(job.stage)) state = "done";
     } else if (events.some((event) => stageIndex(event.stage, protocol) > index)) state = "done";
     return { ...step, state, event: lastEvent,
-      ...(job?.diagnostic && index === 5 ? { title: "Testando detector e pose", description: "Medição das saídas no trecho curto" } : {}),
-      ...(job?.diagnostic && index === 6 ? { title: "Preparando diagnóstico", description: "Relatório e pontos brutos disponíveis para revisão" } : {}),
-      ...(job?.training && index === 0 ? { title: "Preparando exemplos", description: "Consolidação dos rótulos e imagens revisados" } : {}),
-      ...(job?.training && index === 2 ? { title: "Enviando exemplos", description: "Transferência dos frames revisados" } : {}),
-      ...(job?.training && index === 3 ? { title: "Validando dataset", description: "Conferência da integridade SHA-256" } : {}),
-      ...(job?.training && index === 5 ? { title: "Treinando nova versão", description: "Ajuste do detector e dos pontos anatômicos" } : {}),
-      ...(job?.training && index === 6 ? { title: "Preparando modelo", description: "Pesos e relatório salvos sem ativação" } : {}) };
+      ...(job?.diagnostic && index === 5 ? { title: t("Testando detector e pose"), description: t("Medição das saídas no trecho curto") } : {}),
+      ...(job?.diagnostic && index === 6 ? { title: t("Preparando diagnóstico"), description: t("Relatório e pontos brutos disponíveis para revisão") } : {}),
+      ...(job?.training && index === 0 ? { title: t("Preparando exemplos"), description: t("Consolidação dos rótulos e imagens revisados") } : {}),
+      ...(job?.training && index === 2 ? { title: t("Enviando exemplos"), description: t("Transferência dos frames revisados") } : {}),
+      ...(job?.training && index === 3 ? { title: t("Validando dataset"), description: t("Conferência da integridade SHA-256") } : {}),
+      ...(job?.training && index === 5 ? { title: t("Treinando nova versão"), description: t("Ajuste do detector e dos pontos anatômicos") } : {}),
+      ...(job?.training && index === 6 ? { title: t("Preparando modelo"), description: t("Pesos e relatório salvos sem ativação") } : {}) };
   });
 }
 

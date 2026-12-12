@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { AnalysisDetailsLayout, DetailsVideoCard, DetailsVideoStage } from "./AnalysisDetailsLayout";
 import { ResultMotionChart } from "./ResultMotionChart";
 import { PresenceResultChart } from "./PresenceResultChart";
@@ -34,7 +35,7 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
   experiment: ForcedSwimExperiment;
   children: (controls: LocalAnalysisControls & { result: LocalFstResult | null }) => ReactNode;
 }) {
-  const { assets, setAsset, updateForcedSwimExperiment, analysisActivity, setAnalysisActivity } = useAppStore();
+  const { assets, setAsset, updateForcedSwimExperiment, analysisActivity, setAnalysisActivity, watchLocalJob } = useAppStore();
   const asset = assets[experiment.id];
   const [environment, setEnvironment] = useState<LocalEnvironment | null>(null);
   const [jobs, setJobs] = useState<LocalJob[]>([]);
@@ -49,7 +50,8 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
   const videoRef = useRef<HTMLVideoElement>(null);
   const active = jobs.find(job => job.state === "queued" || job.state === "running");
   const selected = jobs.find(job => job.jobId === selectedId);
-  const busy = settingUp || running || Boolean(active) || Boolean(analysisActivity[experiment.id]?.starting);
+  const failure = error ?? (jobs[0]?.state === "failed" ? jobs[0].error : null);
+  const busy = settingUp || running || Boolean(active || experiment.localAnalysisSubmission) || Boolean(analysisActivity[experiment.id]?.starting);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -88,7 +90,7 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
         if (!live) return;
         if (data.runId !== selected.jobId || data.video.sha256 !== selected.videoSha256
           || (experiment.video.sha256 && data.video.sha256 !== experiment.video.sha256) || data.behaviorMetrics !== null
-          || data.frames.some(frame => frame.classification !== "NOT_CLASSIFIED")) throw new Error("Resultado FST local incompatível.");
+          || data.frames.some(frame => frame.classification !== "NOT_CLASSIFIED")) throw new Error(t("Resultado FST local incompatível."));
         setResult(data); setError(null);
       }).catch(reason => { if (live) setError(errorText(reason)); });
     void loadStagedVideo(experiment.id, selected.uploadId).then(url => { if (live) setVideoUrl(url); }).catch(() => undefined);
@@ -103,22 +105,20 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
 
   async function run(file?: File) {
     if (busy) return;
-    if (!isTauriRuntime()) { setError("A análise local requer o aplicativo desktop."); return; }
-    if (!environment?.ready) { setError("Prepare o ambiente OpenCV local."); return; }
+    if (!isTauriRuntime()) { setError(t("A análise local requer o aplicativo desktop.")); return; }
     const validation = validateForcedSwim(experiment);
     if (validation) { setError(validation); return; }
     const original = file ?? asset?.file;
     if (!original) { fileRef.current?.click(); return; }
     if (original.name !== experiment.video.filename || original.size !== experiment.video.sizeBytes) {
-      setError("Selecione o vídeo original deste experimento."); return;
+      setError(t("Selecione o vídeo original deste experimento.")); return;
     }
     setRunning(true); setError(null);
-    setAnalysisActivity(experiment.id, { starting: true, engine: "opencv", startedAt: Date.now(), message: "Copiando vídeo", error: null, videoProgress: null });
-    let started = false;
+    setAnalysisActivity(experiment.id, { starting: true, engine: "opencv", startedAt: Date.now(), message: t("Copiando vídeo"), error: null, videoProgress: null });
     try {
       const uploadId = await stageVideo(experiment.id, original, (_percent, text) => setAnalysisActivity(experiment.id, { message: text }));
       const sha256 = await getStagedVideoSha256(uploadId);
-      if (experiment.video.sha256 && experiment.video.sha256 !== sha256) throw new Error("O SHA-256 do vídeo não corresponde ao experimento.");
+      if (experiment.video.sha256 && experiment.video.sha256 !== sha256) throw new Error(t("O SHA-256 do vídeo não corresponde ao experimento."));
       if (!experiment.video.sha256) updateForcedSwimExperiment(experiment.id, current => ({ video: { ...current.video, sha256 } }));
       if (file) {
         if (asset?.objectUrl) URL.revokeObjectURL(asset.objectUrl);
@@ -127,27 +127,12 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
       const job = await startLocalFst(experiment.id, uploadId, {
         protocol: "forced_swim", width: experiment.video.width, height: experiment.video.height,
         subjects: experiment.subjects, tanks: experiment.tanks,
-      });
-      started = true;
-      setJobs(current => [{ ...job, uploadId, error: null, report: {} }, ...current]);
-      updateForcedSwimExperiment(experiment.id, { status: "processing" });
-      for (;;) {
-        const current = (await listLocalJobs(experiment.id)).find(item => item.jobId === job.jobId);
-        if (!current) throw new Error("Execução local FST não encontrada.");
-        setJobs(previous => [current, ...previous.filter(item => item.jobId !== current.jobId)]);
-        setAnalysisActivity(experiment.id, { message: `${current.report.framesProcessed ?? 0} frames analisados` });
-        if (current.state === "succeeded") {
-          setSelectedId(current.jobId);
-          updateForcedSwimExperiment(experiment.id, { status: "review", trackingSelection: { engine: "opencv", jobId: current.jobId } });
-          break;
-        }
-        if (["failed", "cancelled"].includes(current.state)) throw new Error(current.error ?? "FST local interrompido.");
-        await new Promise(resolve => window.setTimeout(resolve, 1_500));
-      }
+      }, sha256);
+      watchLocalJob(job);
+      setJobs(current => [job, ...current]);
     } catch (reason) {
       const failure = errorText(reason);
       setAnalysisActivity(experiment.id, { error: failure, message: failure });
-      if (started) updateForcedSwimExperiment(experiment.id, current => ({ status: current.trackingSelection ? "review" : "failed" }));
     } finally {
       setRunning(false); setAnalysisActivity(experiment.id, { starting: false, videoProgress: null });
     }
@@ -182,24 +167,24 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
   const trajectories = useMemo(() => new Map([...boxSamples].map(([animal, samples]) => [animal,
     boxCenterTrajectory(samples.slice(Math.max(0, frame-150), frame+1), result?.video.width ?? 0, result?.video.height ?? 0),
   ])), [boxSamples, frame, result]);
-  const panel = <section className="panel local-analysis-panel fst-local-panel" aria-label="Análise local FST">
+  const panel = <section className="panel local-analysis-panel fst-local-panel" aria-label={t("Análise local FST")}>
     <input ref={fileRef} type="file" accept="video/*" className="sr-only" onChange={attach} />
-    <h2><Cpu size={20} /> Configuração local</h2>
-    <p>OpenCV examina cada cilindro no vídeo original usando a CPU.</p>
-    <div className="validation-box"><Info size={16} /><span>Presença visual experimental. Nenhuma pose anatômica ou imobilidade, natação e escalada é classificada automaticamente. Revise reflexos e intervalos incertos.</span></div>
-    {!environment?.ready ? <div className="local-setup"><p>{environment?.message ?? "Verificando OpenCV…"}</p>
-      <Button variant="secondary" disabled={settingUp || !isTauriRuntime()} onClick={() => void setup()}>{settingUp ? "Preparando…" : "Preparar análise local"}</Button></div>
+    <h2><Cpu size={20} />{t(" Configuração local")}</h2>
+    <p>{t("OpenCV examina cada cilindro no vídeo original usando a CPU.")}</p>
+    <div className="validation-box"><Info size={16} /><span>{t("Presença visual experimental. Nenhuma pose anatômica ou imobilidade, natação e escalada é classificada automaticamente. Revise reflexos e intervalos incertos.")}</span></div>
+    {!environment?.ready ? <div className="local-setup"><p>{environment?.message ?? t("Verificando OpenCV…")}</p>
+      <Button variant="secondary" disabled={settingUp || !isTauriRuntime()} onClick={() => void setup()}>{settingUp ? t("Preparando…") : t("Preparar análise local")}</Button></div>
       : <p className="local-environment">OpenCV {environment.version} · CPU</p>}
-    {active && <Button variant="secondary" onClick={() => void cancelLocalJob(active.jobId).catch(reason => setError(errorText(reason)))}>Cancelar</Button>}
-    {active && <p role="status">{active.report.phase === "reference" ? "Montando referência visual · " : "Presença · "}{active.report.phase === "reference" ? active.report.referenceFrames ?? 0 : active.report.framesProcessed ?? 0}{active.report.totalFrames ? ` / ${active.report.totalFrames}` : ""} frames · {active.report.computeBackend ?? "CPU"}</p>}
-    {error && <div role="alert" className="validation-box invalid"><Info size={16} />{error}</div>}
-    {jobs.length > 0 && <div className="local-job-history"><h3>Execuções locais</h3>{jobs.map(job => <button key={job.jobId} type="button" disabled={busy || job.state !== "succeeded"} aria-pressed={selected?.jobId === job.jobId}
+    {active && <Button variant="secondary" onClick={() => void cancelLocalJob(active.jobId).catch(reason => setError(errorText(reason)))}>{t("Cancelar")}</Button>}
+    {active && <p role="status">{active.report.phase === "reference" ? t("Montando referência visual · ") : t("Presença · ")}{active.report.phase === "reference" ? active.report.referenceFrames ?? 0 : active.report.framesProcessed ?? 0}{active.report.totalFrames ? ` / ${active.report.totalFrames}` : ""} frames · {active.report.computeBackend ?? "CPU"}</p>}
+    {failure && <div role="alert" className="validation-box invalid"><Info size={16} />{failure}</div>}
+    {jobs.length > 0 && <div className="local-job-history"><h3>{t("Execuções locais")}</h3>{jobs.map(job => <button key={job.jobId} type="button" disabled={busy || job.state !== "succeeded"} aria-pressed={selected?.jobId === job.jobId}
       onClick={() => { setSelectedId(job.jobId); updateForcedSwimExperiment(experiment.id, { trackingSelection: { engine: "opencv", jobId: job.jobId }, status: "review" }); }}>
-      <strong>{new Date(job.createdAt).toLocaleString("pt-BR")}</strong><span>{job.state} · {job.report.computeBackend ?? "CPU"}</span></button>)}</div>}
+      <strong>{new Date(job.createdAt).toLocaleString(getAppLanguage())}</strong><span>{job.state} · {job.report.computeBackend ?? "CPU"}</span></button>)}</div>}
   </section>;
-  const detailsPanel = result && <AnalysisDetailsLayout video={<DetailsVideoCard description={`${result.video.frameCount.toLocaleString("pt-BR")} quadros · ${result.video.fps.toFixed(3)} FPS · presença visual`}>
+  const detailsPanel = result && <AnalysisDetailsLayout video={<DetailsVideoCard description={t("{0} quadros · {1} FPS · presença visual", result.video.frameCount.toLocaleString(getAppLanguage()), result.video.fps.toFixed(3))}>
       {videoUrl ? <DetailsVideoStage className="fst-local-player" canExpand><video ref={videoRef} src={videoUrl} preload="metadata" controls controlsList="nofullscreen" playsInline onTimeUpdate={event => setTime(event.currentTarget.currentTime)} />
-        <svg viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label="Presença local sincronizada" role="img">
+        <svg viewBox={`0 0 ${result.video.width} ${result.video.height}`} aria-label={t("Presença local sincronizada")} role="img">
           {frameRows.map(row => { const tank = result.tanks.find(item => item.animalId === row.animalId);
             return <g key={row.animalId}>
               {trajectories.get(row.animalId)?.segments.map((segment, i) => segment.points.length === 1
@@ -213,21 +198,21 @@ export function ForcedSwimLocalPanel({ experiment, children }: {
               <LocalBodyOverlay sample={boxSamples.get(row.animalId)?.[frame]} samples={boxSamples.get(row.animalId)} width={result.video.width} height={result.video.height} />
               <text x={tank?.roiPx.x ?? 0} y={(tank?.roiPx.y ?? 0) + 24} fill={row.presence === "UNCERTAIN" ? "#e9b85c" : "#51ddce"} stroke="#111" strokeWidth="3" paintOrder="stroke" fontSize={Math.max(15, result.video.width / 75)}>{row.animalId}: {row.presence}</text></g>; })}
           <LocalMotionOverlay tracks={boxSamples} width={result.video.width} height={result.video.height} time={time} />
-        </svg></DetailsVideoStage> : <div className="details-video-empty">O vídeo original não está disponível neste dispositivo.</div>}
-      {!result.frames.some(row=>row.contour?.length)&&<p className="details-chart-note">Esta execução não contém silhuetas. Refaça a análise para exibir a linha corporal estimada.</p>}
-      <div className="details-video-actions"><Button variant="secondary" icon={<Download size={15}/>} onClick={()=>downloadText(`fst-local-${result.runId}.json`,JSON.stringify(result,null,2),"application/json")}>Exportar dados</Button></div>
+        </svg></DetailsVideoStage> : <div className="details-video-empty">{t("O vídeo original não está disponível neste dispositivo.")}</div>}
+      {!result.frames.some(row=>row.contour?.length)&&<p className="details-chart-note">{t("Esta execução não contém silhuetas. Refaça a análise para exibir a linha corporal estimada.")}</p>}
+      <div className="details-video-actions"><Button variant="secondary" icon={<Download size={15}/>} onClick={()=>downloadText(`fst-local-${result.runId}.json`,JSON.stringify(result,null,2),"application/json")}>{t("Exportar dados")}</Button></div>
     </DetailsVideoCard>}>
       <ResultMotionChart tracks={boxSamples} width={result.video.width} height={result.video.height} time={time} onSeek={value=>{if(videoRef.current)videoRef.current.currentTime=value;setTime(value);}}/>
       <PresenceResultChart subjects={result.subjects} frames={result.frames}/>
     </AnalysisDetailsLayout>;
-  const emptyResult = <Card><CardHeader><CardTitle>Resultado local</CardTitle></CardHeader><CardContent>Selecione uma execução local concluída no Resumo.</CardContent></Card>;
+  const emptyResult = <Card><CardHeader><CardTitle>{t("Resultado local")}</CardTitle></CardHeader><CardContent>{t("Selecione uma execução local concluída no Resumo.")}</CardContent></Card>;
   const selectedResult = result?.runId === experiment.trackingSelection?.jobId ? result : null;
-  return children({ run: () => void run(), busy, ready: Boolean(environment?.ready), job: (active ?? jobs[0] ?? null), panel, result: selectedResult,
+  return children({ run: () => void run(), busy, ready: true, job: (active ?? jobs[0] ?? null), panel, result: selectedResult,
     resultPanels: {
-      video: result ? <LocalAuditVideo key={result.runId} jobId={result.runId} protocol="presence" title="Vídeo · Máquina local" /> : emptyResult,
+      video: result ? <LocalAuditVideo key={result.runId} jobId={result.runId} protocol="presence" title={t("Vídeo · Máquina local")} /> : emptyResult,
       trajectory: result ? <BoxTrajectoryView tracks={boxSamples} width={result.video.width} height={result.video.height}/> : emptyResult,
       details: result ? detailsPanel : emptyResult,
-      exports: <section className="panel protocol-result-panel"><h2>Arquivos da execução local</h2>{result ? <Button variant="secondary" icon={<Download size={15}/>}
-        onClick={() => downloadText(`fst-local-${result.runId}.json`, JSON.stringify(result, null, 2), "application/json")}>Exportar dados FST</Button> : <p>Selecione uma execução local concluída.</p>}</section>,
+      exports: <section className="panel protocol-result-panel"><h2>{t("Arquivos da execução local")}</h2>{result ? <Button variant="secondary" icon={<Download size={15}/>}
+        onClick={() => downloadText(`fst-local-${result.runId}.json`, JSON.stringify(result, null, 2), "application/json")}>{t("Exportar dados FST")}</Button> : <p>{t("Selecione uma execução local concluída.")}</p>}</section>,
     } });
 }

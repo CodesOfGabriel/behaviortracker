@@ -1,5 +1,6 @@
 //! Preparação local do vídeo, com verificação de geometria, frames e tempos.
 use crate::{
+    background_command,
     colab::{new_uuid_v4, prepare_tables, staging_directory, validate_local_id},
     oauth::{open_database, CommandResult},
 };
@@ -11,7 +12,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::{Instant, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -59,16 +60,6 @@ pub struct VideoPreparation {
     pub cache_hit: bool,
 }
 
-fn video_tool_command(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    command
-}
-
 pub(crate) fn binary(name: &str) -> Option<PathBuf> {
     let bundled = std::env::current_exe().ok().and_then(|path| path.parent().map(|dir| dir.join(format!("behavetracker-{name}{}", std::env::consts::EXE_SUFFIX))));
     let candidates = std::env::var_os(format!("BEHAVETRACKER_{}", name.to_uppercase()))
@@ -81,7 +72,7 @@ pub(crate) fn binary(name: &str) -> Option<PathBuf> {
             PathBuf::from(format!("/usr/local/bin/{name}")),
         ]);
     candidates.into_iter().find(|path| {
-        video_tool_command(path)
+        background_command(path)
             .arg("-version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -134,7 +125,7 @@ fn result_video_thumbnail(directory: &Path, file_name: &str) -> CommandResult<Pa
     let ffmpeg = binary("ffmpeg").ok_or("FFmpeg necessário para gerar a miniatura.")?;
     let mut image = None;
     for timestamp in ["0.35", "0"] {
-        let output = video_tool_command(&ffmpeg)
+        let output = background_command(&ffmpeg)
             .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-ss", timestamp, "-threads", "2", "-i"])
             .arg(&source)
             .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-filter_threads", "1", "-vf",
@@ -165,7 +156,7 @@ fn result_video_thumbnail(directory: &Path, file_name: &str) -> CommandResult<Pa
 
 fn probe(program: &Path, input: &Path) -> CommandResult<Value> {
     require_local_video(input)?;
-    let result = Command::new(program)
+    let result = background_command(program)
         .args([
             "-v",
             "error",
@@ -191,7 +182,7 @@ pub(crate) fn frame_at_time(input: &Path, time: f64) -> CommandResult<u64> {
     }
     require_local_video(input)?;
     let ffprobe = binary("ffprobe").ok_or("ffprobe necessário para selecionar um frame por PTS")?;
-    let mut child = Command::new(ffprobe)
+    let mut child = background_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -277,7 +268,7 @@ pub(crate) fn extract_exact_frame(
                 .into(),
         );
     }
-    let result = Command::new(ffmpeg)
+    let result = background_command(ffmpeg)
         .args(["-v", "info", "-nostdin", "-n", "-noautorotate", "-i"])
         .arg(input)
         .args([
@@ -515,7 +506,7 @@ fn fingerprints_window(
 
 fn fingerprints_window_with_progress(program: &Path, input: &Path, window: Option<(f64, f64)>,
     on_frame: &mut impl FnMut(usize)) -> CommandResult<Vec<(i64, String)>> {
-    let mut command = Command::new(program);
+    let mut command = background_command(program);
     command.args(["-v", "error", "-noautorotate"]);
     if let Some((start, _)) = window {
         command.args(["-ss", &start.to_string()]);
@@ -612,7 +603,7 @@ fn frame_timestamps_with_progress(
 ) -> CommandResult<Vec<f64>> {
     // Use the parallelism available to the process, or let FFprobe choose if it is unknown.
     let threads = std::thread::available_parallelism().map_or(0, |count| count.get()).to_string();
-    let mut child = Command::new(ffprobe)
+    let mut child = background_command(ffprobe)
         .args([
             "-v", "error", "-select_streams", "v:0", "-show_frames",
             "-show_entries", "frame=best_effort_timestamp_time",
@@ -784,7 +775,7 @@ fn optimize_quality_with_progress(input: &Path, output: &Path, ffmpeg: &Path, ff
     let size = fs::metadata(input).map_err(|_| "Vídeo indisponível")?.len();
     let scale = format!("scale={out_width}:{out_height}:flags=lanczos");
     progress("encoding", Some(0), None);
-    let child = Command::new(ffmpeg)
+    let child = background_command(ffmpeg)
         .args(["-v", "error", "-nostdin", "-n", "-stats_period", "0.5", "-progress", "pipe:1",
             "-i"]).arg(input)
         .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", &scale,
@@ -865,7 +856,7 @@ fn encode(
     progress: &mut impl FnMut(&str, Option<u8>, Option<u64>),
 ) -> CommandResult<()> {
     progress("encoding", Some(0), None);
-    let child = Command::new(program)
+    let child = background_command(program)
         .args(["-v", "error", "-nostdin", "-n", "-stats_period", "0.5", "-progress", "pipe:1",
             "-noautorotate", "-i"])
         .arg(input)
@@ -1046,7 +1037,7 @@ fn valid_adaptive_source(info: &Value, width: u32, height: u32) -> CommandResult
 
 fn sample_decode(ffmpeg: &Path, input: &Path, duration: f64) -> CommandResult<()> {
     for position in [0.0, duration * 0.9] {
-        let result = Command::new(ffmpeg).args(["-v", "error", "-nostdin", "-noautorotate",
+        let result = background_command(ffmpeg).args(["-v", "error", "-nostdin", "-noautorotate",
             "-ss", &position.to_string(), "-i"]).arg(input)
             .args(["-map", "0:v:0", "-frames:v", "1", "-f", "framemd5", "-"])
             .output()
@@ -1060,7 +1051,7 @@ fn sample_decode(ffmpeg: &Path, input: &Path, duration: f64) -> CommandResult<()
 }
 
 fn packet_timestamps(ffprobe: &Path, input: &Path) -> CommandResult<Vec<f64>> {
-    let mut child = Command::new(ffprobe)
+    let mut child = background_command(ffprobe)
         .args(["-v", "error", "-select_streams", "v:0", "-show_packets", "-show_entries",
             "packet=pts_time", "-of", "compact=p=1:nk=0"])
         .arg(input).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
@@ -1127,7 +1118,7 @@ fn adaptive_prepare_with_progress(input: &Path, output: &Path, ffmpeg: &Path, ff
         return Ok(AdaptivePreparation { method: "passthrough", encoder: None, frame_count: None });
     }
     if compatible_pixels {
-        let status = Command::new(ffmpeg).args(["-v", "error", "-nostdin", "-n", "-i"])
+        let status = background_command(ffmpeg).args(["-v", "error", "-nostdin", "-n", "-i"])
             .arg(input).args(["-map", "0:v:0", "-c:v", "copy", "-an", "-sn", "-dn",
                 "-movflags", "+faststart"]).arg(output).status()
             .map_err(|_| "Não foi possível remuxar o vídeo")?;
@@ -1164,7 +1155,7 @@ fn adaptive_prepare_with_progress(input: &Path, output: &Path, ffmpeg: &Path, ff
     let before = packet_timestamps(ffprobe, input)?;
     for encoder in encoders {
         progress("encoding", Some(0), None);
-        let mut command = Command::new(ffmpeg);
+        let mut command = background_command(ffmpeg);
         command.args(["-v", "error", "-nostdin", "-n", "-stats_period", "0.5",
             "-progress", "pipe:1", "-noautorotate", "-i"])
             .arg(input).args(["-map", "0:v:0", "-an", "-sn", "-dn", "-c:v", encoder,
@@ -1509,7 +1500,7 @@ fn cut_diagnostic(
     {
         return Err("Normalize a rotação do vídeo antes de testar; o app não alterará sua calibração automaticamente.".into());
     }
-    let status = Command::new(&ffmpeg)
+    let status = background_command(&ffmpeg)
         .args([
             "-v",
             "error",
@@ -1631,6 +1622,7 @@ pub(crate) fn prepare_diagnostic_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn result_thumbnail_is_a_small_frame_and_reuses_its_current_version() {

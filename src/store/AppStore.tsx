@@ -1,11 +1,40 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import type { AppRoute, Experiment, ForcedSwimExperiment, OpenFieldExperiment, PoseSample, RadialMazeExperiment, VideoAsset } from "../types";
+import { t } from "../i18n";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { AppRoute, ArenaConfig, Experiment, ForcedSwimExperiment, OpenFieldExperiment, PoseSample, RadialMazeExperiment, VideoAsset, VideoMetadata } from "../types";
 import { makeDemoExperiment, makeDemoPose } from "../lib/demo-data";
 import { clearAnalysisCache } from "../lib/session-cache";
 import type { ValidationPilot } from "../lib/validation";
+import { isTauriRuntime } from "../features/colab/connection";
+import { listLocalQueue, loadLocalOpenFieldResult, type LocalJob } from "../features/local/api";
+import { hasLearnedCrops, hasNoTracking, noTrackingMessage } from "../features/local/tracking-status";
+import { selectTrackingReview, trackingSourceKey } from "../lib/tracking-reviews";
 
 const STORAGE_KEY = "behavetracker.experiments.v1";
 const RESEARCHER_KEY = "behavetracker.researcher.v1";
+const OPEN_FIELD_DRAFT_KEY = "behavetracker.open-field-draft.v1";
+
+export interface OpenFieldDraft {
+  id: string;
+  step: number;
+  title: string;
+  subjectId: string;
+  group: string;
+  notes: string;
+  video: VideoMetadata;
+  arena: ArenaConfig;
+  arenaLayer: "rim" | "floor";
+  confirmedRegions: { rim: boolean; floor: boolean };
+  thumbnailDataUrl?: string;
+}
+
+function loadOpenFieldDraft(): OpenFieldDraft | null {
+  try {
+    const draft = JSON.parse(localStorage.getItem(OPEN_FIELD_DRAFT_KEY) ?? "null") as OpenFieldDraft | null;
+    return draft?.id && draft.video?.preparation?.uploadId ? draft : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface ResearcherProfile {
   name: string;
@@ -77,8 +106,12 @@ interface AppStoreValue {
   setTrackingData: (id: string, samples: PoseSample[]) => void;
   analysisActivity: Record<string, AnalysisActivity>;
   setAnalysisActivity: (id: string, update: Partial<AnalysisActivity>) => void;
+  localQueue: LocalJob[];
+  watchLocalJob: (job: LocalJob) => void;
   draftPreparationActive: boolean;
   setDraftPreparationActive: (active: boolean) => void;
+  openFieldDraft: OpenFieldDraft | null;
+  saveOpenFieldDraft: (draft: OpenFieldDraft) => void;
   validationPlan: ValidationPilot | null;
   setValidationPlan: (plan: ValidationPilot | null) => void;
 }
@@ -104,7 +137,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [assets, setAssets] = useState<Record<string, VideoAsset>>({});
   const [trackingData, setTrackingDataState] = useState<Record<string, PoseSample[]>>({});
   const [analysisActivity, setAnalysisActivityState] = useState<AppStoreValue["analysisActivity"]>({});
+  const [localQueue, setLocalQueue] = useState<LocalJob[]>([]);
+  const experimentsRef = useRef(experiments);
+  experimentsRef.current = experiments;
   const [draftPreparationActive, setDraftPreparationActive] = useState(false);
+  const [savedOpenFieldDraft, setSavedOpenFieldDraft] = useState(loadOpenFieldDraft);
+  const draftWasCompleted = savedOpenFieldDraft !== null && experiments.some(experiment => experiment.id === savedOpenFieldDraft.id);
+  const openFieldDraft = draftWasCompleted ? null : savedOpenFieldDraft;
+  const saveOpenFieldDraft = useCallback((draft: OpenFieldDraft) => {
+    localStorage.setItem(OPEN_FIELD_DRAFT_KEY, JSON.stringify(draft));
+    setSavedOpenFieldDraft(draft);
+  }, []);
+
+  useEffect(() => {
+    if (!draftWasCompleted) return;
+    localStorage.removeItem(OPEN_FIELD_DRAFT_KEY);
+    setSavedOpenFieldDraft(null);
+  }, [draftWasCompleted]);
   const [validationPlan, setValidationPlan] = useState<ValidationPilot | null>(null);
   const setAnalysisActivity = useCallback((id: string, update: Partial<AnalysisActivity>) =>
     setAnalysisActivityState(current => ({ ...current, [id]: { ...(current[id] ?? { starting: false, message: "", error: null, startedAt: null }), ...update } })), []);
@@ -114,10 +163,86 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const persist = useCallback((change: (current: Experiment[]) => Experiment[]) => {
     setExperiments(current => {
       const next=change(current);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      if (next !== current) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       return next;
     });
   }, []);
+
+  const watchLocalJob = useCallback((job: LocalJob) => {
+    setLocalQueue(current => current.some(item => item.jobId === job.jobId) ? current : [...current, job]);
+    persist(current => current.map(experiment => experiment.id !== job.experimentId ? experiment : {
+      ...experiment,
+      localAnalysisSubmission: { jobId: job.jobId, previousSelection: experiment.trackingSelection },
+      video: { ...experiment.video, sha256: job.videoSha256 },
+      updatedAt: new Date().toISOString(),
+    }));
+  }, [persist]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let live = true;
+    let polling = false;
+    async function refresh() {
+      if (polling || !experimentsRef.current.length) return;
+      polling = true;
+      try {
+        const watched = experimentsRef.current.flatMap(experiment =>
+          experiment.localAnalysisSubmission ? [experiment.localAnalysisSubmission.jobId] : []);
+        const jobs = await listLocalQueue(watched);
+        if (!live) return;
+        setLocalQueue(current => {
+          const pending = jobs.filter(job => job.state === "queued" || job.state === "running");
+          // An enqueue can be acknowledged while this snapshot is in flight.
+          const next = [...pending, ...current.filter(job => !watched.includes(job.jobId)
+            && !jobs.some(item => item.jobId === job.jobId)
+            && experimentsRef.current.some(experiment => experiment.localAnalysisSubmission?.jobId === job.jobId))];
+          return next.length || current.length ? next : current;
+        });
+        for (const job of jobs) {
+          if (job.state === "queued" || job.state === "running") continue;
+          const experiment = experimentsRef.current.find(item => item.id === job.experimentId);
+          if (experiment?.localAnalysisSubmission?.jobId !== job.jobId) continue;
+          const selection = { engine: "opencv", jobId: job.jobId } as const;
+          let error = job.state === "failed" ? job.error ?? t("A análise local falhou.") : null;
+          let samples: PoseSample[] | undefined;
+          if (job.state === "succeeded" && experiment.testType === "open_field") {
+            try {
+              if (hasNoTracking(job) && !hasLearnedCrops(job)) throw new Error(noTrackingMessage);
+              samples = await loadLocalOpenFieldResult(job.jobId);
+              if (!samples.length) throw new Error(t("A execução não contém frames."));
+            } catch (reason) {
+              error = reason instanceof Error ? reason.message : String(reason);
+            }
+          }
+          if (!live) return;
+          const latest = experimentsRef.current.find(item => item.id === job.experimentId);
+          if (latest?.localAnalysisSubmission?.jobId === job.jobId && samples?.length && !error
+            && trackingSourceKey(latest.trackingSelection) === trackingSourceKey(latest.localAnalysisSubmission.previousSelection)) {
+            setTrackingData(job.experimentId, samples);
+          }
+          persist(current => current.map(item => {
+            const submission = item.localAnalysisSubmission;
+            if (item.id !== job.experimentId || submission?.jobId !== job.jobId) return item;
+            const next = { ...item, localAnalysisSubmission: undefined, updatedAt: new Date().toISOString() };
+            if (trackingSourceKey(item.trackingSelection) !== trackingSourceKey(submission.previousSelection)) return next;
+            if (job.state === "succeeded" && !error) {
+              return next.testType === "open_field" && samples ? { ...next, ...selectTrackingReview(next, selection, samples) }
+                : { ...next, status: "review", trackingSelection: selection };
+            }
+            return { ...next, status: item.trackingSelection ? item.status : error ? "failed" : "draft" };
+          }));
+          if (error) setAnalysisActivity(job.experimentId, { engine: "opencv", error, message: error });
+        }
+      } catch {
+        // Preserve the last snapshot during a transient IPC failure and retry.
+      } finally {
+        polling = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 1_500);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [persist, setAnalysisActivity, setTrackingData]);
 
   const saveExperiment = useCallback(
     (experiment: Experiment, asset?: VideoAsset) => {
@@ -209,12 +334,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setTrackingData,
       analysisActivity,
       setAnalysisActivity,
+      localQueue,
+      watchLocalJob,
       draftPreparationActive,
       setDraftPreparationActive,
+      openFieldDraft,
+      saveOpenFieldDraft,
       validationPlan,
       setValidationPlan,
     }),
-    [researcherProfile, saveResearcherProfile, route, experiments, saveExperiment, updateExperiment, updateForcedSwimExperiment, updateRadialMazeExperiment, deleteExperiment, openDemo, assets, trackingData, setTrackingData, analysisActivity, setAnalysisActivity, draftPreparationActive, validationPlan],
+    [researcherProfile, saveResearcherProfile, route, experiments, saveExperiment, updateExperiment, updateForcedSwimExperiment, updateRadialMazeExperiment, deleteExperiment, openDemo, assets, trackingData, setTrackingData, analysisActivity, setAnalysisActivity, localQueue, watchLocalJob, draftPreparationActive, openFieldDraft, saveOpenFieldDraft, validationPlan],
   );
 
   return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;

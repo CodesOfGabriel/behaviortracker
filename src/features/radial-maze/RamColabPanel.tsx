@@ -1,3 +1,4 @@
+import { getAppLanguage, t } from "../../i18n";
 import { SelectMenu } from "../../components/ui/SelectMenu";
 import { TrackingDetails } from "../results/TrackingDetails";
 import type { RamSummaryRun } from "./RadialMazeSummary";
@@ -67,7 +68,7 @@ export function RamColabPanel({ experiment, children }: {
       if (!live) return;
       const parsed = parseRamResult(raw);
       if (parsed.jobId !== selected.jobId || (experiment.video.sha256 && parsed.video.originalSha256 !== experiment.video.sha256)) {
-        throw new Error("O tracking não corresponde ao vídeo original desta sessão.");
+        throw new Error(t("O tracking não corresponde ao vídeo original desta sessão."));
       }
       setResult(parsed); setArtifacts(files);
     }).catch(reason => { if (live) setError(String(reason)); });
@@ -76,17 +77,17 @@ export function RamColabPanel({ experiment, children }: {
 
   const run = async (file?: File) => {
     if (busy || active) return;
-    if (!isTauriRuntime()) { setError("O processamento Colab requer o aplicativo desktop."); return; }
-    if (!experiment.geometry.walkablePolygonPx) { setError("Marque a área analisável do labirinto antes da análise."); return; }
+    if (!isTauriRuntime()) { setError(t("O processamento Colab requer o aplicativo desktop.")); return; }
+    if (!experiment.geometry.walkablePolygonPx) { setError(t("Marque a área analisável do labirinto antes da análise.")); return; }
     setError(null);
     setAnalysisActivity(experiment.id, { starting: true, engine: "colab", startedAt: Date.now(),
-      message: "Conferindo vídeo e conexão com o Colab", error: null, videoProgress: null });
+      message: t("Conferindo vídeo e conexão com o Colab"), error: null, videoProgress: null });
     let started = false;
     try {
       const summary = await loadColabSummary(); setConnected(summary.connected);
-      if (!summary.connected) throw new Error("Conecte o Colab antes de iniciar o tracking RAM.");
+      if (!summary.connected) throw new Error(t("Conecte o Colab antes de iniciar o tracking RAM."));
       if (summary.providerError) throw new Error(summary.providerError);
-      if (summary.eligibleGpuCount < 1) throw new Error("Nenhuma GPU elegível está disponível no Colab.");
+      if (summary.eligibleGpuCount < 1) throw new Error(t("Nenhuma GPU elegível está disponível no Colab."));
       const media = await prepareColabVideo(experiment.id, experiment.video, file ?? asset?.file,
         (_percent, message, detail) => setAnalysisActivity(experiment.id, { message, videoProgress: detail
           ? { phase: detail.phase, percent: detail.percent, remainingSec: detail.remainingSec } : null }), true);
@@ -96,7 +97,7 @@ export function RamColabPanel({ experiment, children }: {
         setAsset(experiment.id, { ...asset, file, objectUrl: asset?.objectUrl ?? URL.createObjectURL(file) });
       }
       updateRadialMazeExperiment(experiment.id, current => ({ video: { ...current.video, sha256: originalSha256, preparation } }));
-      setAnalysisActivity(experiment.id, { message: "Enviando análise RAM ao Colab", videoProgress: null });
+      setAnalysisActivity(experiment.id, { message: t("Enviando análise RAM ao Colab"), videoProgress: null });
       const job = await startRamJob(experiment, preparation);
       started = true;
       setSelectedId(job.jobId);
@@ -106,9 +107,9 @@ export function RamColabPanel({ experiment, children }: {
         setAnalysisActivity(experiment.id, { message: current.message });
         setHistory(jobs => [current, ...jobs.filter(item => item.jobId !== current.jobId)]);
       });
-      if (done.status === "failed" && !done.resultsReady) throw new Error(done.error ?? "Falha no tracking RAM.");
+      if (done.status === "failed" && !done.resultsReady) throw new Error(done.error ?? t("Falha no tracking RAM."));
       updateRadialMazeExperiment(experiment.id, { status: "review", trackingSelection: { engine: "colab", jobId: done.jobId } });
-      if (done.status === "failed") setError(`Dados preservados; execução interrompida: ${done.error}`);
+      if (done.status === "failed") setError(t("Dados preservados; execução interrompida: {0}", done.error));
     } catch (reason) {
       const failure = reason instanceof Error ? reason.message : String(reason);
       setError(failure);
@@ -130,22 +131,22 @@ export function RamColabPanel({ experiment, children }: {
     const base = { jobId: result.jobId, videoSha256: result.video.originalSha256, staleMask, rewardAssessment: result.rewardAssessment };
     if (staleMask) return { ...base, result: null };
     const samples = ramColabSourceSamples(result, experiment, detailSamples);
-    if (!samples) return { ...base, result: null, notice: "N?o foi poss?vel alinhar a trajet?ria ao v?deo original." };
+    if (!samples) return { ...base, result: null, notice: t("N?o foi poss?vel alinhar a trajet?ria ao v?deo original.") };
     return { ...base, result: deriveRamResult(samples, experiment) };
   }, [result, experiment, detailSamples]);
 
   const panel = <section className="panel ram-colab-panel">
     <input ref={fileRef} className="sr-only" type="file" accept="video/*" onChange={attach}/>
-    <h2>Tracking no Colab</h2>
-    <p>O detector Wistar v2 e a HRNet geram observações por frame dentro da área marcada. Esta execução é experimental e exige revisão humana antes de qualquer métrica de comportamento.</p>
-    {history.length > 0 && <div className="ram-revision-picker"><SelectMenu label="Execução" disabled={busy||Boolean(active)} value={selected?.jobId??""} onChange={jobId=>{setSelectedId(jobId);if(history.find(job=>job.jobId===jobId)?.resultsReady)updateRadialMazeExperiment(experiment.id,{status:"review",trackingSelection:{engine:"colab",jobId}});}} options={history.map(job=>({value:job.jobId,label:`${new Date(job.createdAt).toLocaleString("pt-BR")} · ${job.status}`}))}/></div>}
+    <h2>{t("Tracking no Colab")}</h2>
+    <p>{t("O detector Wistar v2 e a HRNet geram observações por frame dentro da área marcada. Esta execução é experimental e exige revisão humana antes de qualquer métrica de comportamento.")}</p>
+    {history.length > 0 && <div className="ram-revision-picker"><SelectMenu label={t("Execução")} disabled={busy||Boolean(active)} value={selected?.jobId??""} onChange={jobId=>{setSelectedId(jobId);if(history.find(job=>job.jobId===jobId)?.resultsReady)updateRadialMazeExperiment(experiment.id,{status:"review",trackingSelection:{engine:"colab",jobId}});}} options={history.map(job=>({value:job.jobId,label:`${new Date(job.createdAt).toLocaleString(getAppLanguage())} · ${job.status}`}))}/></div>}
   </section>;
   const trajectoryPanel = <>
     {result && <>
-      <div className="validation-box"><Info size={17}/><span>{firstObserved < 0 ? "Presença do animal ainda não confirmada no vídeo."
-        : `Tracking experimental · ${result.observedFrames} de ${result.frameCount - firstObserved} quadros com centro confiável desde a primeira detecção.`}</span></div>
-      {result.geometry.revision !== experiment.geometry.revision && <p>Esta execução usa a revisão {result.geometry.revision} da geometria. A geometria atual é a revisão {experiment.geometry.revision}.</p>}
-      <svg className="ram-geometry-editor ram-geometry-preview" viewBox={`0 0 ${result.video.width} ${result.video.height}`} role="img" aria-label="Centros observados no labirinto">
+      <div className="validation-box"><Info size={17}/><span>{firstObserved < 0 ? t("Presença do animal ainda não confirmada no vídeo.")
+        : t("Tracking experimental · {0} de {1} quadros com centro confiável desde a primeira detecção.", result.observedFrames, result.frameCount - firstObserved)}</span></div>
+      {result.geometry.revision !== experiment.geometry.revision && <p>{t("Esta execução usa a revisão ")}{result.geometry.revision}{t(" da geometria. A geometria atual é a revisão ")}{experiment.geometry.revision}.</p>}
+      <svg className="ram-geometry-editor ram-geometry-preview" viewBox={`0 0 ${result.video.width} ${result.video.height}`} role="img" aria-label={t("Centros observados no labirinto")}>
         {experiment.calibrationThumbnailDataUrl && <image href={experiment.calibrationThumbnailDataUrl} width={result.video.width} height={result.video.height}/>}
         <polygon points={result.geometry.walkablePolygonPx.map(point => `${point.x},${point.y}`).join(" ")} className="ram-center-polygon"/>
         {sampled.map(row => <circle key={row.frame} cx={row.mouseCenter!.x} cy={row.mouseCenter!.y} r={Math.max(2, result.video.width / 350)} fill="#51ddce" opacity="0.65"/>)}
@@ -153,14 +154,14 @@ export function RamColabPanel({ experiment, children }: {
 
     </>}
   </>;
-  const empty = <section className="panel protocol-result-panel"><h2>Resultado Colab</h2><p>Selecione uma execução Colab concluída na aba Análise.</p></section>;
-  const files = <section className="panel protocol-result-panel fst-exports"><h2>Arquivos da execução Colab</h2><div>{artifacts.map(file => <a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}</div></section>;
+  const empty = <section className="panel protocol-result-panel"><h2>{t("Resultado Colab")}</h2><p>{t("Selecione uma execução Colab concluída na aba Análise.")}</p></section>;
+  const files = <section className="panel protocol-result-panel fst-exports"><h2>{t("Arquivos da execução Colab")}</h2><div>{artifacts.map(file => <a key={file.name} href={file.url} download={file.name}><Download size={15}/>{file.name}</a>)}</div></section>;
   const video = artifacts.find(file => /\.mp4$/i.test(file.name));
   return children({ run: () => void run(), connected, job: active ?? selected ?? null, error, panel, summaryRun,
     resultPanels: {
-      video: result ? <section className="panel protocol-result-panel results-video-section"><h2>Vídeo · Google Colab</h2>{video ? <><div className="results-video-player"><video controls playsInline src={video.url}/></div><a href={video.url} download={video.name}>Baixar MP4</a></> : <p>Esta execução não contém MP4 anotado. Os dados por frame estão na aba Arquivos.</p>}</section> : empty,
+      video: result ? <section className="panel protocol-result-panel results-video-section"><h2>{t("Vídeo · Google Colab")}</h2>{video ? <><div className="results-video-player"><video controls playsInline src={video.url}/></div><a href={video.url} download={video.name}>{t("Baixar MP4")}</a></> : <p>{t("Esta execução não contém MP4 anotado. Os dados por frame estão na aba Arquivos.")}</p>}</section> : empty,
       trajectory: result ? trajectoryPanel : empty,
-      details: result ? <TrackingDetails experiment={experiment} samples={detailSamples} reference="point"><Card><CardHeader><CardTitle>Trajetória observada</CardTitle></CardHeader><CardContent>{trajectoryPanel}</CardContent></Card></TrackingDetails> : empty,
+      details: result ? <TrackingDetails experiment={experiment} samples={detailSamples} reference="point"><Card><CardHeader><CardTitle>{t("Trajetória observada")}</CardTitle></CardHeader><CardContent>{trajectoryPanel}</CardContent></Card></TrackingDetails> : empty,
       exports: result ? files : empty,
     } });
 }

@@ -109,13 +109,18 @@ def groups_for(videos):
     return [sorted(members, key=lambda v: v["video_id"]) for _, members in groups]
 
 
-def assign_splits(videos, seed):
+def assign_splits(videos, seed, *, external_test=False):
     groups = sorted(groups_for(videos), key=lambda group: group[0]["video_id"])
-    if len(groups) < 3:
+    if len(groups) < (2 if external_test else 3):
+        if external_test:
+            raise ValueError("Treino e validação exigem pelo menos dois grupos confirmados.")
         raise ValueError("São necessários pelo menos três grupos independentes de animal e sessão.")
     test_count = max(1, round(len(groups)*.2))
     validation_count = max(1, round(len(groups)*.2))
     random.Random(seed).shuffle(groups)
+    if external_test:
+        return {row["video_id"]: "validation" if i < validation_count else "train"
+                for i,group in enumerate(groups) for row in group}
     eligible = [group for group in groups if all(row["prior_use"] == "independent" for row in group)]
     if len(eligible) < test_count:
         raise ValueError(f"O teste precisa de {test_count} grupos com procedência independente confirmada. Disponíveis: {len(eligible)}.")
@@ -125,19 +130,21 @@ def assign_splits(videos, seed):
     return {row["video_id"]: split for split, selected in partitions.items() for group in selected for row in group}
 
 
-def reviewed_rows(catalog, review_csv):
+def reviewed_rows(catalog, review_csv, *, require_condition=True):
     rows = read_csv(review_csv)
     verified = {row["videoId"]: row for row in catalog["recordings"]}
     by_id = {row.get("video_id"): row for row in rows}
     if set(by_id) != set(verified) or len(by_id) != len(rows):
         raise ValueError("A revisão precisa conter exatamente uma linha por vídeo do catálogo.")
+    required = ("animal_id", "session_id", "evidence") + (("condition",) if require_condition else ())
     result = []
     for video_id, original in sorted(verified.items()):
         row = {key: (by_id[video_id].get(key) or "").strip() for key in REVIEW_FIELDS}
         if row["sha256"] != original["videoSha256"] or row["filename"] != original["filename"]:
             raise ValueError(f"Nome ou SHA-256 alterado na revisão: {video_id}")
-        if any(not row[key] for key in ("animal_id", "session_id", "condition", "evidence")):
-            raise ValueError(f"Animal, sessão, condição ou fonte da confirmação estão pendentes: {video_id}")
+        missing = [key for key in required if not row[key]]
+        if missing:
+            raise ValueError(f"Campos de confirmação estão pendentes em {video_id}: {', '.join(missing)}")
         if row["prior_use"] not in {"development", "independent", "unknown"}:
             raise ValueError(f"Informe o histórico de uso como development, independent ou unknown: {video_id}")
         if original.get("knownDevelopmentUse") and row["prior_use"] != "development":
@@ -167,7 +174,8 @@ def load_frozen_splits(path, videos):
     frozen = json.loads(Path(path).read_text(encoding="utf-8"))
     expected = {row["video_id"]: row for row in frozen["recordings"]}
     assignments = frozen["videos"]
-    if frozen.get("schemaVersion") != 1 or set(assignments) != set(expected) or set(assignments.values()) != set(PARTITIONS):
+    expected_partitions = {"train","validation"} if frozen.get("evaluationMode") == "external_test_pending" else set(PARTITIONS)
+    if frozen.get("schemaVersion") != 1 or set(assignments) != set(expected) or set(assignments.values()) != expected_partitions:
         raise ValueError("Partições congeladas inválidas")
     if any(len({assignments[row["video_id"]] for row in group}) != 1 for group in groups_for(expected.values())):
         raise ValueError("Vazamento de animal, sessão ou gravação nas partições congeladas")

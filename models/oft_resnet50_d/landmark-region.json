@@ -1,0 +1,14 @@
+{
+  "modelId": "learned_landmark_region_v1",
+  "experimental": true,
+  "protocols": ["open_field"],
+  "format": "onnx",
+  "checkpointSha256": "754154c14d3c306c0935bb41495635a99c79234899cb8a65523911fdc19b1276",
+  "distribution": "Automatic setup from the certified desktop model pack.",
+  "files": {
+    "localizer.onnx": {
+      "sha256": "e24910e5f5d12ae66823530ecc5bd2e8403287a528f77caf1d55e8fe487827d7",
+      "sizeBytes": 90344
+    }
+  }
+}

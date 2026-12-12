@@ -3779,7 +3779,7 @@ pub(crate) async fn rebuild_colab_activity_video(app: AppHandle, experiment_id: 
         }
         let ffmpeg = crate::video::binary("ffmpeg").ok_or("FFmpeg indisponível para renderizar o vídeo.")?;
         let script = materialize_video_renderer(&directory.join(format!("{job_id}-video-renderer")))?;
-        let child = std::process::Command::new(crate::local_tracking::python(&app)?)
+        let child = crate::background_command(crate::local_tracking::python(&app)?)
             .args(["-X", "utf8"]).arg(script).arg(video).arg(&directory).arg(&job_id)
             .arg(serde_json::to_string(&saved).map_err(|_| "Calibração inválida para a renderização.")?)
             .arg(ffmpeg).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped())
